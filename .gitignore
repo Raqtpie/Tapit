@@ -1,0 +1,38 @@
+/bin/
+/dist/
+/.tapit/
+*.db
+*.db-*
+*.sqlite*
+*.test
+coverage.out
+.env
+.env.*
+!.env.example
+.DS_Store
+# Tapit identity and disposable Android pairing artifacts
+identity.pem
+relay-*.key
+.relay-host-*
+.identity-*
+*.p12
+*.apk
+*.apk.idsig
+invite.png
+invitation.png
+
+# Local captures and test recordings
+/docs/evidence/**/*.mp4
+/docs/evidence/**/*.mov
+/mobile/**/dist/*.mp4
+**/__pycache__/
+*.pyc
+
+# Keep private lab evidence and signing inputs local.
+/docs/evidence/
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
