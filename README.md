@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/tapit-0.1.0-android-arm64.apk"><b>Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/tapit-0.1.0-darwin-arm64.tar.gz"><b>Mac CLI for Apple silicon</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0">All v0.1.0 downloads</a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/sessions-dark.png">
     <img src="docs/images/sessions.png" width="30%" alt="Browse conversations by project and agent">
@@ -40,21 +44,23 @@ Step away from your desk while an agent works. When it needs a decision, open th
 
 Tapit uses a self-hosted relay. Your phone and computer authenticate each other and encrypt session traffic end to end. You don’t need a Tapit account. **Keep your computer awake and connected.**
 
-## Try it on Android
+## Get started on Android
 
-The current preview targets **macOS and Android ARM64**. The relay can run on Linux. The repository also includes an iOS client and Windows build checks. See [platform support](docs/getting-started.md#platforms) before choosing a build.
+**v0.1.0** includes an Android ARM64 app, a Mac CLI for Apple silicon, and relay binaries for Linux AMD64, Linux ARM64 and macOS ARM64. See [platforms](docs/getting-started.md#platforms) for iOS source and Windows build coverage.
 
-### 1. Build the desktop tools
+### 1. Install the phone app and desktop CLI
 
-On your Mac, install Go 1.26+, Make, and the Xcode command line tools. From the repository root, run
+Install the APK above. If you used Tapit Preview, keep it installed while you pair the new app. Subsequent releases use the same app ID and signing key for in-place upgrades. [Check the signing fingerprint](SECURITY.md#android-releases).
+
+On your Mac, verify the CLI archive against [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/SHA256SUMS), extract it and run these commands inside the extracted directory.
 
 ```sh
-make build
-./bin/tapit install
+shasum -a 256 -c SHA256SUMS
+./tapit install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-[Build the Android app](docs/getting-started.md#android-app) with the included native module. For a quick desktop-only check, run `make smoke`. It uses temporary data and needs no agent account.
+You can also [build both clients from source](docs/getting-started.md#desktop-tools). For a desktop-only check, run `make smoke` in a checkout. It uses temporary data and needs no agent account.
 
 ### 2. Choose how to connect
 
@@ -76,6 +82,8 @@ Choose **one** command to start. These examples include eligible local projects,
 Run `tapit pair` and keep the terminal open. In Tapit, go to **Devices → Add device**, scan the QR code, verify the computer, and confirm. Open **Chats** to continue a conversation. The invitation expires in two minutes by default. **Keep the QR code private.**
 
 ## Learn more
+
+- [Changelog](CHANGELOG.md)
 
 - [Setup, access scopes, and troubleshooting](docs/getting-started.md)
 - [Relay deployment](deploy/README.md) · [Optional notifications](docs/push-delivery.md) · [Security and data handling](SECURITY.md)

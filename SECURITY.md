@@ -19,6 +19,22 @@ tapit devices revoke DEVICE_ID
 
 Replace `DEVICE_ID` with the entry you intend to revoke. Forgetting the computer on a phone removes its local pairing. Uninstalling the CLI preserves data on the computer. Revocation cannot undo tasks that already ran.
 
+## Android releases
+
+The official app is **Tapit**, application ID `io.github.raqtpie.tapit`. The SHA-256 fingerprint of the signing certificate is
+
+```text
+33c6581aebd2ac7a41e9a88db3d8b09647c86a0fb0f9a9580f79c61fdbf2a6d6
+```
+
+Check it with Android SDK Build Tools. The signing certificate identifies the publisher across updates. The file checksum in `SHA256SUMS` verifies a particular download.
+
+```sh
+apksigner verify --verbose --print-certs tapit-0.1.0-android-arm64.apk
+```
+
+Use the published APK for in-place upgrades. Preview builds and independently signed builds have different installation identities. Keep the old installation until you have verified that the new app can connect. Revoke only the old device entry.
+
 ## Where data goes
 
 | Component | Data it handles |
@@ -32,6 +48,8 @@ Replace `DEVICE_ID` with the entry you intend to revoke. Forgetting the computer
 See [pairing](docs/pairing.md), [relay admission](docs/relay-admission.md), [file access](docs/reply-content.md) and [push delivery](docs/push-delivery.md).
 
 ## 中文说明
+
+正式应用 ID 为 `io.github.raqtpie.tapit`。可用 Android SDK 的 `apksigner verify --verbose --print-certs` 核对[正式签名指纹](#android-releases)。`SHA256SUMS` 记录单个安装包的文件摘要。首次从 Tapit Preview 迁移，请先完成正式版配对，确认可用后再撤销旧设备授权。以后请保留应用数据，直接覆盖安装同一签名的正式版。
 
 请勿在公开 Issue 或 PR 中披露安全问题的细节。若仓库的 **Security** 页面提供 **Report a vulnerability**，请通过该入口私下报告。否则请仅公开询问私下联系方式。报告请附版本、平台、Agent 和影响范围，使用合成样例。
 

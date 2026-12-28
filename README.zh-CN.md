@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/tapit-0.1.0-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/tapit-0.1.0-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0">v0.1.0 全部文件</a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-sessions-dark.png">
     <img src="docs/images/zh-sessions.png" width="30%" alt="按项目浏览三种 Agent 的会话">
@@ -40,21 +44,23 @@
 
 Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。**
 
-## 在 Android 上试用
+## 在 Android 上开始使用
 
-当前预览版主要面向 **macOS 和 Android ARM64**。中继可以部署在 Linux 上。仓库也包含 iOS 客户端源码和 Windows 编译检查，详见[平台与构建说明](docs/installation.md#平台与构建)。
+**v0.1.0** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
 
-### 1. 构建电脑端
+### 1. 安装手机和电脑客户端
 
-在 Mac 上准备 Go 1.26 或更高版本、Make 和 Xcode 命令行工具。在仓库根目录运行
+安装上方的 APK。首次从 Tapit Preview 切换时，两个应用可共存，请在正式版重新配对。以后安装同一签名的新版 APK 即可覆盖升级。[查看签名指纹及更新说明](SECURITY.md#android-releases)。
+
+在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.0/SHA256SUMS) 核对文件，解压后在包内运行
 
 ```sh
-make build
-./bin/tapit install
+shasum -a 256 -c SHA256SUMS
+./tapit install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-按[手机端构建说明](mobile/app/README.md#构建)安装包含原生模块的 Android 客户端。如果只想先验证电脑端，运行 `make smoke` 即可。它使用临时目录，无需登录任何 Agent。
+也可以从源码[构建电脑端](docs/installation.md#从源码构建)和[手机端](mobile/app/README.md#构建)。在仓库根目录运行 `make smoke` 可用临时目录验证基础服务，无需登录 Agent。
 
 ### 2. 选择连接方式
 
@@ -76,6 +82,8 @@ export PATH="$HOME/.local/bin:$PATH"
 运行 `tapit pair`，保持终端打开。在手机上进入 **设备 → 添加设备**，扫描二维码，核对电脑信息后确认配对。打开 **会话** 即可接着聊。邀请默认两分钟后过期，**请勿分享二维码**。
 
 ## 更多文档
+
+- [更新日志](CHANGELOG.md)
 
 - [安装、权限与故障排查](docs/installation.md) · [设备配对与撤销](docs/pairing.md) · [会话文件与预览](docs/reply-content.md)
 - [部署中继](deploy/README.zh-CN.md) · [可选推送与 Webhook](docs/push-delivery.md) · [安全与数据处理](SECURITY.md)

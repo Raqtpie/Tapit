@@ -20,6 +20,8 @@ npm run release:android
 
 ### Android
 
+[正式 APK](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0) 的应用 ID 是 `io.github.raqtpie.tapit`，首次发布的 `versionCode` 为 1。后续公开升级包必须保留这个应用 ID 和正式签名，并递增 `versionCode`。请核对[证书指纹](../../SECURITY.md#android-releases)。自行构建的版本使用自己的签名，请勿尝试覆盖官方安装。
+
 `npm run release:android` 使用已安装的 Expo 模板生成 Android 工程，构建 ARM64 安装包，启用 R8、资源裁剪和 JS 包压缩。已有完整 Gradle 缓存时可用 `npm run release:android -- --offline`。日常调试可用 `npm run android`。
 
 默认产物为 `android/app/build/outputs/apk/release/app-release-unsigned.apk`，可用于检查包体和依赖，安装前需要签名。Release 不会使用 debug 密钥。正式构建可在进程环境或本地的 `android/local.properties` 中提供以下四项。只要存在任一签名环境变量，就要求四项全部来自环境。只有四项环境变量均未设置时才读取本地属性。缺项或无效文件会中止打包。签名产物在同目录的 `app-release.apk`。覆盖安装要求签名与已安装版本一致。

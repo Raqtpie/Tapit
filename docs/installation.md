@@ -4,7 +4,9 @@
 
 ## 平台与构建
 
-当前预览版优先验证 Apple Silicon Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
+[v0.1.0 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
+
+正式 Android 客户端的应用 ID 为 `io.github.raqtpie.tapit`。旧的 Tapit Preview 单独安装，迁移时请在正式版重新配对。正式版升级请保留原应用及其数据，直接安装后续同签名版本。
 
 使用与桌面 Agent 相同的用户安装。CLI 压缩包只含命令行程序及文档，手机 App 和中继可另行构建。安装 CLI 只会写入程序和安装记录，不启动 Agent，也不会改 shell 启动文件或自动授权手机。
 
@@ -43,7 +45,7 @@ CLI 的安装记录为相邻的 `.tapit-install.json`，包含版本、二进制
 
 只用一部开启 USB 调试的 Android 手机或一个 ARM64 模拟器即可。连接手机并在电脑上确认 `adb devices` 能看到它。如果有多台设备，请用 `adb -s 序列号 reverse …` 指定一台。
 
-在仓库根目录打开第一个终端，启动中继，并保持终端打开。
+若使用发布包，在下载目录运行 `chmod +x tapit-server-0.1.0-darwin-arm64` 和 `./tapit-server-0.1.0-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788
@@ -246,7 +248,7 @@ tapit uninstall
 
 **卸载保留本地数据和手机授权。** 若希望旧手机永久失去权限，卸载前先执行 `tapit devices` 和 `tapit devices revoke <设备ID>`。重装并使用同一个 Tapit 数据目录后，仍授权的手机可重新连接。已解除的 Agent 接入需重新执行 `connect`。只想暂停后台设备服务，可单独执行 `tapit daemon uninstall`。
 
-`make package` 只为本机架构打包，不进行 Developer ID 分发签名或公证。
+macOS 二进制未使用 Apple Developer ID 签名或公证。如果系统限制运行下载的程序，可以按本文开头的步骤从源码构建。
 
 ## 手机回答 Agent 的问题
 

@@ -6,7 +6,7 @@
     "icon": "./assets/icon.png",
     "orientation": "default",
     "android": {
-      "package": "dev.tapit.mobile",
+      "package": "io.github.raqtpie.tapit",
       "versionCode": 1,
       "allowBackup": false,
       "permissions": [
