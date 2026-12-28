@@ -142,11 +142,13 @@ export class RoomSync {
     this.ctx.connection.lastList = 0
     this.client.emit()
   }
-  // Resume the foreground CLI worker after a transport reconnect or an
-  // explicit re-sync. Passive polling and unknown send results stay read-only.
-  resync(r: Room) {
+  // Only an explicit retry of a missing Desktop transcript can re-open
+  // its original window. Background repair and reconnect remain passive.
+  resync(r: Room, explicit = false) {
     if (r === this.client.active && r.id && !this.ctx.catalog.inScope(r)) return this.ctx.connection.refresh()
-    return this.sync(r, this.ctx.connection.foreground && this.ctx.catalog.isCLI(r))
+    const retryDesktop = explicit && r.agent === 'cc' && !r.uncertain &&
+      (r.noteKey === 'note.ccHistoryPending' || r.noteKey === 'note.ccSyncPending')
+    return this.sync(r, this.ctx.connection.foreground && (this.ctx.catalog.isCLI(r) || retryDesktop))
   }
   async sync(r: Room, wake = false) {
     if (this.client.active !== r || !this.ctx.connection.handle || r.action || !r.id || !this.ctx.catalog.inScope(r)) return
@@ -411,11 +413,15 @@ export class RoomSync {
       if (r.queue.length) r.paused = true
       r.pending = undefined
       this.ctx.actions.suspendQuestion(r)
-      r.noteKey = r.agent === 'cc' && !this.ctx.catalog.isCLI(r) ? 'note.ccSyncPending' : 'note.stateUnavailable'
+      // Both reads can miss while the same engine is attaching. Preserve
+      // the history hint instead of swapping banners on each polling tick.
+      if (r.agent !== 'cc' || this.ctx.catalog.isCLI(r)) r.noteKey = 'note.stateUnavailable'
+      else if (r.noteKey !== 'note.ccHistoryPending') r.noteKey = 'note.ccSyncPending'
       this.client.emit()
       return
     }
     const b = frame.body
+    if (r.loaded && !r.uncertain && r.noteKey === 'note.ccSyncPending') r.noteKey = undefined
     const changedTurn = turn !== b.turn_id
     // A reset can replace the entire live answer without changing its length.
     ticket.quiet = follow && !b.text && !changedTurn && step === b.step && offset === b.offset

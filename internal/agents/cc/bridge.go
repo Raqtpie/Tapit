@@ -214,6 +214,10 @@ func (b *bridge) handle(op string, v event) any {
 	if op == "/poll" && v.ID == "" {
 		return struct{}{}
 	}
+	co := b.discovered.checkouts[v.ID]
+	if co.pid != 0 && co.pid != v.peerPID {
+		return nil
+	}
 	if isCLI(v.ID) {
 		if !b.validChild(v) || op == "/index" {
 			return nil
@@ -251,7 +255,7 @@ func (b *bridge) handle(op string, v event) any {
 		return struct{}{}
 	}
 	if op == "/poll" && v.Self != nil && v.Self.ID == v.ID && v.Self.Project == v.Project {
-		if b.cfg.DiscoverProjects && v.Path != "" && !b.matchDesktopPoll(v) {
+		if b.cfg.DiscoverProjects && (v.Path != "" || co.pid != 0) && !b.matchDesktopPoll(v) {
 			return map[string]bool{"refresh": true}
 		}
 		e = b.bindEngine(*v.Self, v.SID)

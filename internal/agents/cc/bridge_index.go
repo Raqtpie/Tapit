@@ -26,15 +26,19 @@ const (
 func (b *bridge) pruneEngines(grace time.Duration) {
 	now := time.Now()
 	for id, e := range b.engines {
-		if isCLI(id) || now.Sub(e.seen) <= grace || e.job != nil || e.history != nil ||
-			e.preparingReview || e.exiting() || e.hasQuestion() ||
-			e.ask != nil && (e.ask.deciding || e.ask.live() || e.ask.suspended ||
-				e.ask.nativeBinding != "" && e.ask.choice == "" && !e.ask.delivered) {
-			continue
-		}
-		e.clear()
-		delete(b.engines, id)
+		b.pruneEngine(id, e, now, grace)
 	}
+}
+
+func (b *bridge) pruneEngine(id string, e *engine, now time.Time, grace time.Duration) {
+	if isCLI(id) || now.Sub(e.seen) <= grace || e.job != nil || e.history != nil ||
+		e.preparingReview || e.exiting() || e.hasQuestion() ||
+		e.ask != nil && (e.ask.deciding || e.ask.live() || e.ask.suspended ||
+			e.ask.nativeBinding != "" && e.ask.choice == "" && !e.ask.delivered) {
+		return
+	}
+	e.clear()
+	delete(b.engines, id)
 }
 
 // Cached sidebar rows are hints. Preserve live bindings, persisted CLI
@@ -165,7 +169,7 @@ func (b *bridge) replace(rows []session.Info) {
 // turn events before its first scheduled poll.
 func (b *bridge) bindEngine(self session.Info, sid string) *engine {
 	if co, ok := b.discovered.checkouts[self.ID]; ok && (co.sid == "" || co.sid != sid || co.project != self.Project ||
-		co.identity != hintIdentity(project{Path: co.path})) {
+		!co.current() || co.pid != 0 && !co.linked()) {
 		return nil
 	}
 	if !b.hintAllowed(self.ID, self.Project) {
@@ -230,7 +234,7 @@ func (b *bridge) live(id string) *engine {
 		return nil
 	}
 	if b.cfg.DiscoverProjects && !isCLI(id) {
-		if co, ok := b.discovered.checkouts[id]; ok && (co.sid != e.sid || co.project != e.project || co.identity != hintIdentity(project{Path: co.path})) {
+		if co, ok := b.discovered.checkouts[id]; ok && (co.sid != e.sid || co.project != e.project || !co.current()) {
 			return nil
 		}
 		if _, ok := b.project(e.project); !ok {

@@ -3,14 +3,17 @@
 package cc
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -198,6 +201,149 @@ func TestDesktopDiscoveryIsolatesInvalidSidebarRows(t *testing.T) {
 	}
 }
 
+func engineRecord(t *testing.T, home string, v event) string {
+	t.Helper()
+	dir := filepath.Join(home, ".claude", "sessions")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir, fmt.Sprintf("%d.json", v.peerPID))
+	raw, _ := json.Marshal(map[string]any{"pid": v.peerPID, "hostSessionId": v.ID, "sessionId": v.SID, "cwd": v.Path})
+	if err := os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestDesktopEnteredCheckoutFromMain(t *testing.T) {
+	_, b, home := discoveryFixture(t, false)
+	repo := filepath.Join(home, "one/repo")
+	row := catalogRecord(repo)
+	row.OriginCWD = repo
+	sibling := discoveryEvent(filepath.Join(home, "three"))
+	sibling.DesktopRows = []desktopCatalogRow{{ID: sibling.ID, CWD: sibling.Path}, row}
+	p := catalogReport(t, b, sibling)[row.ID]
+	dir := testCheckout(t, repo, filepath.Join(repo, ".claude/worktrees/entered"))
+	v := event{ID: row.ID, SID: uuid.NewString(), Path: dir, peerPID: 4242, Project: p,
+		Self: &session.Info{ID: row.ID, Project: p}, DesktopRows: []desktopCatalogRow{row}}
+	if b.dispatch("/desktop/projects", v) != nil {
+		t.Fatal("accepted unverified checkout")
+	}
+	foreign := v
+	foreign.Path = testCheckout(t, filepath.Join(home, "two/repo"), filepath.Join(home, "foreign"))
+	engineRecord(t, home, foreign)
+	if b.dispatch("/desktop/projects", foreign) != nil {
+		t.Fatal("cross-repo binding")
+	}
+	engineRecord(t, home, v)
+	if catalogReport(t, b, v)[row.ID] != p || b.dispatch("/poll", v) == nil || b.live(row.ID) == nil {
+		t.Fatal("engine failed to bind")
+	}
+	if catalogReport(t, b, sibling)[row.ID] != p {
+		t.Fatal("sibling lost the project")
+	}
+	if actual, ok := b.desktopRoot(row.ID, p); !ok || actual != dir {
+		t.Fatal("wrong live checkout")
+	}
+	stale := v
+	stale.Path = repo
+	if reply, ok := b.dispatch("/poll", stale).(map[string]bool); !ok || !reply["refresh"] {
+		t.Fatal("unexpected fallback to main tree")
+	}
+}
+
+func TestDesktopDiscoveryResumedCheckout(t *testing.T) {
+	for _, replace := range []string{"listed", "running"} {
+		t.Run(replace, func(t *testing.T) {
+			a, b, home := discoveryFixture(t, false)
+			repo := filepath.Join(home, "one/repo")
+			listed := testCheckout(t, repo, filepath.Join(repo, ".claude/worktrees/initial"))
+			running := testCheckout(t, repo, filepath.Join(repo, ".claude/worktrees/resumed"))
+			row := catalogRecord(listed)
+			row.OriginCWD, row.WorktreePath = repo, listed
+			peer := discoveryEvent(filepath.Join(home, "three"))
+			peer.DesktopRows = []desktopCatalogRow{{ID: peer.ID, CWD: peer.Path}, row}
+			project := catalogReport(t, b, peer)[row.ID]
+			self := session.Info{ID: row.ID, Project: project}
+			v := event{ID: row.ID, SID: uuid.NewString(), Project: project, Path: running, peerPID: 4222, Self: &self, DesktopRows: []desktopCatalogRow{row}}
+			reject := func(v event) {
+				t.Helper()
+				if b.dispatch("/desktop/projects", v) != nil || b.live(row.ID) != nil {
+					t.Fatal("unverified directory mismatch bound an engine")
+				}
+			}
+			reject(v)
+			for _, change := range []func(*event){
+				func(w *event) { w.ID = peer.ID },
+				func(w *event) { w.SID = uuid.NewString() },
+				func(w *event) { w.Path = listed },
+			} {
+				wrong := v
+				change(&wrong)
+				engineRecord(t, home, wrong)
+				reject(v)
+			}
+			for _, other := range []string{repo, filepath.Join(home, "three"), testCheckout(t, filepath.Join(home, "two/repo"), filepath.Join(home, "foreign"))} {
+				wrong := v
+				wrong.Path = other
+				engineRecord(t, home, wrong)
+				reject(wrong)
+			}
+			engineRecord(t, home, v)
+			if catalogReport(t, b, v)[row.ID] != project || b.dispatch("/poll", v) == nil || b.live(v.ID) == nil {
+				t.Fatal("resumed engine missing")
+			}
+			if catalogReport(t, b, peer)[row.ID] != project || catalogReport(t, b, v)[row.ID] != project {
+				t.Fatal("sibling refresh lost the original project")
+			}
+			if path, ok := b.desktopRoot(v.ID, project); !ok || path != running {
+				t.Fatal("workspace must follow the live engine")
+			}
+			for _, path := range []string{listed, repo, ""} {
+				stale := v
+				stale.Path = path
+				if reply, ok := b.dispatch("/poll", stale).(map[string]bool); !ok || !reply["refresh"] {
+					t.Fatal("accepted a heartbeat for another directory")
+				}
+			}
+			restarted := v
+			restarted.peerPID++
+			engineRecord(t, home, restarted)
+			if b.dispatch("/desktop/projects", restarted) != nil || b.dispatch("/poll", restarted) != nil {
+				t.Fatal("replaced a live process")
+			}
+			old := b.engines[v.ID]
+			old.seen = time.Now().Add(-2 * engineTTL)
+			old.history = &historySlot{command: command{reply: make(chan event, 1)}, released: make(chan struct{})}
+			if b.dispatch("/desktop/projects", restarted) != nil || b.engines[v.ID] != old {
+				t.Fatal("replaced an in-flight read")
+			}
+			old.history = nil
+			if catalogReport(t, b, restarted)[v.ID] != project || b.dispatch("/poll", restarted) == nil ||
+				b.live(v.ID) == nil || b.live(v.ID) == old || b.dispatch("/poll", v) != nil {
+				t.Fatal("process restart failed or accepted a late heartbeat")
+			}
+			v = restarted
+			a.Shutdown()
+			b = openDiscovery(t, a)
+			if catalogReport(t, b, v)[row.ID] != project || b.dispatch("/poll", v) == nil || b.live(v.ID) == nil {
+				t.Fatal("daemon restart lost the verified worktree")
+			}
+			path := map[string]string{"listed": listed, "running": running}[replace]
+			if err := os.Rename(path, path+"-old"); err != nil {
+				t.Fatal(err)
+			}
+			testCheckout(t, repo, path)
+			if b.live(v.ID) != nil || b.dispatch("/poll", v) != nil || b.dispatch("/desktop/projects", v) != nil {
+				t.Fatal("replaced checkout was accepted")
+			}
+			if _, ok := b.desktopRoot(v.ID, project); ok {
+				t.Fatal("replaced checkout still exposed a workspace")
+			}
+		})
+	}
+}
+
 // Run the assembled production Mod against the private Go listener using
 // only synthetic Desktop tools. The fixture makes no external requests.
 func TestDesktopDiscoveryModSidebar(t *testing.T) {
@@ -221,17 +367,38 @@ func TestDesktopDiscoveryModSidebar(t *testing.T) {
 			records = append(records, r)
 		}
 	}
-	run := func(owner desktopCatalogRow) {
+	run := func(owner desktopCatalogRow, engineRoot string) {
 		t.Helper()
-		input, _ := json.Marshal(map[string]any{"socket": b.cfg.Socket, "self": owner, "rows": records, "sid": uuid.NewString()})
+		input, _ := json.Marshal(map[string]any{"socket": b.cfg.Socket, "self": owner, "rows": records, "sid": uuid.NewString(), "engineRoot": engineRoot})
 		cmd := exec.CommandContext(t.Context(), node, "testdata/desktop_catalog.mjs")
 		cmd.Env = []string{"HOME=" + root, "PATH=/usr/bin:/bin"}
 		cmd.Stdin = bytes.NewReader(input)
-		if raw, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("Mod fixture failed: %s (%v)", strings.TrimSpace(string(raw)), err)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if engineRoot != owner.CWD {
+			ready, err := bufio.NewReader(stdout).ReadString('\n')
+			if err != nil || ready != "ready\n" {
+				t.Errorf("Mod fixture did not become ready: %v", err)
+			} else {
+				page, err := b.History(t.Context(), session.History{SessionID: owner.ID})
+				if err != nil || page.SessionID != owner.ID || len(page.Entries) != 2 ||
+					page.Entries[0].Text != "resumed question" || page.Entries[1].Text != "resumed answer" {
+					t.Errorf("missing resumed history: %+v (%v)", page, err)
+				}
+			}
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("Mod fixture failed: %s (%v)", strings.TrimSpace(stderr.String()), err)
 		}
 	}
-	run(self)
+	run(self, self.CWD)
 	snapshot, err := b.List(t.Context(), session.List{Agent: "cc", IncludeActivity: true, IncludeStartModels: true})
 	if err != nil || len(snapshot.Projects) != 4 || len(snapshot.Sessions) != 11 {
 		t.Fatalf("bad project or row count: %+v, %v", snapshot, err)
@@ -256,11 +423,23 @@ func TestDesktopDiscoveryModSidebar(t *testing.T) {
 		t.Fatal("listing woke a sibling or failed to bind its reporter")
 	}
 	b.mu.Unlock()
-	run(records[2])
+	run(records[2], records[2].CWD)
+	wantEngines := 2
+	if runtime.GOOS == "darwin" { // The real socket supplies LOCAL_PEERPID.
+		wantEngines++
+		resumed := testCheckout(t, second, filepath.Join(second, ".claude/worktrees/resumed"))
+		run(records[4], resumed)
+		b.mu.Lock()
+		got, ok := b.desktopRoot(records[4].ID, b.index[records[4].ID].Project)
+		b.mu.Unlock()
+		if !ok || got != resumed {
+			t.Fatal("Mod did not bind the live worktree")
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	got, ok := b.desktopRoot(records[2].ID, b.index[records[2].ID].Project)
-	if !ok || got != records[2].CWD || len(b.index) != 11 || len(b.engines) != 2 {
+	if !ok || got != records[2].CWD || len(b.index) != 11 || len(b.engines) != wantEngines {
 		t.Fatalf("worktree launch lost the sidebar or workspace %v", ok)
 	}
 }

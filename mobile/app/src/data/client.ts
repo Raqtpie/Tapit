@@ -299,7 +299,7 @@ export class Client {
   newRoom(g: Group, p: Project) { this.ctx.push.cancelRoute(); return this.ctx.catalog.newRoom(g, p) }
   isCLI(r: Room) { return this.ctx.catalog.isCLI(r) }
   refreshModels(r: Room) { return this.ctx.catalog.refreshModels(r) }
-  resync(r: Room) { return this.ctx.state.resync(r) }
+  resync(r: Room) { return this.ctx.state.resync(r, true) }
   sync(r: Room, wake = false) { return this.ctx.state.sync(r, wake) }
   history(r: Room, before = 0, wake = false) { return this.ctx.state.history(r, before, wake) }
   questionSince(r: Room) { return this.ctx.actions.questionSince(r) }

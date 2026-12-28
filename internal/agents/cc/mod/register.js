@@ -170,7 +170,8 @@ function descriptor(row) {
   if(!record)return
   const own=sessionState.discovery?.binding
   if(own&&own.id===record.id){
-    if(!same(record.cwd,own.path)||own.origin!==record.originCwd||own.worktree!==record.worktreePath)return
+    if(!same(record.cwd,own.listed)||own.origin!==record.originCwd||own.worktree!==record.worktreePath||
+       row.cliSessionId&&row.cliSessionId!==sessionState.sid)return
     return sidebarEntry(row,own.project)
   }
   // Creation and non-discovery flows still require the named folder itself.
@@ -191,11 +192,14 @@ async function syncProjects($,d,listed) {
   d.reading=(async()=>{
     try{
       const root=await $.session.root()
-      if(typeof root!=='string'||!root.startsWith('/')||spareRoot(root)||!same(d.cwd,root)||await $.session.id()!==d.sid)return false
+      if(typeof root!=='string'||!root.startsWith('/')||spareRoot(root)||await $.session.id()!==d.sid)return false
       const row=await get($,'self'),self=localRecord(row)
       const current=async()=>await $.session.id()===d.sid&&await $.session.root()===root&&
         d===sessionState.discovery&&d.sid===sessionState.sid&&(!sessionState.me||sessionState.me.id===self.id)
-      if(!self||!same(self.cwd,root)||row.cliSessionId&&row.cliSessionId!==d.sid||!await current())return false
+      if(!self||!same(d.cwd,root)&&!same(d.cwd,self.cwd)||row.cliSessionId&&row.cliSessionId!==d.sid||!await current())return false
+      // Desktop can retain the original checkout after a resume. Send both
+      // paths unchanged. Only a verified self binding can reconcile them.
+      if(d.binding&&d.binding.id!==self.id)return false
       const desktopRows=[self],siblings=new Map()
       if(listed){
         for(const item of listed){
@@ -214,12 +218,12 @@ async function syncProjects($,d,listed) {
          new Set(rows.map(p=>p.id)).size!==rows.length||new Set(rows.map(p=>p.path)).size!==rows.length||
          !await current())return false
       const projects=rows.map(p=>cfg.projects.find(x=>x.id===p.id&&x.path===p.path)||{id:p.id,path:p.path})
-      const owner=bindings?projects.find(p=>p.id===bindings[self.id]):projects.find(p=>!self.worktreePath&&same(root,p.path))
+      const owner=bindings?projects.find(p=>p.id===bindings[self.id]):projects.find(p=>!self.worktreePath&&same(self.cwd,root)&&same(root,p.path))
       const path=root.startsWith('/tmp/')?'/private'+root:root
       const prior=sessionState.workspace
       if(!owner||prior&&(prior.id!==owner.id||!same(root,prior.path))||
-         d.binding&&(d.binding.id!==self.id||d.binding.project!==owner.id||d.binding.origin!==self.originCwd||
-                     d.binding.worktree!==self.worktreePath))return false
+         d.binding&&(d.binding.project!==owner.id||d.binding.origin!==self.originCwd||
+                     d.binding.worktree!==self.worktreePath&&!same(self.cwd,root)))return false
       if(projects.length!==cfg.projects.length||projects.some((p,i)=>cfg.projects[i]!==p)){
         cfg.projects=projects
         modelStore.models=null;modelStore.startModels=null;creationState.creation=null;creationState.createTargets=[]
@@ -227,7 +231,7 @@ async function syncProjects($,d,listed) {
       // A checkout uses its own path in every working-directory and tool
       // check. Only its opaque sidebar project ID is shared with the repo.
       sessionState.workspace=prior||(same(root,owner.path)?owner:{id:owner.id,path})
-      d.binding={id:self.id,project:owner.id,path:sessionState.workspace.path,origin:self.originCwd,worktree:self.worktreePath}
+      d.binding={id:self.id,project:owner.id,listed:self.cwd,origin:self.originCwd,worktree:self.worktreePath}
       if(!listed)return true
       const result=[]
       for(const [id,value] of siblings){
@@ -321,7 +325,7 @@ async function attachSpare($,ticket,wait=false) {
       if(row&&Object.keys(row).length)break
     }
     if(!localRecord(row)||row.worktreePath&&!cfg.discoverProjects||row.cliSessionId&&row.cliSessionId!==engine||
-       !same(row.cwd,root)||await $.session.root()!==root||await $.session.id()!==engine||
+       !cfg.discoverProjects&&!same(row.cwd,root)||await $.session.root()!==root||await $.session.id()!==engine||
        ticket!==sessionState.spare)return false
     sessionState.sid=engine
     if(cfg.discoverProjects)sessionState.discovery={cwd:root,sid:sessionState.sid,attempts:0}
@@ -2451,8 +2455,11 @@ async function poll($,initialTurn=false) {
       const d=sessionState.discovery
       if(d.retired){bridgeState.timer?.();bridgeState.timer=null;sessionState.workspace=null;return}
       if(!sessionState.workspace&&d.attempts++%4!==0)return
-      await syncProjects($,d)
+      const synced=await syncProjects($,d)
       if(d!==sessionState.discovery||!sessionState.workspace||creationState.preparing)return
+      // A resumed checkout needs fresh proof when its Desktop row differs.
+      // Retry discovery before offering another command to this engine.
+      if(!synced&&d.binding&&!same(d.binding.listed,sessionState.workspace.path))return
     }
     const self=sessionState.me,engine=sessionState.sid,verified=await bound($)
     if(!verified)planState.exitDisplay=null

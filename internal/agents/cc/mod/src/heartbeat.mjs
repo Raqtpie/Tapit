@@ -1,6 +1,6 @@
 import { bridgeState, cfg, creationState, modelStore, planState, questionState, reviewState, sessionState, taskState, turnState } from './state.mjs'
 import { emit, rpc } from './transport.mjs'
-import { bound, catalog, descriptor, get, syncProjects } from './binding.mjs'
+import { bound, catalog, descriptor, get, same, syncProjects } from './binding.mjs'
 import { schedulePlanExit } from './plans.mjs'
 import { firstModes, permissionMode, scheduleSetting } from './permissions.mjs'
 import { safeModel } from './catalog.mjs'
@@ -22,8 +22,11 @@ async function poll($,initialTurn=false) {
       const d=sessionState.discovery
       if(d.retired){bridgeState.timer?.();bridgeState.timer=null;sessionState.workspace=null;return}
       if(!sessionState.workspace&&d.attempts++%4!==0)return
-      await syncProjects($,d)
+      const synced=await syncProjects($,d)
       if(d!==sessionState.discovery||!sessionState.workspace||creationState.preparing)return
+      // A resumed checkout needs fresh proof when its Desktop row differs.
+      // Retry discovery before offering another command to this engine.
+      if(!synced&&d.binding&&!same(d.binding.listed,sessionState.workspace.path))return
     }
     const self=sessionState.me,engine=sessionState.sid,verified=await bound($)
     if(!verified)planState.exitDisplay=null

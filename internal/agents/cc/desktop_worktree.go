@@ -1,10 +1,13 @@
 package cc
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"tapit/protocol/session"
 )
@@ -26,34 +29,62 @@ type desktopLocation struct {
 }
 
 type desktopCheckoutBinding struct {
-	desktopLocation
-	project string
-	sid     string // only a report from this engine can bind a checkout
+	desktopLocation // working directory, never the stale Desktop listing
+	project         string
+	sid             string          // only a report from this engine can bind a checkout
+	listed          desktopLocation // sidebar still lists the main tree or an earlier checkout
+	pid             int             // Unix peer that proved the discrepancy
 }
 
-// Read exactly one small Git linkage file. Never invoke git, enumerate
-// worktrees, read a config, or accept symlinks / devices as pointers.
-func gitLink(dir, name string) string {
+// Read one bounded, user-owned regular file, never a symlink or device.
+func checkoutRecord(dir, name string, limit int64) []byte {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer r.Close()
 	st, err := r.Lstat(name)
-	if err != nil || !st.Mode().IsRegular() || !singleLink(st) || !pendingOwner(st) || st.Size() > 4112 {
-		return ""
+	if err != nil || !st.Mode().IsRegular() || !singleLink(st) || !pendingOwner(st) || st.Size() > limit {
+		return nil
 	}
 	f, err := openSource(r, name)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 4113))
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	now, statErr := f.Stat()
-	if err != nil || len(b) > 4112 || statErr != nil || !sameSource(st, now) {
-		return ""
+	if err != nil || int64(len(b)) > limit || statErr != nil || !sameSource(st, now) {
+		return nil
 	}
+	return b
+}
+
+func gitLink(dir, name string) string {
+	b := checkoutRecord(dir, name, 4112)
 	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+}
+
+// Only the socket peer's own registration can corroborate an engine root
+// different from get_session(self). Never search sessions by title or path.
+func confirmsDesktopEngine(v event, path string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || v.peerPID <= 1 || path == "" {
+		return false
+	}
+	dir := filepath.Join(home, ".claude", "sessions")
+	if hintIdentity(project{Path: dir}) == "" {
+		return false
+	}
+	var record struct {
+		PID     int    `json:"pid"`
+		Desktop string `json:"hostSessionId"`
+		Engine  string `json:"sessionId"`
+		CWD     string `json:"cwd"`
+	}
+	raw := checkoutRecord(dir, strconv.Itoa(v.peerPID)+".json", 16<<10)
+	return json.Unmarshal(raw, &record) == nil && record.PID == v.peerPID &&
+		record.Desktop == v.ID && record.Engine == v.SID && discoveryPath(record.CWD) == path
 }
 
 // Git links a checkout to <repo>/.git/worktrees/<entry> and back to its
@@ -137,6 +168,47 @@ func (r *desktopResolver) location(row desktopCatalogRow) desktopLocation {
 	return loc
 }
 
+// EnterWorktree can leave the main tree in the sidebar. A restored chat
+// may also move from one checkout to another. The live destination must
+// always be a verified checkout of that same repo, bound to both IDs.
+func (r *desktopResolver) workspace(v event, listed desktopLocation) desktopLocation {
+	if listed.path == "" || listed.path == discoveryPath(v.Path) {
+		return listed
+	}
+	live := r.resolve(v.Path)
+	if live.path == live.root || live.identity == "" ||
+		live.root != listed.root || !confirmsDesktopEngine(v, live.path) {
+		return desktopLocation{}
+	}
+	return live
+}
+
+func (co desktopCheckoutBinding) current() bool {
+	return co.identity == hintIdentity(project{Path: co.path}) &&
+		(co.listed.path == "" || co.listed.identity == hintIdentity(project{Path: co.listed.path}))
+}
+
+func (co desktopCheckoutBinding) linked() bool {
+	return checkoutProject(co.path) == co.root &&
+		(co.listed.path == "" || co.listed.path == co.root || checkoutProject(co.listed.path) == co.root)
+}
+
+// A sibling may only supply the initial hint. Replacing a live engine requires
+// the old process to have gone quiet and all outstanding work to be released.
+func (b *bridge) canBindWorkspace(v event, live desktopLocation) bool {
+	prev := b.discovered.checkouts[v.ID]
+	if prev.sid == "" || prev.desktopLocation == live && (prev.pid == 0 || prev.pid == v.peerPID) {
+		return true
+	}
+	if prev.path == live.path && prev.identity != live.identity {
+		return false
+	}
+	if e := b.engines[v.ID]; e != nil {
+		b.pruneEngine(v.ID, e, time.Now(), engineTTL)
+	}
+	return b.engines[v.ID] == nil
+}
+
 // Called with b.mu held. A checkout is never an alias for a tool grant
 // or a fallback to the project's primary working tree.
 func (b *bridge) desktopCheckout(id string) bool {
@@ -154,7 +226,7 @@ func (b *bridge) desktopRoot(id, projectID string) (string, bool) {
 	}
 	if co, found := b.discovered.checkouts[id]; found {
 		if co.project != projectID || co.root != p.Path || co.sid == "" || b.engines[id] == nil ||
-			co.sid != b.engines[id].sid || co.identity != hintIdentity(project{Path: co.path}) || checkoutProject(co.path) != p.Path {
+			co.sid != b.engines[id].sid || !co.current() || !co.linked() {
 			return "", false
 		}
 		return co.path, true
@@ -173,7 +245,7 @@ func (b *bridge) matchesDesktopLocation(id, projectID string, loc desktopLocatio
 		return false
 	}
 	if co, ok := b.discovered.checkouts[id]; ok {
-		if co.project != projectID || co.desktopLocation != loc {
+		if co.project != projectID || co.desktopLocation != loc && co.listed != loc {
 			return false
 		}
 	} else if loc.root != loc.path && b.engines[id] != nil {

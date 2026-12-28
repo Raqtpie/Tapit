@@ -35,6 +35,7 @@ function rig(name = 'codex', extra = ['session.activity', 'session.stop.all'], p
   const hooks: {
     history?: (before: number, limit: number) => Promise<{ entries: Entry[]; more: boolean }>
     historyUnavailable?: boolean
+    stateUnavailable?: boolean
     list?: 'unavailable' | 'empty' | 'moved'
     lostReply?: 'session.continue' | 'approval.decision'
     sendResult?: { accepted?: boolean; code: string }
@@ -104,6 +105,7 @@ function rig(name = 'codex', extra = ['session.activity', 'session.stop.all'], p
             entries: [{ step: 1, text: '你好', role: 'user' }],
           })
         case 'session.read':
+          if (hooks.stateUnavailable) return frame('session.result', { accepted: false, code: 'not_available' })
           if (output.phase === 'pending') return frame('approval.request', { ...approval })
           if (output.phase === 'offline') throw Error('offline')
           return frame('message.delta', {
@@ -741,6 +743,24 @@ test('a healthy CC history refresh after T1 still advances its queue once', asyn
   assert.deepEqual(requests.filter(q => q.type === 'message.send').map(q => q.body),
     [{ session_id: 'current', text: 'queued' }])
   assert.ok(!r.note && !r.paused && !r.queue.length)
+})
+
+test('CC retries retain a single hint and only explicitly reopen the original chat', async t => {
+  const { c, requests, hooks } = rig('cc')
+  t.after(() => c.dispose())
+  await c.start()
+  const r = c.all[0]
+  c.active = r
+  hooks.historyUnavailable = hooks.stateUnavailable = true
+  await c.sync(r, true)
+  assert.equal(r.noteKey, 'note.ccHistoryPending')
+  await c.read(r)
+  assert.equal(r.noteKey, 'note.ccHistoryPending')
+  hooks.historyUnavailable = hooks.stateUnavailable = false
+  await c.resync(r)
+  assert.equal(requests.filter(q => q.type === 'session.history' && q.body.wake).length, 2)
+  assert.ok(r.loaded && !r.noteKey)
+  assert.ok(!requests.some(q => q.type === 'message.send'))
 })
 
 test('CC cold history and explicit desktop wake keep the original instructions', async t => {

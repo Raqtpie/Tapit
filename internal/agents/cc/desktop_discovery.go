@@ -231,7 +231,7 @@ func (b *bridge) discoverDesktop(v event) any {
 	if len(rows) == 0 { // Compatibility with a self-only Mod.
 		rows = []desktopCatalogRow{{ID: v.ID, CWD: v.Path}}
 	}
-	if rows[0].ID != v.ID || discoveryPath(rows[0].CWD) != discoveryPath(v.Path) {
+	if rows[0].ID != v.ID {
 		return nil
 	}
 	// A single verified get_session(self) may report list_sessions for this
@@ -266,8 +266,9 @@ func (b *bridge) discoverDesktop(v event) any {
 		}
 		locations[row.ID] = loc
 	}
+	workspace := resolver.workspace(v, locations[v.ID])
 	b.mu.Lock()
-	if !b.discoveryReporter(v) {
+	if workspace.path == "" || !b.discoveryReporter(v) {
 		return nil
 	}
 	bindings := make(map[string]string, len(rows))
@@ -293,7 +294,7 @@ func (b *bridge) discoverDesktop(v event) any {
 		}
 		bindings[row.ID] = id
 	}
-	if bindings[v.ID] == "" {
+	if bindings[v.ID] == "" || !b.canBindWorkspace(v, workspace) {
 		return nil
 	}
 	general := !d.generalChecked && autoGeneral(b.cfg)
@@ -311,7 +312,7 @@ func (b *bridge) discoverDesktop(v event) any {
 		if err != nil {
 			return nil
 		}
-		if !b.discoveryReporter(v) || !b.matchesDesktopLocation(v.ID, bindings[v.ID], locations[v.ID]) {
+		if !b.discoveryReporter(v) || !b.matchesDesktopLocation(v.ID, bindings[v.ID], locations[v.ID]) || !b.canBindWorkspace(v, workspace) {
 			b.mu.Unlock()
 			_, _ = b.storeDiscoveredProjects(previous, false)
 			discardEmptyGeneral(created)
@@ -339,7 +340,7 @@ func (b *bridge) discoverDesktop(v event) any {
 	}
 	for id, p := range bindings {
 		loc := locations[id]
-		if loc.path == loc.root {
+		if loc.path == loc.root && !(id == v.ID && workspace.path != loc.path) {
 			continue
 		}
 		co := d.checkouts[id]
@@ -355,6 +356,11 @@ func (b *bridge) discoverDesktop(v event) any {
 		}
 		if id == v.ID {
 			co.sid = v.SID
+			co.desktopLocation = workspace
+			co.listed, co.pid = desktopLocation{}, 0
+			if workspace != loc {
+				co.listed, co.pid = loc, v.peerPID
+			}
 		}
 		d.checkouts[id] = co
 	}

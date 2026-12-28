@@ -172,6 +172,47 @@ test('optional project discovery registers only the assigned Desktop folder, nev
  }
 })
 
+test('a resumed worktree needs a verified Desktop binding and keeps the live root',async()=>{
+ const listed=seed.cwd+'/.claude/worktrees/original',root=seed.cwd+'/.claude/worktrees/resumed'
+ for(const scenario of ['engine','desktop','third','foreign sid','unverified','changed']){
+   const f=await fixture({userPlugin:true,discoverProjects:true,projects:[]},false)
+   const {api,hooks,state,posts}=f
+   const row={...seed,cwd:listed,worktreePath:listed,originCwd:seed.cwd,cliSessionId:scenario==='foreign sid'?'other':'engine'}
+   api.session.root=async()=>root
+   api.mcp.call=async(_g,op)=>({structuredContent:op==='get_session'?row:[row]})
+   let valid=scenario!=='unverified'
+   const fetch=api.http.fetch
+   api.http.fetch=async(url,opts)=>{
+     const res=await fetch(url,opts)
+     if(url.endsWith('/desktop/projects')){
+       if(scenario==='changed')api.session.id=async()=>'other'
+       res.text=JSON.stringify({projects:cfg.projects,bindings:valid?{[id]:'p'}:{}})
+     }
+     return res
+   }
+   await hooks['session.start'](api,{cwd:scenario==='desktop'?listed:scenario==='third'?'/another':root},identity)
+   await state.poll()
+   await state.poll()
+   const live=()=>posts.filter(p=>p.op==='poll'&&p.self)
+   if(!['engine','desktop'].includes(scenario)){
+     assert.equal(live().length,0,scenario)
+     assert.ok(!posts.some(p=>p.op==='index'),scenario)
+     continue
+   }
+   assert.equal(posts.find(p=>p.op==='projects').desktopRows[0].cwd,listed)
+   assert.equal(live().at(-1).path,root)
+   assert.equal(live().at(-1).id,id)
+   valid=false
+   for(let i=0;i<16;i++)await state.poll()
+   const before=live().length
+   await state.poll()
+   assert.equal(live().length,before)
+   valid=true
+   await state.poll()
+   assert.equal(live().length,before+1)
+ }
+})
+
 test('Desktop refusal is distinct from an uncertain result and releases the pending prompt',async()=>{
  for(const op of ['continue','send']){
    for(const kind of ['drop','malformed','conflicting','lost']){

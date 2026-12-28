@@ -1,10 +1,16 @@
 // Offline get_session/list_sessions responses and a real Tapit Unix socket.
 import {strict as assert} from 'node:assert'
 import {request} from 'node:http'
-import {readFileSync} from 'node:fs'
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {assemble} from '../mod/build.mjs'
 
-const {socket,sid,self,rows}=JSON.parse(readFileSync(0,'utf8'))
+const {socket,sid,self,rows,engineRoot}=JSON.parse(readFileSync(0,'utf8'))
+if(engineRoot!==self.cwd){
+  assert.ok(socket.startsWith(process.env.HOME+'/tapit/cc/'))
+  const dir=process.env.HOME+'/.claude/sessions'
+  mkdirSync(dir,{recursive:true,mode:0o700})
+  writeFileSync(dir+'/'+process.pid+'.json',JSON.stringify({pid:process.pid,sessionId:sid,hostSessionId:self.id,cwd:engineRoot}),{flag:'wx',mode:0o600})
+}
 const cfg={socket,userPlugin:true,discoverProjects:true,create:true,projects:[],redact:true}
 const code=(await assemble()).replace('__TAPIT_SETTINGS__',JSON.stringify(cfg))
 const mod=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'))
@@ -13,10 +19,11 @@ mod.register((name,...args)=>{hooks[name]=args.at(-1);return {catch(){}}})
 const model='claude-opus-5-5'
 const native=({id,...row})=>({...row,sessionId:id,model,effort:'high',title:'sensitive sample',other:'not projected'})
 const invalid={sessionId:'local_11223344-0123-4123-8321-102938475612',cwd:'/excluded'}
-let poll,folder=self.cwd,policy='allow',moved=false
+let poll,folder=engineRoot,policy='allow',moved=false
 const api={
   clock:{every(_ms,cb){poll=cb;return ()=>{poll=undefined}}},
-  session:{root:async()=>folder,id:async()=>sid,model:async()=>model},
+  session:{root:async()=>folder,id:async()=>sid,model:async()=>model,
+    messages:async()=>[{role:'user',text:'resumed question'},{role:'assistant',text:'resumed answer'}]},
   settings:{read:async()=>undefined},
   config:{list:async()=>[{key:'model',kind:'choice',provider:{plugin:'engine',tier:'core'},value:model,options:[model,'sonnet']}]},
   state:{get:async()=>({value:'default',version:1})},
@@ -52,7 +59,7 @@ const api={
     return response
   }}
 }
-await hooks['session.start'](api,{cwd:self.cwd},x=>x)
+await hooks['session.start'](api,{cwd:engineRoot},x=>x)
 assert.equal(typeof poll,'function')
 await poll()
 await poll()
@@ -62,9 +69,18 @@ assert.equal(index?.rows.length,rows.length)
 assert.equal(index.rows[0].id,self.id)
 assert.ok(index.rows.every(r=>r.title===''&&!r.cwd&&!r.worktreePath&&!r.originCwd))
 const live=posts.find(p=>p.path==='/poll'&&p.body.self?.id===self.id)?.body
-assert.equal(live?.path,self.cwd)
+assert.equal(live?.path,engineRoot)
 assert.ok(live?.createTargets?.includes('@general'))
 assert.ok(live?.modelState?.startProjects?.includes('@general'))
+if(engineRoot!==self.cwd){
+  process.stdout.write('ready\n')
+  const answered=()=>posts.some(p=>p.path==='/ack'&&p.body.page&&p.ok)
+  for(let i=0;i<250&&!answered();i++){
+    await poll()
+    if(!answered())await new Promise(resolve=>setTimeout(resolve,10))
+  }
+  assert.ok(answered())
+}
 // A denied refresh or a changed reporter cannot overwrite a good index.
 policy='ask'
 for(let i=0;i<40;i++)await poll()
@@ -72,7 +88,7 @@ policy='allow'
 moved=true
 for(let i=0;i<40;i++)await poll()
 assert.equal(posts.filter(p=>p.path==='/index').length,1)
-folder=self.cwd
+folder=engineRoot
 moved=false
 for(let i=0;i<48;i++)await poll()
 assert.ok(posts.filter(p=>p.path==='/index').length>1)
