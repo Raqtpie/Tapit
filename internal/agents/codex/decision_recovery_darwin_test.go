@@ -60,6 +60,8 @@ func runDecisionRecovery(t *testing.T, cli string, answered int) {
 	var seq atomic.Int32
 	showPatch, afterPatch, complete := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var observed atomic.Bool
+	const followUp = "TAPIT_FOLLOW_UP_AFTER_ANSWER"
+	var steered atomic.Bool
 	// A follow-up model request must contain exactly the requested answers.
 	expected := []asyncReply{
 		{ID: `["request_user_input_async","choice",0]`, Question: "Format?", Answer: "JSON"},
@@ -86,12 +88,16 @@ func runDecisionRecovery(t *testing.T, cli string, answered int) {
 		}
 		_ = json.Unmarshal(raw, &req)
 		var got []asyncReply
+		followUps := 0
 		for _, in := range req.Input {
 			if in.Role != "user" {
 				continue
 			}
 			for _, line := range in.Content {
 				text := strings.TrimSpace(line.Text)
+				if text == followUp {
+					followUps++
+				}
 				if strings.HasPrefix(text, beginReplies) && strings.HasSuffix(text, endReplies) {
 					var rows []asyncReply
 					if json.Unmarshal([]byte(text[len(beginReplies):len(text)-len(endReplies)]), &rows) == nil {
@@ -102,6 +108,9 @@ func runDecisionRecovery(t *testing.T, cli string, answered int) {
 		}
 		if reflect.DeepEqual(got, expected) {
 			observed.Store(true)
+			if followUps == 1 {
+				steered.Store(true)
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		send := func(kind string, fields object) {
@@ -278,6 +287,9 @@ request_max_retries = 0
 	} else if _, ok := read().(question.Request); ok {
 		t.Fatal("fully answered item revived")
 	}
+	if err := c.Steer(ctx, message.Steer{SessionID: s.ID, TurnID: old.TurnID, Text: followUp}); err != nil {
+		t.Fatal("steer after answered question", err)
+	}
 	close(complete)
 	wait("completed turn", func() bool {
 		v, ok := read().(message.Delta)
@@ -285,6 +297,9 @@ request_max_retries = 0
 	})
 	if !observed.Load() {
 		t.Fatal("combined answers missing from native follow-up model input")
+	}
+	if !steered.Load() {
+		t.Fatal("expected one follow-up alongside the answers in the same turn")
 	}
 	t.Logf("one turn, peer answered %d / 2, restored %d, exact submitted answers confirmed", answered, 2-answered)
 }

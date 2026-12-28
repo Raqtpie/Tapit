@@ -167,10 +167,8 @@ func (c *client) activity(t thread, p project) session.Activity {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if s := c.states[t.ID]; s != nil && s.project.sameBinding(p) && !s.replaying && s.status == "running" {
-		for _, q := range s.questions {
-			if !q.sent && q.card.TurnID == s.turnID {
-				return session.Pending
-			}
+		if s.openQuestion() != nil {
+			return session.Pending
 		}
 		for _, r := range s.pending {
 			if !r.used && r.msg.TurnID == s.turnID && r.msg.ActiveAt(time.Now().UnixMilli()) {

@@ -225,7 +225,7 @@ func (c *client) Steer(ctx context.Context, q message.Steer) error {
 		return err
 	}
 	c.mu.Lock()
-	ready := c.states[id] == s && s.status == "running" && !s.replaying && s.turnID == q.TurnID && len(s.pending) == 0 && len(s.questions) == 0
+	ready := c.states[id] == s && s.status == "running" && !s.replaying && s.turnID == q.TurnID && len(s.pending) == 0 && s.openQuestion() == nil
 	c.mu.Unlock()
 	if !ready {
 		return agents.ErrPromptNotSubmitted
@@ -487,11 +487,9 @@ func (c *client) Read(ctx context.Context, q session.Read) (protocol.Payload, er
 			return p.msg, nil
 		}
 	}
-	if q.IncludeQuestion {
-		for _, r := range s.questions {
-			if !r.sent && s.status == "running" && r.card.TurnID == s.turnID {
-				return r.card, nil
-			}
+	if q.IncludeQuestion && s.status == "running" {
+		if r := s.openQuestion(); r != nil {
+			return r.card, nil
 		}
 	}
 	tid, status := s.turnID, s.status

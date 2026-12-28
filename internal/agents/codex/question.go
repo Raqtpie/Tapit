@@ -18,6 +18,18 @@ type pendingQuestion struct {
 	sent  bool
 	async bool
 }
+
+// Answered async items remain in this turn to suppress duplicate delivery.
+// Use the same pending state for the chat, sidebar and turn steering.
+func (s *state) openQuestion() *pendingQuestion {
+	for _, p := range s.questions {
+		if !p.sent && p.card.TurnID == s.turnID {
+			return p
+		}
+	}
+	return nil
+}
+
 type inputQuestion struct {
 	ID, Header, Question string
 	IsOther, IsSecret    bool

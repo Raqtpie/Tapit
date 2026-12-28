@@ -45,6 +45,20 @@ func asked(t *testing.T) (*client, *state, question.Answer) {
 		{ID: "color", Custom: "Ocean", Selected: []int{}}, {ID: "format", Selected: []int{1}},
 	}}
 }
+func TestSteeringPendingQuestionTracksUnansweredItems(t *testing.T) {
+	_, s, _ := asked(t)
+	pending := s.questions[0]
+	answered := &pendingQuestion{async: true, sent: true, card: pending.card}
+	s.questions = append([]*pendingQuestion{answered}, s.questions...)
+	if s.openQuestion() != pending {
+		t.Fatal("earlier answered item hid a live question")
+	}
+	pending.sent = true
+	if s.openQuestion() != nil || len(s.questions) != 2 {
+		t.Fatal("answered items should only prevent repeat answers")
+	}
+}
+
 func TestQuestionConcurrentReply(t *testing.T) {
 	c, s, a := asked(t)
 	var wg sync.WaitGroup
