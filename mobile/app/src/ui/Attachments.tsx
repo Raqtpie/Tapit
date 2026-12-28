@@ -3,8 +3,9 @@ import { ActivityIndicator, Image, ScrollView, Text, View } from 'react-native'
 import { Directory, File, Paths } from 'expo-file-system'
 import { useStore } from 'zustand'
 import type { Client, Room } from '../data/client'
-import { downloadReplyFile, fileName, type FileRef, type FileTarget } from '../data/replyFiles'
+import { deliveredName, downloadReplyFile, fileName, type FileRef, type FileTarget } from '../data/replyFiles'
 import { useCopy } from '../i18n'
+import { InlineVisual } from './Visual'
 import { Icon, Press, usePalette, u } from './design'
 
 type Props = { c: Client; r: Room }
@@ -69,6 +70,8 @@ function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
   const p = usePalette(), t = useCopy()
   const [source, setSource] = useState<string>()
   const [failed, setFailed] = useState(false)
+  const generated = uri.startsWith('tapit-output:///generated-')
+  const [ratio, setRatio] = useState(1)
   const online = c.online
   useEffect(() => {
     if (!online || !r.id) return
@@ -88,7 +91,7 @@ function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
           r.id,
           { id, uri },
           file.uri,
-          Paths.availableDiskSpace,
+          Math.min(Paths.availableDiskSpace, 16 * 1024 * 1024),
           current,
           (q) => c.downloadFile(r, q),
         )
@@ -106,9 +109,11 @@ function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
   }, [c, r, id, uri, online])
   return <Press compact label={t('chat.message.image')} onPress={() => open({uri, ref:{uri,id}})}
       disabled={!online || (!source && !failed)}
-      style={{ ...u.center, borderRadius: 14, overflow: 'hidden', width: 180, height: failed ? 48 : 166, backgroundColor:p.bubble }}>
+      style={{ ...u.center, borderRadius: 14, overflow: 'hidden', ...(generated ? {width:'100%', aspectRatio:failed ? undefined : ratio, height:failed ? 48 : undefined} : {width:180, height:failed ? 48 : 166}), backgroundColor:p.bubble }}>
     {failed ? <Icon icon="image" size={20} color={p.muted} /> : source
-      ? <Image source={{uri:source}} style={{width:'100%',height:'100%'}} resizeMode="contain" onError={() => setFailed(true)} />
+      ? <Image source={{uri:source}} style={{width:'100%',height:'100%'}} resizeMode="contain" onLoad={({nativeEvent:{source: img}}) => {
+          if (generated && img.width && img.height) setRatio(Math.min(3, Math.max(0.65, img.width / img.height)))
+        }} onError={() => setFailed(true)} />
       : <ActivityIndicator color={p.muted} />}
   </Press>
 }
@@ -116,4 +121,21 @@ function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
 export function UploadedImages({c,r,files,open}: Props & {files: FileRef[];open:Open}) {
   return <>{files.map((f,i) => /^tapit-image:\/\/\/image-\d+\.(jpg|png|webp|gif)$/.test(f.uri)
     ? <UploadedImage key={i+'-'+f.id} c={c} r={r} {...f} open={open} /> : null)}</>
+}
+
+export function DeliveredFiles({ c, r, files, open, exclude }: Props & { files: FileRef[]; open: Open; exclude: () => void }) {
+  const p = usePalette()
+  return <>{files.map((ref, index) => {
+    if (r.agent === 'cc' && /^tapit-visual:\/\/\/visual-\d+\.html$/.test(ref.uri))
+      return <InlineVisual key={index+'-'+ref.id} client={c} room={r} file={ref} open={open} exclude={exclude}/>
+    const name = deliveredName(ref)
+    if (!name) return null
+    if (imageName.test(name)) return <UploadedImage key={index+'-'+ref.id} c={c} r={r} {...ref} open={open} />
+    return <Press key={ref.id} compact label={name} disabled={!c.online}
+        onPress={() => open({ uri: ref.uri, ref })}
+        style={{ ...u.line, gap: 5, paddingVertical: 8, maxWidth: '100%' }}>
+      <Icon icon="file" size={16} color={p.info} />
+      <Text numberOfLines={2} style={{color:p.info,flexShrink:1}}>{name}</Text>
+    </Press>
+  })}</>
 }

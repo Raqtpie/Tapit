@@ -15,6 +15,13 @@ type InputImage struct {
 	Data []byte `json:"-"`
 }
 
+// Output holds either an encoded raster image or a standalone HTML/SVG
+// widget. Neither form grants permission to open a path on the host.
+type Output struct {
+	Data   []byte
+	Widget bool
+}
+
 var inputImageURI = regexp.MustCompile(`^tapit-image:///image-[0-9]+\.(jpg|png|webp|gif)$`)
 
 func (r Reference) InputImage() bool { return inputImageURI.MatchString(r.URI) }

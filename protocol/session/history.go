@@ -42,15 +42,19 @@ func (v History) Valid() bool {
 }
 
 type Entry struct {
-	InputImages []InputImage `json:"-"` // Local to the adapter and authenticated daemon.
-	Files       []Reference  `json:"files,omitempty"`
-	Progress    *Progress    `json:"progress,omitempty"`
-	Step        int          `json:"step"`
-	Role        string       `json:"role"`
-	Text        string       `json:"text"`
-	Model       string       `json:"model,omitempty"`
-	Effort      string       `json:"effort,omitempty"`
-	Truncated   bool         `json:"truncated,omitempty"`
+	// Outputs are assistant artifacts from completed native tool calls. The
+	// daemon exchanges their bytes for scoped file handles before encoding.
+	Outputs        []Output     `json:"-"`
+	DeliveredFiles []string     `json:"-"` // Completed native file deliveries. Only opaque handles leave the daemon.
+	InputImages    []InputImage `json:"-"` // Local to the adapter and authenticated daemon.
+	Files          []Reference  `json:"files,omitempty"`
+	Progress       *Progress    `json:"progress,omitempty"`
+	Step           int          `json:"step"`
+	Role           string       `json:"role"`
+	Text           string       `json:"text"`
+	Model          string       `json:"model,omitempty"`
+	Effort         string       `json:"effort,omitempty"`
+	Truncated      bool         `json:"truncated,omitempty"`
 	// An assistant item known to be progress, even if the next row is
 	// user input inserted into this same turn. Absence carries no finality.
 	Intermediate bool `json:"intermediate,omitempty"`
@@ -96,10 +100,10 @@ func (v Page) Valid() bool {
 		}
 		// An image-only message can contain adapter bytes before registration,
 		// or opaque references once prepared for the phone.
-		if e.Text == "" && (e.Role != "user" || len(e.Files) == 0 && len(e.InputImages) == 0) {
+		if e.Text == "" && len(e.Files) == 0 && len(e.InputImages) == 0 && len(e.Outputs) == 0 {
 			return false
 		}
-		if len(e.Files) > 128 || len(e.InputImages) != 0 && e.Role != "user" {
+		if len(e.Files) > 128 || len(e.InputImages) != 0 && e.Role != "user" || len(e.Outputs) != 0 && e.Role != "assistant" {
 			return false
 		}
 		for _, image := range e.InputImages {

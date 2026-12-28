@@ -19,6 +19,8 @@ type item struct {
 	Changes                         []fileChange
 	sources                         []imageSource
 	inputImages                     []session.InputImage
+	generated                       *generatedImage
+	output                          []byte
 }
 
 // ThreadItem is a tagged union. In particular reasoning.content contains
@@ -36,6 +38,12 @@ func (i *item) UnmarshalJSON(data []byte) error {
 	if wire.Type == "userMessage" && len(wire.Content) != 0 {
 		if err := (*item)(&wire.plain).decodeUserContent(wire.Content); err != nil {
 			return err
+		}
+	}
+	if wire.Type == "imageGeneration" && wire.Status == "completed" {
+		var result generatedImage
+		if json.Unmarshal(data, &result) == nil && result.Failure == nil {
+			wire.generated = &result
 		}
 	}
 	*i = item(wire.plain)
@@ -134,13 +142,27 @@ func (t turn) appendHistory(dst []session.Entry, choice selection) []session.Ent
 		}
 	}
 	seenReply := false
+	reply := -1
 	for i := len(t.Items) - 1; i >= 0; i-- {
 		it := t.Items[i]
+		if len(it.output) != 0 {
+			// Desktop places a generated image below the following response.
+			// Image-only turns still need their own visible history row.
+			if reply < 0 {
+				reply = len(dst)
+				dst = append(dst, session.Entry{Role: "assistant", Model: choice.model, Effort: choice.effort,
+					Intermediate: seenReply || t.Status != "completed", SentAtMS: it.CompletedAtMS})
+				seenReply = true
+			}
+			dst[reply].Outputs = append([]session.Output{{Data: it.output}}, dst[reply].Outputs...)
+			continue
+		}
 		e, ok := textEntry(it, choice)
 		if !ok {
 			continue
 		}
 		if e.Role == "user" {
+			reply = -1
 			if session.ValidMessageTime(it.StartedAtMS) {
 				e.SentAtMS = it.StartedAtMS
 			} else if session.ValidMessageTime(it.CompletedAtMS) {
@@ -149,6 +171,7 @@ func (t turn) appendHistory(dst []session.Entry, choice selection) []session.Ent
 				e.SentAtMS = turnTimeMS(t.StartedAt)
 			}
 		} else {
+			reply = len(dst)
 			if session.ValidMessageTime(it.CompletedAtMS) {
 				e.SentAtMS = it.CompletedAtMS
 			}
@@ -197,6 +220,9 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 	for _, row := range walk.remaining {
 		for _, img := range row.InputImages {
 			images.left -= len(img.Data)
+		}
+		for _, output := range row.Outputs {
+			images.left -= len(output.Data)
 		}
 	}
 	size := 0

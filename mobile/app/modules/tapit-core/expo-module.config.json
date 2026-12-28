@@ -1,7 +1,7 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["TapitModule"],
+    "modules": ["TapitModule", "TapitDocument"],
     "appDelegateSubscribers": ["TapitPushSubscriber"]
   },
   "android": {"modules": ["dev.tapit.core.TapitModule", "dev.tapit.core.TapitDocument"]}

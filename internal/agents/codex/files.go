@@ -32,8 +32,13 @@ func (c *client) mayReadBoundFile(ctx context.Context, id, path string) bool {
 	defer c.mu.Unlock()
 	s := c.states[id]
 	k := settings.key
-	if s == nil || s.policy.revision != settings.permissions.Revision || s.project.detached || k.modified {
+	if s == nil || s.policy.revision != settings.permissions.Revision || k.modified {
 		return false
+	}
+	if s.project.detached {
+		// Desktop assigns its own cwd to ordinary chats. Their visualizations
+		// belong to this exact chat, even without a registered project root.
+		return chatVisualization(s.project, id, path, k)
 	}
 	// The approval cadence is independent of the filesystem profile.
 	// Desktop can use its built-in full access sandbox with on-request approvals.
@@ -48,4 +53,14 @@ func (c *client) mayReadBoundFile(ctx context.Context, id, path string) bool {
 	}
 	rel, err := filepath.Rel(s.project.Dir, path)
 	return err == nil && filepath.IsLocal(rel) && s.project.valid()
+}
+
+func chatVisualization(p project, id, path string, k permissionKey) bool {
+	if !p.valid() || filepath.Clean(path) != path || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".html") ||
+		k.modified || !(k.matchesProfile(fullProfile) || k.matchesProfile(workspaceProfile) || k.matchesProfile(readOnlyProfile)) {
+		return false
+	}
+	parent := filepath.Dir(path)
+	return parent == filepath.Join(p.Dir, "visualizations") ||
+		(k.writeRoot != "" && parent == k.writeRoot && filepath.Base(parent) == id)
 }

@@ -51,28 +51,50 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
-async function history($, before, limit, imageKey, taskReports, owner) {
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets) {
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
   let i=before?Math.min(before,rows.length):rows.length
   const images=imageKey?await pageImages($,rows,i,limit):undefined
   let proposals=[]
   if(!cfg.launch&&taskReports)try{proposals=proposalRows(rows)}catch{}
-  const cards=turnCards(rows,new Set(proposals.map(p=>p.step)))
+  const deliveries=!cfg.launch&&delivered?new Map():undefined
+  const visuals=!cfg.launch&&widgets?new Map():undefined
+  const cards=turnCards(rows,new Set(proposals.map(p=>p.step)),deliveries,visuals)
+  // Leave space for the page and other metadata in the 2 MiB local RPC.
+  // Count escaped JSON units, including up to three UTF-8 bytes per unit.
+  let remaining=384*1024
   const entries=[]
   let bytes=0,more=false
   while(i>0) {
     const row=rows[--i]
     const imageOnly=images?.has(i)&&!row.text?.trim()
-    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly)continue
+    const delivery=deliveries?.get(i)
+    const visual=visuals?.get(i)
+    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly&&!delivery&&!visual)continue
     if(entries.length>=limit||bytes>=20000){more=true;break}
-    const text=imageOnly?'[Image]':row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,'')
+    if(visual){
+      const cost=JSON.stringify(visual).length+16
+      if(cost>remaining&&entries.length){more=true;break}
+      if(cost<=remaining){widgets[i]=visual;remaining-=cost}
+    }
+    const text=imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
+      delivery?delivery.caption||'[File]':widgets?.[i]?'':'[Visualization]'
+    if(delivery){
+      const paths=[]
+      for(const path of delivery.files){
+        if(bytes+path.length>48000)break
+        paths.push(path)
+        bytes+=path.length
+      }
+      if(paths.length)delivered[i]=paths
+    }
     bytes+=text.length
     const tag=turnState.metadata.get(row.uuid||i)
     const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
-    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<row.text.length,...info})
+    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
   }
   if(images){
     await sendPageImages($,imageKey,entries,images)

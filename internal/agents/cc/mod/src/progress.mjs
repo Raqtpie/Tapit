@@ -32,7 +32,10 @@ function wrapInfo(call) {
   const replies=[]
   for(const choice of input.actions.slice(0,6)){
     const label=visibleField(choice?.label,60)
-    if(!label||Object.keys(choice).length!==1||/^[!\/]|[\r\n\t]/.test(label)||replies.includes(label))continue
+    // Desktop also tags ordinary verification replies with action=verify.
+    // Forward only the chosen text. Never execute an application action.
+    if(!label||Object.keys(choice).some(k=>k!=='label'&&(k!=='action'||choice.action!=='verify'))||
+       /^[!\/]|[\r\n\t]/.test(label)||replies.includes(label))continue
     replies.push(label)
   }
   if(replies.length&&/^[A-Za-z0-9_.:-]{1,256}$/.test(call.tool_use_id)) {
@@ -41,7 +44,7 @@ function wrapInfo(call) {
   }
   return out
 }
-function turnCards(rows,proposalSteps) {
+function turnCards(rows,proposalSteps,deliveries,visuals) {
   const cards=new Map()
   const failed=new Set(),succeeded=new Set(),seen=new Set()
   for(const row of rows)if(row?.role==='user'&&Array.isArray(row.toolResults))
@@ -50,8 +53,9 @@ function turnCards(rows,proposalSteps) {
       if(result.isError)failed.add(result.tool_use_id)
       else if(result.isError===false||result.result!==undefined||typeof result.text==='string')succeeded.add(result.tool_use_id)
     }
-  let plan,wrap,last=-1
+  let plan,wrap,last=-1,files=[],fileStep=-1,caption
   function finish(current) {
+    if(deliveries&&files.length)deliveries.set(last<0?fileStep:last,{files,caption})
     if(last<0||!plan&&!wrap)return
     const data={...wrap}
     if(plan)data.plan=plan
@@ -67,6 +71,7 @@ function turnCards(rows,proposalSteps) {
     if(row?.role==='user'&&!row.toolResults?.length){
       finish(false)
       last=-1;plan=undefined;wrap=undefined
+      files=[];fileStep=-1;caption=undefined
       continue
     }
     if(row?.role!=='assistant')continue
@@ -79,6 +84,30 @@ function turnCards(rows,proposalSteps) {
       seen.add(id)
       if(call.tool===planTool)plan=planChange(plan,call.input)
       if(call.tool===wrapTool)wrap=wrapInfo(call)
+      // A widget is a separate assistant item in the Desktop transcript.
+      // Keep it at its original position between the prose and the recap.
+      if(visuals&&call.tool==='mcp__visualize__show_widget'&&
+         !row.agentId&&!row.agent_id&&!row.isMeta&&!row.isSynthetic){
+        const code=call.input.widget_code
+        if(typeof code==='string'&&code.length<=384*1024&&code.trim()&&!code.includes('\0')){
+          const list=visuals.get(i)||[]
+          list.push(code)
+          visuals.set(i,list)
+        }
+      }
+      // Only completed native deliveries, never a path in assistant text,
+      // a failed attempt or an intermediate tool's image result.
+      if(deliveries&&call.tool==='SendUserFile'&&Array.isArray(call.input.files)&&
+         !row.agentId&&!row.agent_id&&!row.isMeta&&!row.isSynthetic){
+        for(const path of call.input.files){
+          if(files.length>=128)break
+          if(typeof path!=='string'||!path.startsWith('/')||visibleField(path,4096)!==path||
+             /[\r\n\t]/.test(path)||files.includes(path))continue
+          fileStep=i
+          files.push(path)
+          caption??=visibleField(call.input.caption,400)
+        }
+      }
     }
   }
   finish(true)

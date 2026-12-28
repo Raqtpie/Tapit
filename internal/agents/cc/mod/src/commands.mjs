@@ -67,9 +67,10 @@ async function execute($,cmd) {
     return {path:cmd.text}
   }
   if(cmd.op==='history'){
-    const taskReports=[]
-    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row)
-    return taskReports.length?{page,taskReports}:{page}
+    const taskReports=[],delivered={},widgets={}
+    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets)
+    return {page,...(taskReports.length?{taskReports}:{}),...(Object.keys(delivered).length?{delivered}:{}),
+      ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))

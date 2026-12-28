@@ -85,6 +85,8 @@ tapit connect cc --project "$HOME/personal/demo" --native-create --cli-create
 
 Claude Desktop 的 [Suggested task](https://code.claude.com/docs/en/desktop#start-a-task-that-claude-suggests) 可以在原会话中处理。普通 `wrap_up` 快捷回复仍只发送用户选择的文字。建议任务要求主会话有成功的 `start_session` 提案回执，并且 Desktop 仍将对应编号列为待处理。助手正文会保留。该轮只有摘要的 `wrap_up` 不再重复显示。
 
+当前回复里的文字建议和 `verify` 建议可在手机点选。点选只发送按钮上的文字，保留输入框草稿。没有建议的摘要不生成按钮。Claude 通过 `SendUserFile` 成功发出的图片和文件归到同一轮回复，读取时仍检查当前会话的文件权限和文件身份。
+
 在 macOS 上，只有已绑定的 Desktop 引擎返回了这类提案，Tapit 才在本机 `Claude` 和 `Claude-3p` 的 `claude-code-sessions` 目录下定位与当前 Desktop ID 精确同名的元数据文件。只列出两级目录以核对唯一位置，不列出会话文件，也不读取登录设置或其他会话正文。还需核对引擎 ID、实际工作区、提案标题及公开任务说明。手机收到的是不透明引用、标题、公开说明和当前可用操作。已处理、过期、正在启动、已修改或无法核对的任务会被略过。
 
 - **启动新会话**需要已启用 `--native-create` 且通过原生创建权限检查。仅向原会话的 `start_session` 传递该提案编号，随后核对新会话和来源。保留 Desktop 的原生任务设置及会话层级。

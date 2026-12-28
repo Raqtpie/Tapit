@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  deliveredName,
   fileTarget,
   fileName, downloadWindow,
   lineRange,
@@ -10,6 +11,15 @@ import {
   type FileBlock,
   type FileDownloadBatch,
 } from '../src/data/replyFiles.ts'
+
+test('only native delivered handles qualify for an automatic attachment preview', () => {
+  const parse=(uri:string)=>deliveredName({id:'opaque',uri})
+  assert.equal(parse('tapit-output:///shot%20%232.png'),'shot #2.png')
+  for(const uri of ['file:///tmp/shot.png','https://host/shot.png','tapit-output:///../shot.png',
+    'tapit-output:///bad%2Fname','tapit-output:///%2e%2e','tapit-output:///bad%0Aname','tapit-output:///a?b','tapit-output:///%']){
+    assert.equal(parse(uri),undefined)
+  }
+})
 import { parseAssistant } from '../src/data/markdown.ts'
 
 test('local assistant links are distinct from web destinations, include images and preserve line selection', () => {

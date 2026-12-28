@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Image, Modal, Platform, Share, Text, View, type ViewProps } from 'react-native'
-import { requireNativeModule, requireNativeView } from 'expo'
+import { Image, Modal, Platform, Share, Text, View } from 'react-native'
+import { DocumentView, hasDocument } from './Visual'
+import { requireNativeModule } from 'expo'
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Client, Room } from '../data/client'
 import { CodeSpans } from './CodeSpans'
@@ -21,10 +22,6 @@ const text =
   /^(?:dockerfile|makefile)(?:\.|$)|\.(md|mdx|txt|go|py|tsx?|jsx?|[mc][jt]s|json[cl]?|html?|s?css|sh|bash|zsh|yml|yaml|ini|toml|sql|log|csv|rs|java|kts?|swift|cc|cpp|c|h|hpp|cs|m|mm|rb|php|xml|patch|diff|vue|svelte|dart|lua|graphql|proto|ps1)$/i
 const image = /\.(png|webp|gif|jpe?g)$/i
 const media = /\.(m(p[34]|4[av]|ov)|webm|wav|pdf|ogg)$/i
-const HtmlFrame =
-  Platform.OS === 'android'
-    ? requireNativeView<ViewProps & { document: string }>('TapitDocument')
-    : undefined
 type Props = { client: Client; room: Room; target: FileTarget; close: () => void }
 
 function sizeLabel(size: number) {
@@ -116,7 +113,7 @@ export function FileSheet({ client, room, target, close }: Props) {
       setSaving(false)
     }
   }
-  const isPreviewable = html.test(name) && !!HtmlFrame && !!loaded?.body
+  const isPreviewable = html.test(name) && !!hasDocument && !!loaded?.body
   const lines = useMemo(
     () =>
       loaded?.body !== undefined && (!isPreviewable || source)
@@ -125,7 +122,7 @@ export function FileSheet({ client, room, target, close }: Props) {
     [loaded?.body, target.uri, isPreviewable, source],
   )
   const syntax = useMemo(() => lines && sourceRuns(lines, name), [lines, name])
-  if (preview && HtmlFrame && loaded?.body)
+  if (preview && hasDocument && loaded?.body)
     return (
       <Modal visible presentationStyle="fullScreen" onRequestClose={() => setPreview(false)}>
         <View
@@ -135,7 +132,7 @@ export function FileSheet({ client, room, target, close }: Props) {
           ]}
         >
           <Heading title={name} back={() => setPreview(false)} />
-          <HtmlFrame document={loaded.body} style={u.fill} />
+          <DocumentView body={loaded.body} />
         </View>
       </Modal>
     )
@@ -155,7 +152,7 @@ export function FileSheet({ client, room, target, close }: Props) {
         <>
           <View style={u.line}>
             <Text style={[u.fill, u.small, { color: p.muted }]}>{sizeLabel(received.size)}</Text>
-            {html.test(name) && HtmlFrame && !!loaded.body && (
+            {html.test(name) && hasDocument && !!loaded.body && (
               <Action kind="soft" text={t('files.preview')} onPress={() => setPreview(true)} />
             )}
             {media.test(name) && (

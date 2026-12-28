@@ -279,3 +279,48 @@ func TestImageTableBudgetsAndRemoval(t *testing.T) {
 		t.Fatal("image metadata broke large history page", err)
 	}
 }
+
+func TestAssistantOutputHandles(t *testing.T) {
+	for _, agent := range []string{"cc", "codex"} {
+		data := testInputPNG(t, 20)
+		widget := agent == "cc"
+		want := "tapit-output:///generated-"
+		if widget {
+			data = []byte("<svg><text>Hello</text></svg>")
+			want = "tapit-visual:///visual-"
+		}
+		var table fileTable
+		register := func() session.Reference {
+			p := session.Page{SessionID: "s", Entries: []session.Entry{{Step: 2, Role: "assistant", Outputs: []session.Output{{Data: data, Widget: widget}}}}}
+			if !p.Valid() {
+				t.Fatal("invalid native page")
+			}
+			table.register(agent, &p)
+			if !p.Valid() || len(p.Entries[0].Files) != 1 || p.Entries[0].Outputs != nil || !strings.HasPrefix(p.Entries[0].Files[0].URI, want) {
+				t.Fatal("missing opaque output")
+			}
+			return p.Entries[0].Files[0]
+		}
+		ref := register()
+		if ref != register() {
+			t.Fatal("handle changed on refresh")
+		}
+		q := session.FileRead{SessionID: "s", Ref: ref.ID}
+		block, ok := table.read(t.Context(), agent, nil, q)
+		if !ok || !bytes.Equal(block.Data, data) {
+			t.Fatal("wrong bytes")
+		}
+		if _, ok := table.read(t.Context(), "other", nil, q); ok {
+			t.Fatal("cross-agent read")
+		}
+		q.SessionID = "other"
+		if _, ok := table.read(t.Context(), agent, nil, q); ok {
+			t.Fatal("cross-thread read")
+		}
+		table.forget(agent, "s")
+		q.SessionID = "s"
+		if _, ok := table.read(t.Context(), agent, nil, q); ok || table.imageBytes != 0 {
+			t.Fatal("stale output")
+		}
+	}
+}

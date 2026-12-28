@@ -108,6 +108,7 @@ export const en: Record<CopyKey, string> = {
   'chat.message.holdToEdit': 'Hold to edit as a draft',
   'files.source': 'View source',
   'files.hideSource': 'Hide source',
+  'files.expand': 'View full screen',
   'files.visual': 'Visualization',
   'files.desktop': 'View on desktop',
   'files.save': 'Save to Downloads',

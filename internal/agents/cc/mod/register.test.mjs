@@ -3649,3 +3649,24 @@ test('no-media history reuses only stable negative probes and chunks a large pho
  assert.equal(f.frames.map(x=>x.data).join('').length,large.length)
  assert.equal(page.entries.at(-1).text,'')
 })
+
+test('completed visual is paged at the tool row, independently of the wrap-up and text frame',async()=>{
+ const svg='<svg viewBox="0 0 680 400"><text>End</text></svg>'
+ const rows=[
+  {role:'user',text:'show a card',uuid:'a'},
+  {role:'assistant',text:'before',uuid:'b'},
+  {role:'assistant',text:'',uuid:'c',toolUses:[{tool:'mcp__visualize__show_widget',input:{widget_code:svg},tool_use_id:'vis'}]},
+  {role:'user',text:'',uuid:'d',toolResults:[{tool_use_id:'vis',isError:false}]},
+  {role:'assistant',text:'after',uuid:'e'}
+ ]
+ const f=await imageFixture(rows,[])
+ const read=before=>f.send({op:'history',key:'view',limit:2,before})
+ const out=await read(0)
+ assert.deepEqual(out.page.entries.map(e=>[e.step,e.text]),[[2,''],[4,'after']])
+ assert.equal(out.page.more,true)
+ assert.equal(JSON.stringify(out.page).includes('<svg'),false)
+ assert.deepEqual(out.widgets,{2:[svg]})
+ const earlier=await read(2)
+ assert.equal(earlier.widgets,undefined)
+ assert.deepEqual(earlier.page.entries.map(e=>e.step),[0,1])
+})

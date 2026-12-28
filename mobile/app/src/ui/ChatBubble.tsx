@@ -6,12 +6,13 @@ import { clockLabel, completionLabel } from '../data/messageTime'
 import { fileTarget, type FileTarget } from '../data/replyFiles'
 import type { TurnStep } from '../data/telemetry'
 import { AssistantMarkdown } from './AssistantMarkdown'
-import { SentFiles, UploadedImages } from './Attachments'
+import { DeliveredFiles, SentFiles, UploadedImages } from './Attachments'
 import { CopyFeedback, type MessageHold } from './chatInteraction'
 import { AgentIcon, Icon, titleOf, u, usePalette } from './design'
 import { LiveAnswer } from './LiveAnswer'
 import { TaskCard } from './SuggestedTask'
 import { Plan, WrapUp } from './TurnProgress'
+import { InlineVisual } from './Visual'
 import { TurnTimeline } from './TurnTimeline'
 
 export type BubbleActions = {
@@ -47,6 +48,11 @@ export function Bubble({
   ]
   const feedback = useMemo(() => new CopyFeedback(), [])
   useEffect(() => feedback.cancel, [feedback])
+  const visual = (uri: string, title?: string) => {
+    const {ref} = fileTarget(e, uri)
+    if (r.agent !== 'codex' || !ref || !/[/\\]visualizations[/\\][^/\\]+\.html$/i.test(uri)) return null
+    return <InlineVisual key={uri} room={r} client={c} file={ref} title={title} open={openFile} exclude={exclude}/>
+  }
   const copy = () => feedback.copy(() => c.copy(e.text), setCopied)
   const copyCode = useCallback((text: string) => c.copy(text), [c])
   return (
@@ -95,7 +101,8 @@ export function Bubble({
           {e.progress?.plan && !(r.phase==='running' && r.currentPlan?.turn===r.turn && e===r.history.at(-1)) && <Plan items={e.progress.plan} inspect={onInspect} />}
           {live
             ? <LiveAnswer {...live} copyCode={copyCode} agent={r.agent} source={e.text} exclude={exclude} imageLabel={t('chat.message.image')} />
-            : <AssistantMarkdown agent={r.agent} copyCode={copyCode} truncated={e.truncated} file={uri => openFile(fileTarget(e,uri))} source={e.text} exclude={exclude} imageLabel={t('chat.message.image')} />}
+            : !!e.text && <AssistantMarkdown visual={visual} agent={r.agent} copyCode={copyCode} truncated={e.truncated} file={uri => openFile(fileTarget(e,uri))} source={e.text} exclude={exclude} imageLabel={t('chat.message.image')} />}
+          {(r.agent === 'cc' || r.agent === 'codex') && !!e.files?.length && <DeliveredFiles c={c} r={r} files={e.files} open={openFile} exclude={exclude}/>}
           {r.agent === 'cc' && e.progress?.tasks?.map(task => <TaskCard key={task.id} c={c} r={r} task={task}/>)}
           {e.progress && <WrapUp entry={e} room={r} client={c} latest={finalReply && e === r.history.at(-1)} />}
         </>

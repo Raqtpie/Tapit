@@ -237,12 +237,15 @@ func TestBoundCommandAndFilteredHistory(t *testing.T) {
 	v.Page = &session.Page{SessionID: chatID, Entries: []session.Entry{
 		{Step: 2, Role: "user", Text: "<system-reminder>host metadata</system-reminder>"},
 		{Step: 4, Role: "user", Text: "Background (from the session that started this one):\ncontext\n\nTask:\noriginal\n\nShared notes folder for this group of sessions: secret path"},
+		{Step: 6, Role: "assistant"},
 		{Step: 7, Role: "assistant", Text: "answer", Model: "reported"},
 	}}
+	v.Widgets = map[int][]string{4: {"ignored"}, 6: {"<svg/>"}}
 	b.handle("/ack", v)
 	b.mu.Unlock()
 	r := <-result
-	if r.err != nil || len(r.page.Entries) != 2 || r.page.Entries[0].Text != "original" || r.page.Entries[0].Step != 4 {
+	if r.err != nil || len(r.page.Entries) != 3 || len(r.page.Entries[0].Outputs) != 0 || len(r.page.Entries[1].Outputs) != 1 ||
+		!r.page.Entries[1].Outputs[0].Widget || string(r.page.Entries[1].Outputs[0].Data) != "<svg/>" || r.page.Entries[0].Text != "original" || r.page.Entries[0].Step != 4 {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"tapit/internal/platform/fsutil"
@@ -119,6 +120,51 @@ func (t *fileTable) registerImages(agent, sid string, e *session.Entry, extra, l
 		if ref, ext := uploadedImage(agent, sid, path); ref != nil {
 			add(ref, ext, int(ref.identity.Size))
 		}
+	}
+}
+
+// Keep native output bytes on this connection, out of the JSON history
+// frame. Domain-separate identical input and output bytes so an upload
+// handle can never acquire the meaning of a generated document.
+func (t *fileTable) registerOutputs(agent, sid string, e *session.Entry, extra, left *int) {
+	for _, output := range e.Outputs {
+		b := output.Data
+		if len(b) == 0 || len(b) > min(*left, maxInputImage) || *extra < 128 || len(e.Files) >= 128 {
+			continue
+		}
+		scheme, prefix, ext := "tapit-output:///", "generated", ""
+		switch {
+		case agent == "cc" && output.Widget:
+			if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+				continue
+			}
+			scheme, prefix, ext = "tapit-visual:///", "visual", "html"
+		case agent == "codex" && !output.Widget:
+			ext = imageFormat(bytes.NewReader(b), b[:min(len(b), 512)], int64(len(b)))
+			if ext == "" {
+				continue
+			}
+		default:
+			continue
+		}
+		hash := sha256.New()
+		hash.Write([]byte(scheme))
+		hash.Write(b)
+		key := imageKey{agent, sid, [sha256.Size]byte(hash.Sum(nil))}
+		id := t.images[key]
+		if prior := t.byID[id]; prior != nil {
+			t.order = slices.DeleteFunc(t.order, func(k string) bool { return k == id })
+			t.order = append(t.order, id)
+		} else {
+			t.imageIndex++
+			id = uuid.NewString()
+			name := fmt.Sprintf("%s-%d.%s", prefix, t.imageIndex, ext)
+			img := &historyImage{key: key, name: name, data: bytes.Clone(b)}
+			t.store(id, &fileReference{agent: agent, session: sid, image: img})
+		}
+		*extra -= 128
+		*left -= len(b)
+		e.Files = append(e.Files, session.Reference{ID: id, URI: scheme + t.byID[id].image.name})
 	}
 }
 

@@ -25,6 +25,8 @@ type turn struct {
 }
 type event struct {
 	TurnEffort, FirstStage                                string
+	Delivered                                             map[int][]string
+	Widgets                                               map[int][]string
 	TaskReports                                           []taskReport
 	TaskReceipt                                           *taskReceipt
 	InputImage                                            *historyImageChunk

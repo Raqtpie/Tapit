@@ -31,6 +31,7 @@ type fileTable struct {
 	byID       map[string]*fileReference
 	order      []string
 	images     map[imageKey]string
+	deliveries map[deliveryKey]string
 	imageBytes int
 	imageIndex int
 }
@@ -40,6 +41,52 @@ type fileReference struct {
 	identity             fsutil.FileIdentity
 	next                 int64
 	image                *historyImage
+	delivery             *deliveryKey
+}
+
+type deliveryKey struct {
+	session, path string
+	step          int
+}
+
+// A successful SendUserFile is distinct from a Markdown link. Bind the
+// original regular file and expose only its basename. Both read paths still
+// ask the live host for permission. Refreshes reuse a download in progress.
+func (t *fileTable) registerDeliveries(sid string, e *session.Entry, extra *int) {
+	for _, name := range e.DeliveredFiles {
+		if *extra < 64 || len(e.Files) >= 128 {
+			break
+		}
+		path := localPath((&url.URL{Scheme: "file", Path: name}).String())
+		if path == "" || path != name || strings.ContainsAny(filepath.Base(path), "\\:") {
+			continue
+		}
+		key := deliveryKey{sid, path, e.Step}
+		ref := session.Reference{ID: t.deliveries[key], URI: "tapit-output:///" + url.PathEscape(filepath.Base(path))}
+		if ref.ID == "" {
+			ref.ID = uuid.NewString()
+		}
+		raw, err := json.Marshal(ref)
+		if err != nil || !ref.Valid() || len(raw)+1 > *extra {
+			continue
+		}
+		if t.deliveries[key] == "" {
+			id, ok := fileIdentity(path)
+			if !ok {
+				continue
+			}
+			if t.deliveries == nil {
+				t.deliveries = make(map[deliveryKey]string)
+			}
+			t.store(ref.ID, &fileReference{agent: "cc", session: sid, path: path, identity: id, delivery: &key})
+			t.deliveries[key] = ref.ID
+		} else {
+			t.order = slices.DeleteFunc(t.order, func(id string) bool { return id == ref.ID })
+			t.order = append(t.order, ref.ID)
+		}
+		*extra -= len(raw) + 1
+		e.Files = append(e.Files, ref)
+	}
 }
 
 var fileMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table))
@@ -155,6 +202,19 @@ func (t *fileTable) register(agent string, p *session.Page) {
 			}
 		}
 		e.InputImages = nil
+		if e.Role == "assistant" && len(e.Outputs) > 0 {
+			if t != nil {
+				t.registerOutputs(agent, p.SessionID, e, &extra, &left)
+			}
+			e.Outputs = nil
+			if e.Text == "" && len(e.Files) == 0 {
+				e.Text = "[Visualization]"
+			}
+		}
+		if t != nil && agent == "cc" && e.Role == "assistant" && len(e.DeliveredFiles) != 0 {
+			t.registerDeliveries(p.SessionID, e, &extra)
+		}
+		e.DeliveredFiles = nil
 		if t == nil || e.Role != "assistant" || extra <= 0 || !strings.ContainsAny(e.Text, "[\ue200:") {
 			continue
 		}
@@ -227,6 +287,9 @@ func (t *fileTable) forget(agent, sid string) {
 }
 
 func (t *fileTable) drop(id string) {
+	if key := t.byID[id].delivery; key != nil {
+		delete(t.deliveries, *key)
+	}
 	if img := t.byID[id].image; img != nil {
 		t.imageBytes -= len(img.data)
 		delete(t.images, img.key)
@@ -261,7 +324,7 @@ func (t *fileTable) read(ctx context.Context, agent string, owner agents.FileAut
 		return ref.readInline(q)
 	}
 	id, ok := fileIdentity(ref.path)
-	if !ok || q.Offset > id.Size || q.Offset > 0 && ref.identity != id || ctx.Err() != nil {
+	if !ok || q.Offset > id.Size || (q.Offset > 0 || ref.delivery != nil) && ref.identity != id || ctx.Err() != nil {
 		return empty, false
 	}
 	if ref.image != nil {
@@ -388,7 +451,7 @@ func (t *fileTable) openStream(ctx context.Context, agent string, owner agents.F
 	}
 	id, ok := fileIdentity(ref.path)
 	if !ok || q.Offset > id.Size || (id.Size > 0 && q.Offset == id.Size) ||
-		q.Offset > 0 && ref.identity != id || ctx.Err() != nil {
+		(q.Offset > 0 || ref.delivery != nil) && ref.identity != id || ctx.Err() != nil {
 		return nil, false
 	}
 	if ref.image != nil {

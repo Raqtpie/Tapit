@@ -5,7 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.text.TextUtils
+import android.webkit.WebChromeClient
+import expo.modules.kotlin.viewevent.EventDispatcher
 import android.util.Base64
 import android.webkit.MimeTypeMap
 import android.webkit.WebResourceRequest
@@ -53,17 +54,20 @@ class TapitDocument : Module() {
       }
     }
     View(OfflineDocument::class) {
+      Events("onHeight")
       Prop("document") { view: OfflineDocument, data: String -> view.display(data) }
       OnViewDestroys { view: OfflineDocument -> view.release() }
     }
   }
 }
 
-// Only explicitly opened, self-contained visualizations. The child document
+// Inline and fullscreen self-contained visualizations. The child document
 // has an opaque origin, no bridge, storage, local URL access, or navigation.
 class OfflineDocument(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
+  private val onHeight by EventDispatcher<Map<String, Int>>()
   private val web = WebView(context)
+  private var page: String? = null
   init {
     addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     web.settings.apply {
@@ -75,6 +79,13 @@ class OfflineDocument(context: Context, appContext: AppContext) : ExpoView(conte
       setGeolocationEnabled(false)
       javaScriptEnabled = true
     }
+    web.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    web.webChromeClient = object : WebChromeClient() {
+      override fun onReceivedTitle(view: WebView, title: String?) {
+        val height = title?.takeIf { it.startsWith("height-") }?.substring(7)?.toIntOrNull() ?: return
+        if (height in 1..1200) onHeight(mapOf("height" to height))
+      }
+    }
     web.webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
       override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -85,15 +96,11 @@ class OfflineDocument(context: Context, appContext: AppContext) : ExpoView(conte
     }
     web.setDownloadListener { _, _, _, _, _ -> }
   }
+  // offlinePage supplies the escaped iframe, policy and numeric size relay.
   fun display(source: String) {
-    val policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-      "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'"
-    val safe = TextUtils.htmlEncode("""<!doctype html><meta http-equiv="Content-Security-Policy" content="$policy">
-      <meta name="viewport" content="width=device-width, initial-scale=1">$source""")
-    val doc = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-      <style>html,body,iframe{height:100%;width:100%;padding:0;margin:0;border:0;display:block}</style>
-      <iframe sandbox="allow-scripts" srcdoc="$safe"></iframe>"""
-    web.loadData(Base64.encodeToString(doc.toByteArray(), Base64.NO_WRAP), "text/html", "base64")
+    if (page == source) return
+    page = source
+    web.loadData(Base64.encodeToString(source.toByteArray(), Base64.NO_WRAP), "text/html", "base64")
   }
   fun release() {
     removeView(web)

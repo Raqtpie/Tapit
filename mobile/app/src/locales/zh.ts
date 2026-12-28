@@ -104,6 +104,7 @@ export const zh = {
   'chat.message.holdToEdit': '长按编辑为草稿',
   'files.source': '查看源文件',
   'files.hideSource': '收起源文件',
+  'files.expand': '全屏查看',
   'files.visual': '可视化',
   'files.desktop': '请在电脑查看',
   'files.save': '保存到下载',

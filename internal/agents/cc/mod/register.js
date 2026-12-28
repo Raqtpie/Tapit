@@ -1124,7 +1124,10 @@ function wrapInfo(call) {
   const replies=[]
   for(const choice of input.actions.slice(0,6)){
     const label=visibleField(choice?.label,60)
-    if(!label||Object.keys(choice).length!==1||/^[!\/]|[\r\n\t]/.test(label)||replies.includes(label))continue
+    // Desktop also tags ordinary verification replies with action=verify.
+    // Forward only the chosen text. Never execute an application action.
+    if(!label||Object.keys(choice).some(k=>k!=='label'&&(k!=='action'||choice.action!=='verify'))||
+       /^[!\/]|[\r\n\t]/.test(label)||replies.includes(label))continue
     replies.push(label)
   }
   if(replies.length&&/^[A-Za-z0-9_.:-]{1,256}$/.test(call.tool_use_id)) {
@@ -1133,7 +1136,7 @@ function wrapInfo(call) {
   }
   return out
 }
-function turnCards(rows,proposalSteps) {
+function turnCards(rows,proposalSteps,deliveries,visuals) {
   const cards=new Map()
   const failed=new Set(),succeeded=new Set(),seen=new Set()
   for(const row of rows)if(row?.role==='user'&&Array.isArray(row.toolResults))
@@ -1142,8 +1145,9 @@ function turnCards(rows,proposalSteps) {
       if(result.isError)failed.add(result.tool_use_id)
       else if(result.isError===false||result.result!==undefined||typeof result.text==='string')succeeded.add(result.tool_use_id)
     }
-  let plan,wrap,last=-1
+  let plan,wrap,last=-1,files=[],fileStep=-1,caption
   function finish(current) {
+    if(deliveries&&files.length)deliveries.set(last<0?fileStep:last,{files,caption})
     if(last<0||!plan&&!wrap)return
     const data={...wrap}
     if(plan)data.plan=plan
@@ -1159,6 +1163,7 @@ function turnCards(rows,proposalSteps) {
     if(row?.role==='user'&&!row.toolResults?.length){
       finish(false)
       last=-1;plan=undefined;wrap=undefined
+      files=[];fileStep=-1;caption=undefined
       continue
     }
     if(row?.role!=='assistant')continue
@@ -1171,6 +1176,30 @@ function turnCards(rows,proposalSteps) {
       seen.add(id)
       if(call.tool===planTool)plan=planChange(plan,call.input)
       if(call.tool===wrapTool)wrap=wrapInfo(call)
+      // A widget is a separate assistant item in the Desktop transcript.
+      // Keep it at its original position between the prose and the recap.
+      if(visuals&&call.tool==='mcp__visualize__show_widget'&&
+         !row.agentId&&!row.agent_id&&!row.isMeta&&!row.isSynthetic){
+        const code=call.input.widget_code
+        if(typeof code==='string'&&code.length<=384*1024&&code.trim()&&!code.includes('\0')){
+          const list=visuals.get(i)||[]
+          list.push(code)
+          visuals.set(i,list)
+        }
+      }
+      // Only completed native deliveries, never a path in assistant text,
+      // a failed attempt or an intermediate tool's image result.
+      if(deliveries&&call.tool==='SendUserFile'&&Array.isArray(call.input.files)&&
+         !row.agentId&&!row.agent_id&&!row.isMeta&&!row.isSynthetic){
+        for(const path of call.input.files){
+          if(files.length>=128)break
+          if(typeof path!=='string'||!path.startsWith('/')||visibleField(path,4096)!==path||
+             /[\r\n\t]/.test(path)||files.includes(path))continue
+          fileStep=i
+          files.push(path)
+          caption??=visibleField(call.input.caption,400)
+        }
+      }
     }
   }
   finish(true)
@@ -1511,28 +1540,50 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
-async function history($, before, limit, imageKey, taskReports, owner) {
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets) {
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
   let i=before?Math.min(before,rows.length):rows.length
   const images=imageKey?await pageImages($,rows,i,limit):undefined
   let proposals=[]
   if(!cfg.launch&&taskReports)try{proposals=proposalRows(rows)}catch{}
-  const cards=turnCards(rows,new Set(proposals.map(p=>p.step)))
+  const deliveries=!cfg.launch&&delivered?new Map():undefined
+  const visuals=!cfg.launch&&widgets?new Map():undefined
+  const cards=turnCards(rows,new Set(proposals.map(p=>p.step)),deliveries,visuals)
+  // Leave space for the page and other metadata in the 2 MiB local RPC.
+  // Count escaped JSON units, including up to three UTF-8 bytes per unit.
+  let remaining=384*1024
   const entries=[]
   let bytes=0,more=false
   while(i>0) {
     const row=rows[--i]
     const imageOnly=images?.has(i)&&!row.text?.trim()
-    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly)continue
+    const delivery=deliveries?.get(i)
+    const visual=visuals?.get(i)
+    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly&&!delivery&&!visual)continue
     if(entries.length>=limit||bytes>=20000){more=true;break}
-    const text=imageOnly?'[Image]':row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,'')
+    if(visual){
+      const cost=JSON.stringify(visual).length+16
+      if(cost>remaining&&entries.length){more=true;break}
+      if(cost<=remaining){widgets[i]=visual;remaining-=cost}
+    }
+    const text=imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
+      delivery?delivery.caption||'[File]':widgets?.[i]?'':'[Visualization]'
+    if(delivery){
+      const paths=[]
+      for(const path of delivery.files){
+        if(bytes+path.length>48000)break
+        paths.push(path)
+        bytes+=path.length
+      }
+      if(paths.length)delivered[i]=paths
+    }
     bytes+=text.length
     const tag=turnState.metadata.get(row.uuid||i)
     const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
-    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<row.text.length,...info})
+    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
   }
   if(images){
     await sendPageImages($,imageKey,entries,images)
@@ -2422,9 +2473,10 @@ async function execute($,cmd) {
     return {path:cmd.text}
   }
   if(cmd.op==='history'){
-    const taskReports=[]
-    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row)
-    return taskReports.length?{page,taskReports}:{page}
+    const taskReports=[],delivered={},widgets={}
+    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets)
+    return {page,...(taskReports.length?{taskReports}:{}),...(Object.keys(delivered).length?{delivered}:{}),
+      ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))

@@ -142,6 +142,10 @@ func (h *historyImages) localInputImage(ctx context.Context, path string, limit 
 	if dir == "" || dir == h.project.Dir && !h.client.mayReadBoundFile(ctx, h.threadID, path) {
 		return nil
 	}
+	return localImageBytes(dir, rel, ext, limit)
+}
+
+func localImageBytes(dir, rel, ext string, limit int) []byte {
 	actual, err := filepath.EvalSymlinks(filepath.Join(dir, rel))
 	if err != nil || actual != filepath.Join(dir, rel) {
 		return nil
@@ -230,6 +234,11 @@ func (h *historyImages) imageURL(ctx context.Context, turnID, itemID string, src
 func (h *historyImages) load(ctx context.Context, t turn) {
 	for n := len(t.Items) - 1; n >= 0; n-- {
 		it := &t.Items[n]
+		if it.generated != nil && h.left > 0 && ctx.Err() == nil {
+			it.output = h.generatedBytes(it.ID, *it.generated, min(h.left, maxInputImage))
+			it.generated = nil
+			h.left -= len(it.output)
+		}
 		for _, src := range it.sources {
 			if ctx.Err() != nil {
 				return

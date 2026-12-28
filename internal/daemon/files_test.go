@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tapit/protocol/session"
@@ -86,6 +88,64 @@ func TestReplyFileIsBoundAndRevisionChecked(t *testing.T) {
 		t.Skip(err)
 	}
 	read(&table, "cc", first, false)
+}
+
+func TestClaudeDeliveredFiles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "shot #2.png")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var table fileTable
+	page := func() session.Page {
+		return session.Page{SessionID: "s", Entries: []session.Entry{
+			{Role: "user", Step: 0, Text: "hello", DeliveredFiles: []string{path}},
+			{Role: "assistant", Step: 1, Text: "done", DeliveredFiles: []string{path, filepath.Join(dir, ".env"), "../outside"}},
+		}}
+	}
+	register := func() session.Reference {
+		p := page()
+		table.register("cc", &p)
+		raw, err := json.Marshal(p)
+		if err != nil || !p.Valid() || strings.Contains(string(raw), dir) || len(p.Entries[0].Files) != 0 || len(p.Entries[1].Files) != 1 {
+			t.Fatal("bad file delivery", string(raw), err)
+		}
+		return p.Entries[1].Files[0]
+	}
+	ref := register()
+	if again := register(); again != ref || ref.URI != "tapit-output:///shot%20%232.png" {
+		t.Fatal("unstable or invalid reference", ref)
+	}
+	req := session.FileRead{SessionID: "s", Ref: ref.ID}
+	owner := &fixtureRead{path}
+	if _, ok := table.read(t.Context(), "cc", &fixtureRead{}, req); ok {
+		t.Fatal("read without host permission")
+	}
+	if _, ok := table.read(t.Context(), "agy", owner, req); ok {
+		t.Fatal("wrong agent")
+	}
+	if result, ok := table.read(t.Context(), "cc", owner, req); !ok || string(result.Data) != "test" {
+		t.Fatal("missing file")
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := table.read(t.Context(), "cc", owner, req); ok {
+		t.Fatal("file replaced")
+	}
+	if _, ok := table.openStream(t.Context(), "cc", owner, session.FileStream{SessionID: "s", Ref: ref.ID}); ok {
+		t.Fatal("opened replacement")
+	}
+	table.forget("cc", "s")
+	if len(table.deliveries) != 0 {
+		t.Fatal("retained file handle")
+	}
 }
 
 func TestOnlyRenderedLocalFilesObtainReferences(t *testing.T) {

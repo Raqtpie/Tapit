@@ -52,6 +52,9 @@
 - CC 的任务建议包含在 `progress.tasks` 中。每条回复最多 8 条建议，`id`、`title` 和展示摘要 `prompt` 的 UTF-8 上限分别为 256 字节、512 字节和 16 KiB。无操作或未协商 `session.task` 和 `agent.route` 时只看摘要。只有原卡提供的 `actions` 可以展示为按钮。
 - 选择任务时 `session.task` 必须指定 `agent=cc`，正文只含原 `session_id`、任务 `id` 及一个 `action`。`here` 在本会话继续，`start` 新开会话，`dismiss` 关闭建议。手机不回传摘要或另拟指令，电脑在执行前重新核对原卡，结果通过 `session.result` 返回。
 - 用户发出的图片通过 `files` 提供与该会话绑定的引用。用户条目只接受形如 `tapit-image:///image-1.png` 的显示地址，支持 jpg、png、webp、gif。用户可以只发图。助手的普通文件引用不使用此地址。适配器提供给电脑的原图字节和原始文件名不会写入图片引用。
+- Claude Desktop 成功发送的附件使用 `tapit-output:///文件名`，文件名经过 URL 转义。显示地址不含电脑目录，不能单独用于读取。下载仍使用当前连接和会话的文件引用，读取前复核宿主权限与文件身份。
+- Codex 已完成的 `imageGeneration` 作为助手图片显示，使用 `tapit-output:///generated-N.png` 等引用。Claude Desktop 主会话中已完成的 `mcp__visualize__show_widget` 保留在原位置，使用 `tapit-visual:///visual-N.html`。仅包含这类输出时助手的 `text` 可以为空。原始字节仅在电脑端按会话和当前连接缓存，仍通过 `session.file.read` 或 `session.file.stream` 读取。
+- Codex 可视化标记指向的 HTML 使用同一条回复的文件引用。对于普通对话，读取前核对宿主权限及会话自己的 `visualizations` 目录。普通 Markdown 链接不自动作为交互组件加载。
 - `controls` 中的 `session.file.read` 以 `session_id`、`ref` 和 `offset` 请求数据。首块省略 `version`，后续必须使用收到的版本和下一字节偏移。`session.file.block` 携带版本、名称、总大小与最多 128 KiB 数据。引用由当前连接的历史响应提供，连接重建后重取历史。文件变化、不可访问或旧引用返回 `not_available`。
 - [手机端显示和权限边界](../docs/reply-content.md)
 

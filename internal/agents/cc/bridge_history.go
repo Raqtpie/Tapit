@@ -116,12 +116,29 @@ func (b *bridge) History(ctx context.Context, q session.History) (session.Page, 
 			return session.Page{}, errInactive
 		}
 	}
-	if len(v.historyImages) > 0 {
+	if len(v.historyImages) > 0 || len(v.Delivered) > 0 || len(v.Widgets) > 0 {
 		page.Entries = slices.Clone(page.Entries)
 		for i := range page.Entries {
 			entry := &page.Entries[i]
 			if entry.Role == "user" {
 				entry.InputImages = v.historyImages[entry.Step]
+			} else if entry.Role == "assistant" && !isCLI(q.SessionID) {
+				for _, code := range v.Widgets[entry.Step] {
+					if len(entry.Outputs) == 128 {
+						break
+					}
+					if code != "" {
+						entry.Outputs = append(entry.Outputs, session.Output{Data: []byte(code), Widget: true})
+					}
+				}
+				for _, path := range v.Delivered[entry.Step] {
+					if len(entry.DeliveredFiles) == 128 {
+						break
+					}
+					if len(path) <= 4096 && visibleSource(path) {
+						entry.DeliveredFiles = append(entry.DeliveredFiles, hostInstallPath(path))
+					}
+				}
 			}
 		}
 	}

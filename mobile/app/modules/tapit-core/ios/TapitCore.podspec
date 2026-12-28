@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.source_files = '*.{swift,h,m}'
   s.public_header_files = 'TapitAPI.h'
-  s.frameworks = 'AVFoundation', 'Security', 'ImageIO', 'Vision', 'SystemConfiguration', 'CoreFoundation', 'UserNotifications'
+  s.frameworks = 'AVFoundation', 'WebKit', 'Security', 'ImageIO', 'Vision', 'SystemConfiguration', 'CoreFoundation', 'UserNotifications'
   s.libraries = 'resolv'
   s.dependency 'ExpoModulesCore'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'ENABLE_USER_SCRIPT_SANDBOXING' => 'NO' }

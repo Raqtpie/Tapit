@@ -23,6 +23,16 @@ export type FileDownloadBatch = {
 }
 export type FileTarget = { uri: string; ref?: FileRef }
 
+// Display only native deliveries registered by the computer. Markdown links
+// and arbitrary paths in an assistant reply still require an explicit tap.
+export function deliveredName(ref: FileRef) {
+  if (!ref.id || !/^tapit-output:\/\/\/[^/?#]+$/.test(ref.uri)) return
+  try {
+    const name = decodeURIComponent(ref.uri.slice('tapit-output:///'.length))
+    if (name && name !== '.' && name !== '..' && !/[\/\\:\x00-\x1f\x7f]/.test(name)) return name
+  } catch {}
+}
+
 export function fileTarget(entry: { files?: FileRef[] }, uri: string): FileTarget {
   const normalized = (value: string) => {
     try {

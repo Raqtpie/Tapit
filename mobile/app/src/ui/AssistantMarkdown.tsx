@@ -8,6 +8,7 @@ import { Icon, u, usePalette } from './design'
 
 type Options = {
   file?: (uri: string) => void
+  visual?: (uri: string, title?: string) => React.ReactNode
   copyCode: (text: string) => Promise<unknown>
   exclude: () => void
   imageLabel: string
@@ -216,6 +217,8 @@ function Blocks({ blocks, depth, opts }: { blocks: Block[]; depth: number; opts:
               <Text selectable style={[u.fill,{fontSize:13,color:p.sub}]}>{block.title}</Text>
             </View>
           case 'visual': {
+            const card = block.uri && opts.visual?.(block.uri, block.title)
+            if (card) return <View key={i}>{card}</View>
             const enabled = !!(block.uri && opts.file)
             return <Pressable key={i} disabled={!enabled} accessibilityRole={enabled?'button':undefined}
               onPress={() => block.uri && opts.file?.(block.uri)}
@@ -276,8 +279,8 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   exclude,
   copyCode,
   imageLabel,
-  streaming = false, truncated = false, agent, file,
-}: Pick<Options, 'exclude' | 'copyCode' | 'imageLabel' | 'file'> & {
+  streaming = false, truncated = false, agent, file, visual,
+}: Pick<Options, 'exclude' | 'copyCode' | 'imageLabel' | 'file' | 'visual'> & {
   source: string; streaming?: boolean; truncated?: boolean; agent?: string
 }) {
   const blocks = useMemo(
@@ -301,7 +304,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     }
   }
   return <>
-    <Blocks blocks={blocks} depth={0} opts={{ exclude, imageLabel, copyCode, tap, open, file }} />
+    <Blocks blocks={blocks} depth={0} opts={{ exclude, imageLabel, copyCode, tap, open, file, visual }} />
     {failed && <LinkError />}
   </>
 })
