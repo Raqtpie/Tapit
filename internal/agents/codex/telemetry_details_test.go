@@ -6,12 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
 	"tapit/protocol"
 )
 
 func TestCodexStepDetailUsesOnlyVisibleCompletedOutput(t *testing.T) {
+	// The event-only fixture has no App Server to refresh membership.
+	// Keep this sequence within one check interval even under race instrumentation.
+	synctest.Test(t, checkVisibleCompletedStepDetails)
+}
+
+func checkVisibleCompletedStepDetails(t *testing.T) {
 	c, s := example(t)
 	s.syncTurn(turn{ID: "t", Status: "inProgress"})
 	q := protocol.StepsRead{SessionID: prefix + tid, TurnID: "t"}
