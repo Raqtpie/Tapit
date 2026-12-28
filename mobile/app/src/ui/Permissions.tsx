@@ -201,7 +201,13 @@ export function PermissionMenu({ c, r, close }: Props & { close: () => void }) {
   const visible = useRef(true)
   useEffect(() => {
     visible.current = true
-    void c.permissions.read(r)
+    if (r.id) void c.permissions.read(r)
+    else if (r.agent === 'cc' && !c.isCLI(r)) {
+      // A draft may have opened before the first available Desktop engine.
+      // Refresh the negotiated capabilities too if they were absent then.
+      if (!c.capability(r, 'permission.start')) void c.refresh()
+      else void c.refreshModels(r)
+    }
     return () => {
       visible.current = false
     }

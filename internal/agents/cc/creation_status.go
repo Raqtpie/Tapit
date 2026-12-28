@@ -21,14 +21,15 @@ import (
 // dispatch is delivery to a Mod, not a promise that Desktop created a
 // chat. Child/claim/release are milestones of the selected-model path.
 type CreationAttempts struct {
-	Dispatched    uint64 `json:"dispatched"`
-	FirstGate     uint64 `json:"first_gate"`
-	Child         uint64 `json:"child_confirmed"`
-	Claimed       uint64 `json:"child_claimed"`
-	Released      uint64 `json:"prompt_released"`
-	Confirmed     uint64 `json:"confirmed"`
-	NotDispatched uint64 `json:"not_dispatched"`
-	Unconfirmed   uint64 `json:"unconfirmed"`
+	LastFailureStage string `json:"last_failure_stage,omitempty"`
+	Dispatched       uint64 `json:"dispatched"`
+	FirstGate        uint64 `json:"first_gate"`
+	Child            uint64 `json:"child_confirmed"`
+	Claimed          uint64 `json:"child_claimed"`
+	Released         uint64 `json:"prompt_released"`
+	Confirmed        uint64 `json:"confirmed"`
+	NotDispatched    uint64 `json:"not_dispatched"`
+	Unconfirmed      uint64 `json:"unconfirmed"`
 }
 
 func (b *bridge) recordStart(err error) {

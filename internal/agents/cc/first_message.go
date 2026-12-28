@@ -10,10 +10,11 @@ import (
 // The only copy of the first prompt in the bridge is the in-flight command.
 // Timeout, cancellation and engine replacement discard its rendezvous too.
 type firstStart struct {
-	child       session.Info
-	sid         string
-	released    bool
-	modeVersion uint64
+	turnBase, gateway string
+	child             session.Info
+	sid               string
+	released          bool
+	modeVersion       uint64
 }
 
 // Called under b.mu on the private Mod socket. The parent must have
@@ -62,6 +63,7 @@ func (b *bridge) firstMessage(op string, v event) any {
 				if entry, ok := b.magpie.verified(id, time.Now()); ok && (j.Effort == "" || slices.Contains(entry.Levels, j.Effort)) &&
 					(j.Model == "" || offered(source.models, id, j.Effort)) {
 					pick["gateway"] = id
+					a.gateway = entry.ID
 				}
 			}
 			if j.Mode != "" {
@@ -73,12 +75,29 @@ func (b *bridge) firstMessage(op string, v event) any {
 			return nil
 		}
 		if op == "/first/cancel" {
+			switch v.FirstStage {
+			case "identity", "claim", "settings", "picker", "model", "effort", "permission", "release":
+				b.starts.LastFailureStage = v.FirstStage
+			}
 			parent.job = nil
 			j.reply <- event{Key: j.Key}
 			return struct{}{}
 		}
 		state := v.ModelState
-		if state == nil || j.Model != "" && state.Model != j.Model || j.Model == "" && (j.Mode == "" || !safeModelID(state.Model)) || (j.Effort != "" && state.Effort != j.Effort) {
+		if state == nil || j.Model != "" && state.Model != j.Model || j.Model == "" && (j.Mode == "" || !safeModelID(state.Model)) {
+			return nil
+		}
+		// Keep Desktop's level separate from an explicit first-turn override.
+		// Both handoffs must match the confirmed gateway deployment, requested
+		// level and unchanged Desktop setting.
+		if v.TurnEffort != "" {
+			entry, ok := b.magpie.verified(j.Model, time.Now())
+			if !ok || !magpieAlias.MatchString(j.Model) || a.gateway == "" || a.gateway != entry.ID ||
+				v.TurnEffort != j.Effort || !slices.Contains(entry.Levels, v.TurnEffort) ||
+				!slices.Contains(effortLevels, state.Effort) || op == "/first/step" && state.Effort != a.turnBase {
+				return nil
+			}
+		} else if a.turnBase != "" || j.Effort != "" && state.Effort != j.Effort {
 			return nil
 		}
 		if j.Mode != "" && (!b.cfg.DesktopModes || !slices.Contains(desktopModes, j.Mode) || v.Mode == nil || v.Mode.Value != j.Mode || v.Mode.Version == nil || *v.Mode.Version > 1<<53-1) {
@@ -91,6 +110,9 @@ func (b *bridge) firstMessage(op string, v event) any {
 			}
 			if j.Mode != "" {
 				a.modeVersion = *v.Mode.Version
+			}
+			if v.TurnEffort != "" {
+				a.turnBase = state.Effort
 			}
 			a.child.Model = state.Model
 			a.released = true

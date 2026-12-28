@@ -34,7 +34,7 @@ func TestDesktopIndependentFirstEffort(t *testing.T) {
 }
 
 func TestFirstMessageBindsDesktopChildBeforeDispatch(t *testing.T) {
-	for _, scenario := range []string{"confirmed", "gateway", "cancelled", "timeout", "replaced", "withdrawn"} {
+	for _, scenario := range []string{"confirmed", "gateway", "turn-level", "cancelled", "timeout", "replaced", "withdrawn"} {
 		t.Run(scenario, func(t *testing.T) {
 			_, b, v := isolatedScope(t, func(a *Adapter) {
 				a.UserPlugin = true
@@ -45,9 +45,12 @@ func TestFirstMessageBindsDesktopChildBeforeDispatch(t *testing.T) {
 			v.Models = []session.Model{{ID: "workbuddy/claude-sonnet-5"}, {ID: q.Model, Efforts: []string{"low", "max"}}}
 			v.ModelState = &modelReport{Model: v.Models[0].ID, StartProjects: []string{project}, FirstGate: true}
 			expectedFields := 2
-			if scenario == "gateway" {
+			if scenario == "gateway" || scenario == "turn-level" {
 				const alias = "mythos-magpie-1234567890[1m]"
-				const deployment = "vendor/claude-opus-5-5[1m]"
+				deployment := "vendor/claude-opus-5-5[1m]"
+				if scenario == "turn-level" {
+					deployment = "mythos-magpie-1234567891[1m]"
+				}
 				q.Model, v.Models[1].ID = deployment, deployment
 				v.Models[0].ID, v.ModelState.Model = alias, alias
 				v.GatewayLevels = []string{deployment}
@@ -117,14 +120,23 @@ func TestFirstMessageBindsDesktopChildBeforeDispatch(t *testing.T) {
 			if !ok || len(pick) != expectedFields || pick["model"] != q.Model || pick["effort"] != q.Effort || call("/first/claim", child) != nil {
 				t.Fatal("claim leaked text or replayed")
 			}
-			if scenario == "gateway" && pick["gateway"] != q.Model {
+			if (scenario == "gateway" || scenario == "turn-level") && pick["gateway"] != q.Model {
 				t.Fatal("the child did not get the verified deployment ID")
 			}
 			child.ModelState = &modelReport{Model: q.Model, Effort: "low"}
 			if call("/first/release", child) != nil {
 				t.Fatal("ignored wrong effort")
 			}
+			child.TurnEffort = "high"
+			if call("/first/release", child) != nil {
+				t.Fatal("accepted an unrequested turn effort")
+			}
+			child.TurnEffort = ""
 			child.ModelState = &modelReport{Model: q.Model, Effort: q.Effort}
+			if scenario == "turn-level" {
+				child.ModelState.Effort = "high"
+				child.TurnEffort = q.Effort
+			}
 			wrong := child
 			wrong.SID = "replacement"
 			if call("/first/release", wrong) != nil || call("/first/step", child) != nil {
@@ -166,11 +178,17 @@ func TestFirstMessageBindsDesktopChildBeforeDispatch(t *testing.T) {
 					t.Fatal("accepted the wrong model")
 				}
 				child.ModelState = &modelReport{Model: q.Model, Effort: q.Effort}
+				if scenario == "turn-level" {
+					if call("/first/step", child) != nil {
+						t.Fatal("accepted a concurrent change to the native setting")
+					}
+					child.ModelState.Effort = "high"
+				}
 				if call("/first/step", child) == nil {
 					t.Fatal("first step not acknowledged")
 				}
 			}
-			confirmed := scenario == "confirmed" || scenario == "gateway"
+			confirmed := scenario == "confirmed" || scenario == "gateway" || scenario == "turn-level"
 			if err := <-done; (err == nil) != confirmed {
 				t.Fatal("incorrect client receipt", err)
 			}

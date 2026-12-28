@@ -942,6 +942,46 @@ test('a fresh target has independent effort options, an explicit same-level cont
    assert.equal(f.actual.model,nativeIds[0])
  }
 })
+test('a verified gateway child can send Max on the first turn while Desktop stays at High',async()=>{
+ const route='mythos-magpie-1234567890[1m]'
+ for(const scenario of ['match','changed','unverified','ceiling']){
+   const child=await nativeFixture({effort:'high',diagnostic:'not available',
+     settings:{maxEffortLevel:scenario==='ceiling'?'high':'max'}})
+   child.actual.model=child.row.value=route
+   child.row.options=[route]
+   const read=child.api.config.list
+   let calls=0
+   child.api.config.list=async()=>++calls===1?[]:read()
+   const post=child.api.http.fetch,reports=[]
+   child.api.http.fetch=async(url,options)=>{
+     if(!url.includes('/first/'))return post(url,options)
+     const respond=data=>({ok:true,text:JSON.stringify(data)})
+     if(url.endsWith('/claim'))return respond({model:route,effort:'max',gateway:scenario==='unverified'?undefined:route})
+     if(url.endsWith('/cancel'))return respond({})
+     reports.push(JSON.parse(options.body))
+     return respond(url.endsWith('/release')?{text:'verified text'}:{})
+   }
+   const delivered=await child.hooks['prompt.submit'](child.api,{origin:{kind:'sdk'},text:'[Tapit start '+firstKey+']'},identity)
+   if(scenario==='ceiling'||scenario==='unverified'){
+     assert.ok(delivered.drop)
+     assert.deepEqual(reports,[])
+     continue
+   }
+   assert.equal(delivered.text,'verified text')
+   assert.equal(calls,2)
+   const first={turnId:'one',text:delivered.text}
+   await child.hooks['turn.start'](child.api,first,identity)
+   const steps=[]
+   async function* next(step){steps.push(step.effort);yield {kind:'text',text:'reply'}}
+   for await(const _ of child.hooks['turn.step'](child.api,{...first,index:0,model:route,effort:scenario==='changed'?'low':'high'},next)){}
+   assert.deepEqual(steps,scenario==='match'?['max']:[])
+   assert.equal(reports.length,scenario==='match'?2:1)
+   assert.ok(reports.every(x=>x.modelState.effort==='high'&&x.turnEffort==='max'))
+   assert.deepEqual(child.changes,[])
+   assert.equal(child.actual.effort,'high')
+ }
+})
+
 test('first delivery waits for a match, checks native settings before release and the first step before sending',async()=>{
  assert.equal(source.match(/on\('prompt\.submit'/g)?.length,1)
  for(const scenario of ['ok','slow','deny','ignored','retired','changed','unconfirmed','conflict']){

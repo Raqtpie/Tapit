@@ -383,6 +383,53 @@ func (b *bridge) observeMagpie(v *event) map[string][]string {
 	return verified
 }
 
+// Desktop sometimes offers the active native alias and its provider ID in
+// one menu. Keep the working alias for a fresh session only if every source
+// offering the provider also offers that alias with the very same options.
+// Saved picks and existing chats continue to use their original IDs.
+func (m *magpieCatalog) firstPicker(rows []session.Model, parents []parentOffer) []session.Model {
+	now := time.Now()
+	hides := map[string]bool{}
+	for _, p := range parents {
+		alias := p.model
+		if !magpieAlias.MatchString(alias) {
+			continue
+		}
+		bound, ok := m.verified(alias, now)
+		if !ok || bound.ID == "" {
+			continue
+		}
+		direct := bound.ID
+		if strings.HasSuffix(alias, "[1m]") {
+			direct += "[1m]"
+		}
+		other, ok := m.verified(direct, now)
+		if !ok || other.ID != bound.ID || direct == alias {
+			continue
+		}
+		same := true
+		for _, source := range parents {
+			if source.model == direct {
+				same = false
+				break
+			}
+			i := slices.IndexFunc(source.models, func(r session.Model) bool { return r.ID == direct })
+			if i < 0 {
+				continue
+			}
+			j := slices.IndexFunc(source.models, func(r session.Model) bool { return r.ID == alias })
+			if j < 0 || !slices.Equal(source.models[i].Efforts, source.models[j].Efforts) {
+				same = false
+				break
+			}
+		}
+		if same {
+			hides[direct] = true
+		}
+	}
+	return slices.DeleteFunc(rows, func(r session.Model) bool { return hides[r.ID] })
+}
+
 func (b *bridge) displayModels(rows []session.Model, scoped bool) []session.Model {
 	now := time.Now()
 	for i, r := range rows {

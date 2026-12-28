@@ -26,14 +26,15 @@ async function* onStep($,e,next){
       return {turnId:e.turnId,index:e.index,answer:'',toolUses:[],stopReason:null,usage:null}
     }
   }
+  const step=t.model?{...e,model:t.model,...(t.effort?{effort:t.effort}:{})}:e
   if(t.firstKey){
     const key=t.firstKey
     let accepted=false
     try{
-      if(e.index===0&&e.model===t.model&&(!t.effort||t.effort===e.effort)&&await bound($)){
+      if(e.index===0&&e.model===t.model&&(!t.effort||(t.firstBase||t.effort)===e.effort)&&await bound($)){
         const mode=await verifyFirstMode($,t.firstMode)
         if(t!==turnState.active)throw Error('Turn changed')
-        const ok=await rpc($,'first/step',{key,tid:t.tid,mode,modelState:{model:e.model,effort:e.effort}})
+        const ok=await rpc($,'first/step',{key,tid:t.tid,mode,turnEffort:t.firstBase?step.effort:undefined,modelState:{model:e.model,effort:e.effort}})
         accepted=!!ok&&!ok.retire&&(!mode||!!await verifyFirstMode($,mode))&&turnState.active===t
       }
     }catch{}
@@ -43,9 +44,9 @@ async function* onStep($,e,next){
     }
     delete t.firstKey
     delete t.firstMode
+    delete t.firstBase
   }
   if(modelStore.skillGate?.turn!==t)modelStore.baseline={model:e.model,effort:e.effort}
-  const step=t.model?{...e,model:t.model,...(t.effort?{effort:t.effort}:{})}:e
   t.requested=safeModel(step.model)?step.model:''
   // A rewritten effort can be lowered by the engine. turn.complete.usage
   // reports its actual model, but not its resulting effort.

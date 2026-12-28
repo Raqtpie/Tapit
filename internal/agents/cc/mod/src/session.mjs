@@ -81,6 +81,7 @@ async function onTurnStart($,e,next){
       valid:row===turnState.pending&&!row.skill.expired&&!!row.skill.uuid&&row.skill.rendered===true&&e.text===row.text}:null
     if(own?.firstGate){
       t.firstKey=own.key
+      if(own.firstBase)t.firstBase=own.firstBase
       if(own.firstMode)t.firstMode=own.firstMode
     }
     turnState.active=t

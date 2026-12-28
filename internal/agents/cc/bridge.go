@@ -24,6 +24,7 @@ type turn struct {
 	ContinuationBlocked bool   `json:"continuationBlocked,omitempty"`
 }
 type event struct {
+	TurnEffort, FirstStage                                string
 	TaskReports                                           []taskReport
 	TaskReceipt                                           *taskReceipt
 	InputImage                                            *historyImageChunk

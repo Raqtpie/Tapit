@@ -3,7 +3,7 @@ import { emit, rpc } from './transport.mjs'
 import { attachSpare, bound, creationGrant, creationTool, descriptor, get, host, identify, localID, same, spareRoot, startAllowed, syncProjects } from './binding.mjs'
 import { applyFirstMode, firstModeState, firstModes, permissionMode, verifyFirstMode } from './permissions.mjs'
 import { startHeartbeat } from './heartbeat.mjs'
-import { levels, safeModel } from './catalog.mjs'
+import { levels, magpieAlias, safeModel } from './catalog.mjs'
 import { firstChoices, matchesFirstModel, modelChoices } from './models.mjs'
 
 function freshInput(p,title,prompt,options) {
@@ -141,7 +141,7 @@ async function receiveFirst($,e,next) {
   const drop={drop:'Tapit could not confirm this new session. No message was sent to the model.'}
   if(turnState.active||creationState.preparing||turnState.pending||creationState.child||planState.modeFlight||questionState.question)return drop
   const spare=sessionState.spare,guard=creationState.preparing={key}
-  let cmd
+  let cmd,stage='identity'
   try{
     // A spare gets its actual project just before the first prompt. Waiting
     // until turn.start would already have delivered the setup marker.
@@ -173,6 +173,7 @@ async function receiveFirst($,e,next) {
     // Only a positive wait reply permits another read. A lost claim may
     // already have consumed the one-shot handoff. Reserve time for settings.
     const until=await $.clock.now()+4000
+    stage='claim'
     let pick
     for(let i=0;i<40;i++){
       if(i&&await $.clock.now()>=until)break
@@ -212,6 +213,7 @@ async function receiveFirst($,e,next) {
       }
       throw Error('Could not verify selection')
     }
+    stage='settings'
     let actual=await settled(row,row.model)
     const before=pick.permission?await firstModeState($,actual):undefined
     if(before&&actual.detached!==true)throw Error('Session not detached')
@@ -221,11 +223,19 @@ async function receiveFirst($,e,next) {
     // and level. It must also offer that ID itself, honor local ceilings
     // and confirm its actual settings before the original prompt is released.
     const verified=pick.gateway===pick.model
-    const choices=await modelChoices($,true,verified?{rows:[],verifiedID:pick.model,levels:[pick.effort]}:undefined)
-    const offer=choices.find(m=>m.id===pick.model)
-    const native=modelStore.desktopMenu?.sid===sessionState.sid&&modelStore.desktopMenu.ids.includes(pick.model)
-    if(!offer||!native&&!verified||
-       pick.effort&&!offer.efforts.includes(pick.effort)||!await sameTarget())throw Error('Outside target picker')
+    stage='picker'
+    let choices
+    // A cold Desktop can expose the engine before its model picker. Wait
+    // only on readbacks for the claimed target, never repeat a mutation.
+    for(let n=0;n<8;n++){
+      if(n)await $.clock.sleep(120)
+      if(!await sameTarget())throw Error('Target changed')
+      choices=await modelChoices($,true,verified?{rows:[],verifiedID:pick.model,levels:[pick.effort]}:undefined)
+      const offer=choices.find(m=>m.id===pick.model)
+      const native=modelStore.desktopMenu?.sid===sessionState.sid&&modelStore.desktopMenu.ids.includes(pick.model)
+      if(offer&&(native||verified)&&(!pick.effort||offer.efforts.includes(pick.effort)))break
+      if(n===7||!await sameTarget())throw Error('Outside target picker')
+    }
     const stillSelected=async()=>{
       if(!unchanged())return false
       const fresh=await current()
@@ -233,21 +243,31 @@ async function receiveFirst($,e,next) {
         await $.session.model()===actual.model&&await sameTarget()
     }
     if(actual.model!==pick.model){
+      stage='model'
       await host($,'set_session_model',{session_id:'self',model:pick.model},stillSelected)
       actual=await settled(actual,pick.model)
     }
-    if(pick.effort&&actual.effort!==pick.effort){
+    // A busy Desktop may refuse a session-wide level change while it
+    // holds this very prompt. For a verified gateway alias, use the same
+    // per-turn effort API as a normal phone message. Keep the real Desktop
+    // value separate and abort if it changes before the first model step.
+    const turnEffort=verified&&magpieAlias.test(actual.model)&&levels.includes(actual.effort)&&
+      pick.effort&&actual.effort!==pick.effort?pick.effort:undefined
+    if(!turnEffort&&pick.effort&&actual.effort!==pick.effort){
+      stage='effort'
       await host($,'set_session_effort',{session_id:'self',effort:pick.effort},stillSelected)
       actual=await settled(actual,pick.model,pick.effort)
     }
-    if(actual.model!==pick.model||pick.effort&&actual.effort!==pick.effort||
+    if(actual.model!==pick.model||pick.effort&&!turnEffort&&actual.effort!==pick.effort||
        !await stillSelected())throw Error('Settings changed')
+    stage='permission'
     const mode=before?await applyFirstMode($,before,pick.permission,current,stillSelected):undefined
     if(mode&&(!await stillSelected()||!await verifyFirstMode($,mode)))throw Error('Permission changed')
-    const result=await rpc($,'first/release',{key,mode,modelState:{model:actual.model,effort:actual.effort}})
+    stage='release'
+    const result=await rpc($,'first/release',{key,mode,turnEffort,modelState:{model:actual.model,effort:actual.effort}})
     if(!result?.text?.trim()||!await sameTarget())throw Error('Missing first message')
     if(mode&&(!await verifyFirstMode($,mode)||!await stillSelected()))throw Error('Permission changed')
-    cmd={...pick,key,text:result.text,firstGate:true,firstMode:mode}
+    cmd={...pick,key,text:result.text,firstGate:true,firstMode:mode,firstBase:turnEffort?actual.effort:undefined}
     turnState.pending=cmd
     // The engine can receive a follow-up before the next discovery cycle.
     // The target has just validated this menu and its own effective settings.
@@ -261,7 +281,7 @@ async function receiveFirst($,e,next) {
     creationState.createTargets=[]
   }catch{
     if(creationState.preparing===guard){
-      await emit($,'first/cancel',{key})
+      await emit($,'first/cancel',{key,firstStage:stage})
       if(creationState.preparing===guard)creationState.preparing=null
     }
     return drop

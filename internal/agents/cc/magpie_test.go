@@ -15,6 +15,30 @@ import (
 	"tapit/protocol/session"
 )
 
+func TestFirstPickerEquivalentVerifiedAlias(t *testing.T) {
+	const alias = "mythos-magpie-1234567890[1m]"
+	const provider = "workbuddy/flash"
+	const direct = provider + "[1m]"
+	entry := magpieEntry{ID: provider}
+	w := magpieWatch{expires: time.Now().Add(time.Minute)}
+	catalog := magpieCatalog{cache: map[string]magpieEntry{alias: entry, direct: entry}, watches: map[string]magpieWatch{alias: w, direct: w}}
+	rows := []session.Model{{ID: alias, Efforts: []string{"high", "max"}}, {ID: direct, Efforts: []string{"high", "max"}}, {ID: provider}}
+	source := parentOffer{model: alias, models: rows}
+	got := catalog.firstPicker(slices.Clone(rows), []parentOffer{source})
+	if len(got) != 2 || got[0].ID != alias || got[1].ID != provider || len(source.models) != 3 {
+		t.Fatal("unexpected alias grouping", got)
+	}
+	for _, other := range []parentOffer{{model: direct, models: rows}, {models: rows[1:]}, {models: []session.Model{{ID: alias}, rows[1]}}} {
+		if len(catalog.firstPicker(slices.Clone(rows), []parentOffer{source, other})) != 3 {
+			t.Fatal("lost an independent choice")
+		}
+	}
+	delete(catalog.cache, direct)
+	if len(catalog.firstPicker(slices.Clone(rows), []parentOffer{source})) != 3 {
+		t.Fatal("merged unverified rows")
+	}
+}
+
 func TestMagpieAlias(t *testing.T) {
 	const a = "mythos-magpie-1234567890[1m]"
 	const z = "mythos-magpie-9876543210"

@@ -368,7 +368,11 @@ func (b *bridge) startOffer(project string) []session.Model {
 		}
 	}
 	b.parents[project] = parents
-	return b.displayModels(modelCatalog(choices), allLocal)
+	menu := modelCatalog(choices)
+	if allLocal {
+		menu = b.magpie.firstPicker(menu, parents)
+	}
+	return b.displayModels(menu, allLocal)
 }
 
 func (p parentOffer) backs(e *engine, project, model, effort string) bool {

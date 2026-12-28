@@ -12,7 +12,7 @@ import (
 var (
 	Version = "0.1.0"
 	AGY     = "0.1.8"
-	CC      = "0.1.11"
+	CC      = "0.1.13"
 )
 
 func Validate(v string) bool {
