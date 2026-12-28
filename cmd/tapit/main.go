@@ -1,0 +1,27 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"tapit/internal/cli"
+	"tapit/internal/release"
+)
+
+// Optional local release override supplied by -ldflags -X main.version=...
+var version string
+
+func main() {
+	if version != "" {
+		release.Version = version
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr, release.Version); err != nil {
+		fmt.Fprintln(os.Stderr, "tapit:", err)
+		os.Exit(1)
+	}
+}

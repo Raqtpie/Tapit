@@ -1,0 +1,196 @@
+//go:build !windows
+
+package cc
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"tapit/protocol/session"
+)
+
+func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
+	for _, scenario := range []string{"archive", "delete", "refused", "busy", "wrong-project", "old-source", "missing-arm", "no-readback", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, b, v := isolated(t)
+			other := session.Info{ID: otherID, Project: v.Project, CanArchive: true, CanDelete: true}
+			v.Rows = []session.Info{*v.Self, other}
+			b.dispatch("/index", v)
+			list := func(want bool) {
+				t.Helper()
+				out, err := b.List(t.Context(), session.List{Agent: "cc"})
+				if err != nil || len(out.Sessions) != 2 || out.Sessions[0].CanArchive || out.Sessions[1].CanArchive != want ||
+					out.Sessions[1].CanDelete != want || slices.Contains(b.Capabilities(), "session.delete") != want || slices.Contains(b.Capabilities(), "session.archive") != want {
+					t.Fatalf("unexpected offer %+v %v", out, err)
+				}
+			}
+			list(false)
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true}}}
+			b.dispatch("/poll", v)
+			list(true)
+			q := session.Manage{SessionID: otherID, Project: v.Project, Action: "archive", Confirmed: true}
+			if scenario == "delete" {
+				q.Action = "delete"
+			}
+			for _, bad := range []session.Manage{
+				{SessionID: q.SessionID, Project: q.Project, Action: q.Action},
+				{SessionID: v.ID, Project: q.Project, Action: q.Action, Confirmed: true},
+				{SessionID: q.SessionID, Project: "other", Action: q.Action, Confirmed: true},
+				{SessionID: q.SessionID, Project: q.Project, Action: "remove", Confirmed: true},
+				{SessionID: "cli_fake", Project: q.Project, Action: q.Action, Confirmed: true},
+			} {
+				if b.Manage(t.Context(), bad) == nil {
+					t.Fatal("accepted invalid target")
+				}
+			}
+			if scenario == "old-source" {
+				b.engines[v.ID].seen = time.Now().Add(-engineTTL)
+				list(false)
+				if b.Manage(t.Context(), q) == nil {
+					t.Fatal("used retired source")
+				}
+				return
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- b.Manage(ctx, q) }()
+			job := takeCommand(t, b, v)
+			if job.Op != "manage" || job.ID != v.ID || job.SID != v.SID || job.Management == nil || *job.Management != q {
+				t.Fatal("wrong native operation")
+			}
+			if b.Manage(t.Context(), q) == nil {
+				t.Fatal("parallel mutation")
+			}
+			if _, ok := b.dispatch("/poll", v).(command); ok {
+				t.Fatal("replayed command")
+			}
+			v.Managed = &managementReceipt{ID: q.SessionID, Project: q.Project, Action: q.Action}
+			v.Key = job.Key
+			if scenario == "busy" {
+				otherEvent := event{Self: &other, ID: other.ID, Project: v.Project, SID: "target", Turn: &turn{TID: "active", State: "running"}}
+				b.dispatch("/poll", otherEvent)
+			}
+			if scenario == "wrong-project" {
+				v.Managed.Project = "other"
+			}
+			if scenario == "cancelled" {
+				cancel()
+				if <-done == nil || b.dispatch("/manage/arm", v) != nil {
+					t.Fatal("late arm")
+				}
+				return
+			}
+			if scenario != "missing-arm" {
+				armed := b.dispatch("/manage/arm", v) != nil
+				if armed != (scenario != "wrong-project" && scenario != "busy") || b.dispatch("/manage/arm", v) != nil {
+					t.Fatal("incorrect arm")
+				}
+			}
+			v.OK = scenario != "refused"
+			if scenario == "no-readback" {
+				v.Managed = nil
+			}
+			b.dispatch("/ack", v)
+			success := scenario == "archive" || scenario == "delete"
+			if err := <-done; (err == nil) != success {
+				t.Fatal("invalid receipt", err)
+			}
+			if b.dispatch("/ack", v) != nil {
+				t.Fatal("replayed ack")
+			}
+			// A stale pre-mutation index may still be in flight.
+			b.dispatch("/index", v)
+			if _, ok := b.index[otherID]; ok == success {
+				t.Fatal("wrong catalog state")
+			}
+		})
+	}
+}
+
+func TestDesktopStartPermissionBoundToChild(t *testing.T) {
+	for _, scenario := range []string{"permission-only", "combined", "changed", "unavailable", "disabled"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, b, v := isolatedScope(t, func(a *Adapter) { a.UserPlugin = true; a.DesktopModes = scenario != "disabled" })
+			version := uint64(5)
+			v.Mode = &modeReport{Value: "default", Version: &version}
+			v.Models = []session.Model{{ID: pinned, Efforts: []string{"low", "high"}}}
+			v.ModelState = &modelReport{Model: pinned, Effort: "high", FirstGate: true, StartPermissions: []string{"acceptEdits", "bad", "acceptEdits"}}
+			v.StartModels = v.Models
+			if scenario == "unavailable" {
+				v.ModelState.FirstGate = false
+			}
+			b.dispatch("/poll", v)
+			page, err := b.List(t.Context(), session.List{Agent: "cc", IncludeStartModels: true})
+			q := session.Start{Agent: "cc", Project: v.Project, Permission: "acceptEdits", Text: "first body"}
+			available := scenario != "disabled" && scenario != "unavailable"
+			if err != nil || slices.Contains(b.Capabilities(), "permission.start") != available || slices.Equal(page.Projects[0].StartPermissions, []string{"acceptEdits"}) != available {
+				t.Fatal("incorrect native capabilities", page, err)
+			}
+			if !available {
+				if _, err := b.Start(t.Context(), q); err == nil {
+					t.Fatal("ungated start")
+				}
+				return
+			}
+			bad := q
+			bad.Permission = "auto"
+			if _, err := b.Start(t.Context(), bad); err == nil {
+				t.Fatal("unoffered permission")
+			}
+			if scenario == "combined" {
+				q.Model = pinned
+				q.Effort = "low"
+			}
+			done := make(chan error, 1)
+			go func() { _, e := b.Start(t.Context(), q); done <- e }()
+			job := takeCommand(t, b, v)
+			if !job.FirstGate || job.Text != "" || job.Mode != q.Permission {
+				t.Fatal("unprotected start")
+			}
+			v.Key, v.OK, v.Created = job.Key, true, &session.Info{ID: otherID, Project: q.Project}
+			if b.dispatch("/ack", v) == nil {
+				t.Fatal("no child")
+			}
+			if b.dispatch("/first/claim", v) != nil {
+				t.Fatal("parent claimed first message")
+			}
+			child := event{ID: otherID, Project: q.Project, SID: "child", Key: job.Key, ModelState: &modelReport{Model: pinned, Effort: "low"}}
+			pick, ok := b.dispatch("/first/claim", child).(map[string]string)
+			if !ok || pick["permission"] != q.Permission || pick["model"] != q.Model {
+				t.Fatal("incorrect handoff")
+			}
+			if b.dispatch("/first/release", child) != nil {
+				t.Fatal("released without permission")
+			}
+			child.Mode = &modeReport{Value: "default", Version: &version}
+			if b.dispatch("/first/release", child) != nil {
+				t.Fatal("released wrong permission")
+			}
+			child.Mode.Value = q.Permission
+			if b.dispatch("/first/release", child) == nil {
+				t.Fatal("did not release")
+			}
+			child.Turn = &turn{TID: "one", State: "running"}
+			child.TID = "one"
+			b.dispatch("/turn", child)
+			if scenario == "changed" {
+				version++
+			}
+			if (b.dispatch("/first/step", child) != nil) != (scenario != "changed") {
+				t.Fatal("wrong first step")
+			}
+			if scenario == "changed" {
+				b.dispatch("/first/cancel", child)
+			}
+			if err := <-done; (err == nil) != (scenario != "changed") {
+				t.Fatal(err)
+			}
+			if b.engines[v.ID].mode.value != "default" {
+				t.Fatal("parent permissions changed")
+			}
+		})
+	}
+}

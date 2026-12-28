@@ -1,0 +1,166 @@
+// Package agents is the common boundary between Tapit and a native coding agent.
+package agents
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+
+	"tapit/protocol"
+	"tapit/protocol/approval"
+	"tapit/protocol/message"
+	"tapit/protocol/model"
+	"tapit/protocol/permission"
+	"tapit/protocol/question"
+	"tapit/protocol/session"
+)
+
+var ErrNotImplemented = errors.New("agent integration is not implemented")
+
+// Only use these for a preflight refusal or an explicit negative host receipt.
+// I/O errors and ambiguous replies keep their uncertain delivery semantics.
+var (
+	ErrQuestionUnavailable     = errors.New("question is no longer available")
+	ErrTurnBusy                = errors.New("turn already active, message not submitted")
+	ErrPromptNotSubmitted      = errors.New("host did not accept the prompt")
+	ErrStartNotDispatched      = errors.New("session creation was not dispatched to the host")
+	ErrContinuationUnavailable = errors.New("this continuation was not dispatched")
+	ErrDesktopConfirmation     = errors.New("permission change pending confirmation by the desktop")
+	ErrApprovalUnavailable     = errors.New("approval is no longer available")
+)
+
+type Detection struct {
+	Name        string `json:"name"`
+	Executable  string `json:"executable"`
+	Found       bool   `json:"found"`
+	Path        string `json:"path,omitempty"`
+	Integration string `json:"integration"`
+	Implemented bool   `json:"implemented"`
+}
+
+type Adapter interface {
+	Name() string
+	Detect() Detection
+	Install(context.Context) error
+	Uninstall(context.Context) error
+	Open(context.Context) (Runtime, error)
+}
+
+// Runtime is the live connection to one adapter. Clients poll Read with a cursor.
+// The daemon owns routing, idempotency and authorization.
+type Runtime interface {
+	History(context.Context, session.History) (session.Page, error)
+	List(context.Context, session.List) (session.Snapshot, error)
+	Start(context.Context, session.Start) (session.Info, error)
+	Send(context.Context, message.Send) error
+	Stop(context.Context, session.Stop) error
+	Continue(context.Context, session.Continue) error
+	Decide(context.Context, approval.Decision) error
+	Read(context.Context, session.Read) (protocol.Payload, error)
+	Close() error
+}
+
+// ConfiguredAdapter can report a local installation while its runtime is offline.
+type ConfiguredAdapter interface {
+	Configured() bool
+}
+
+// Optional runtime interfaces are independent. A host that can read a
+// setting does not necessarily support writing it for the same conversation.
+type CapabilityProvider interface {
+	Capabilities() []string
+}
+
+// SessionManager implements only the operations explicitly offered by the
+// native host. Each mutation must recheck the target and current activity.
+type SessionManager interface {
+	Manage(context.Context, session.Manage) error
+}
+
+// TaskHandler resolves a host suggestion by its original identifier. The
+// mobile device can choose an action but cannot supply a replacement prompt.
+type TaskHandler interface {
+	Task(context.Context, session.Task) error
+}
+
+type TurnSteerer interface {
+	Steer(context.Context, message.Steer) error
+}
+
+// FileAuthority checks a specific assistant reference against the current host session.
+type FileAuthority interface {
+	MayReadFile(ctx context.Context, sessionID, path string) bool
+}
+
+type StepReader interface {
+	Steps(context.Context, protocol.StepsRead) (protocol.SessionSteps, error)
+}
+
+type ContextReader interface {
+	Context(context.Context, protocol.ContextRead) (protocol.SessionContext, error)
+}
+
+type ChangesReader interface {
+	Changes(context.Context, protocol.ChangesRead) (protocol.SessionChanges, error)
+}
+
+type ModelReader interface {
+	ModelSettings(context.Context, model.Read) (model.Snapshot, error)
+}
+
+type ModelWriter interface {
+	SetModelSettings(context.Context, model.Set) (model.Snapshot, error)
+}
+
+type PermissionReader interface {
+	Permissions(context.Context, permission.Read) (permission.Snapshot, error)
+}
+
+type PermissionWriter interface {
+	SetPermissions(context.Context, permission.Set) (permission.Snapshot, error)
+}
+
+type QuestionAnswerer interface {
+	Answer(context.Context, question.Answer) error
+}
+
+type Registry []Adapter
+
+func (r Registry) Find(name string) (Adapter, error) {
+	for _, a := range r {
+		if a.Name() == name {
+			return a, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown agent %q", name)
+}
+
+func (r Registry) Scan() []Detection {
+	out := make([]Detection, 0, len(r))
+	for _, a := range r {
+		out = append(out, a.Detect())
+	}
+	return out
+}
+
+// Scaffold never executes a discovered binary or touches its configuration.
+type Scaffold struct{ ID, Executable, Integration string }
+
+func (a Scaffold) Name() string { return a.ID }
+
+func (a Scaffold) Detect() Detection {
+	path, err := exec.LookPath(a.Executable)
+	if err != nil {
+		path = ""
+	}
+	return Detection{Name: a.ID, Executable: a.Executable, Found: err == nil, Path: path, Integration: a.Integration}
+}
+
+func (a Scaffold) unavailable() error { return fmt.Errorf("%s: %w", a.ID, ErrNotImplemented) }
+
+func (a Scaffold) Install(context.Context) error { return a.unavailable() }
+
+func (a Scaffold) Uninstall(context.Context) error { return a.unavailable() }
+
+func (a Scaffold) Open(context.Context) (Runtime, error) { return nil, a.unavailable() }

@@ -1,0 +1,280 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, FlatList, Text, View } from 'react-native'
+import { useStore } from 'zustand'
+import { useCopy } from '../i18n.ts'
+import { previewText, refKey, type Client, type Entry, type Room } from '../data/client'
+import { replyFooters } from '../data/messageTime'
+import { ApprovalCard } from './ApprovalCard'
+import { UploadStatus } from './Attachments'
+import { Bubble, BlankChat, type BubbleActions } from './ChatBubble'
+import { chatPadding, changesClearance } from './chatScroll'
+import { Action, BottomFade, Hint, Icon, Press, dockShadow, u, usePalette } from './design'
+import { ChangesPill, type OpenChanges } from './Diff'
+import { QuestionCard, QuestionReceipt } from './QuestionCard'
+import { TaskResult } from './SuggestedTask'
+import { Plan } from './TurnProgress'
+import { TurnTimeline, LiveStep } from './TurnTimeline'
+import type { useChatDrawers } from './useChatDrawers'
+import { useChatScroll } from './useChatScroll'
+
+type ChatDrawers = ReturnType<typeof useChatDrawers>
+
+// The composer follows the same scroll position as the transcript.
+export function useTranscriptScroll(c: Client, r: Room, drawer: ChatDrawers, pill: boolean) {
+  const last = r.history.at(-1)
+  const partial =
+    last?.role === 'assistant' &&
+    !!r.live &&
+    r.live.length > last.text.length &&
+    r.live.startsWith(last.text)
+  const history = r.history
+  const messages = useMemo(() => partial ? history.slice(0, -1) : history, [partial, history])
+  const scroll = useChatScroll(r, drawer.hold, messages, pill, c.online ? before => c.history(r, before) : undefined)
+  return { messages, partial, last, scroll, drawer, pill }
+}
+
+type Props = {
+  c: Client
+  r: Room
+  actions: BubbleActions
+  position: ReturnType<typeof useTranscriptScroll>
+  openChanges: OpenChanges
+  openPermissions: () => void
+  stop: boolean
+  requestStop: () => void
+}
+
+export function ChatTranscript({
+  c, r, actions, position, openChanges, openPermissions, stop, requestStop,
+}: Props) {
+  const t = useCopy()
+  const p = usePalette()
+  const { messages, partial, last, scroll, drawer, pill } = position
+  const [blankHeight, setBlankHeight] = useState(0)
+  const holding = useStore(c.store, (s) => s.draft.held)
+  // One date refresh per open chat instead of one timer per message.
+  const [day, setDay] = useState(() => new Date().toDateString())
+  useEffect(() => {
+    const timer = setInterval(() => setDay(new Date().toDateString()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  const running = r.phase === 'running'
+  const desktopApproval = running && r.agent === 'cc' && !r.pending && !r.question && c.desktopApprovalPending(r)
+  const expiredApproval = c.approvalExpired(r)
+  const offersContinuation = c.offersContinuation(r)
+  const resumeTurn = r.turn
+  const newer = () => {
+    if (!r.id || !r.uncertain) return
+    void c.resync(r)
+  }
+  const outgoing = previewText(r)
+  const posting = !!r.sendingDraft || !!r.upload || r.action === 'message.send' || r.action === 'session.start' || (!r.id && !!r.outgoing)
+  const liveText = !posting && r.live && (partial || last?.role !== 'assistant' || !last?.text.startsWith(r.live))
+  const complete = r.phase === 'completed' && !r.uncertain
+  const closeLast = !!outgoing || (complete && !liveText)
+  const footers = useMemo(() => replyFooters(messages, closeLast), [messages, closeLast])
+
+  const showError = !!r.note || !!r.uncertain
+  const stalePermission = c.online && !r.action && c.permissions.invalidStart(r)
+  const blank = !r.id && !outgoing && !r.action && !showError && !r.receipt && !stalePermission
+  const steps = r.steps?.length && r.steps[0]?.turn_id === r.turn ? r.steps : undefined
+  // A refresh may already include the streaming answer. Keep its process
+  // above the text, just as when the same answer is still in the live tail.
+  const answerInHistory = !r.outgoing && !liveText && !r.pending && !r.question &&
+    last?.role === 'assistant' && r.phase !== 'waiting' &&
+    (!running || (!!r.live && last.text.startsWith(r.live))) ? last : undefined
+  const renderMessage = (item: Entry) => <Bubble {...actions} key={item.step} e={item} c={c} r={r}
+    finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined} />
+
+  return (
+    <View
+      style={u.fill}
+      onLayout={
+        r.id ? undefined : (event) => setBlankHeight(Math.round(event.nativeEvent.layout.height))
+      }
+    >
+      <FlatList
+        ref={scroll.list}
+        extraData={day}
+        initialNumToRender={20}
+        maxToRenderPerBatch={20}
+        data={scroll.rows}
+        keyExtractor={(e) => String(e.step)}
+        contentContainerStyle={
+          !blank
+            ? { paddingHorizontal: 16, paddingTop: chatPadding, paddingBottom: scroll.bottomInset }
+            : { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 16 }
+        }
+        ListEmptyComponent={
+          blank ? (
+            <BlankChat c={c} r={r} height={blankHeight} />
+          ) : undefined
+        }
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        maintainVisibleContentPosition={scroll.maintainVisibleContentPosition}
+        scrollEventThrottle={32}
+        {...scroll.events}
+        ListHeaderComponent={
+          scroll.header ? (
+            <View style={{ minHeight: 40, justifyContent: 'center' }}>
+              {scroll.header === 'loading' && (
+                <View accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite"
+                  accessibilityLabel={t('chat.loadingEarlier')} pointerEvents="none"
+                  style={[u.line, { justifyContent: 'center', gap: 7 }]}>
+                  <ActivityIndicator size="small" color={p.sub} />
+                  <Text style={[u.note, { color: p.sub }]}>{t('chat.loadingEarlier')}</Text>
+                </View>
+              )}
+              {scroll.header === 'retry' && (
+                <Action text={t('chat.earlierMessages')} kind="bare" onPress={scroll.retryOlder} />
+              )}
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item }) => renderMessage(item)}
+        ListFooterComponent={
+          <View style={{ gap: 9, minHeight: scroll.turnHeight }}>
+            {scroll.tail.map(renderMessage)}
+            {!!outgoing && (
+              <Bubble {...actions} c={c} r={r} e={{ text: outgoing, role: 'user', step: -1, uploadNames: r.outgoingFiles }} />
+            )}
+            {running && r.currentPlan?.turn===r.turn && <Plan items={r.currentPlan.items} inspect={scroll.older} />}
+            {!answerInHistory && !!steps && <TurnTimeline steps={steps} onInspect={scroll.older} running={running && c.online} />}
+            {!!liveText && (
+              <Bubble {...actions} c={c} r={r} e={{ text: r.live, role: 'assistant', step: -2 }}
+                finalReply={complete && !r.historyRequest}
+                live={{
+                  streamKey: JSON.stringify([r.key, r.turn]),
+                  streaming: running,
+                  disabled: r.restoredLive === r.live || !scroll.pos.following || !running || !c.online || desktopApproval || !!r.pending || !!r.question || r.action === 'session.stop' || !!r.uncertain,
+                }}
+              />
+            )}
+            <View
+              style={{ gap: 9 }}
+              onLayout={({ nativeEvent }) => scroll.measureActions(nativeEvent.layout.height, nativeEvent.layout.y)}
+            >
+              {!!r.action && !posting && !r.question && (
+                <Text style={[u.note, { color: p.sub }]}>{t('chat.submitting')}</Text>
+              )}
+              {c.online && !!r.id && !r.loaded && !r.note && !r.outgoing && <ActivityIndicator color={p.muted} />}
+              {r.taskResult && <TaskResult r={r}/>}
+              {r.upload && <UploadStatus c={c} r={r} />}
+              {c.online && !r.uncertain && !r.upload && (running || posting || r.phase === 'waiting' || (!!r.outgoing && !r.loaded)) && (
+                <View
+                  style={[
+                    u.line,
+                    {
+                      paddingVertical: 6,
+                      paddingHorizontal: 2,
+                      gap: 8,
+                    },
+                  ]}
+                >
+                  {desktopApproval ? (
+                    <View style={u.fill}>
+                      <Hint title={t('approval.desktopPendingTitle')} text={t('approval.desktopPendingHint')} />
+                    </View>
+                  ) : (
+                    <LiveStep steps={running ? steps : undefined} fallback={t('chat.generating')} />
+                  )}
+                  {holding && stop && (
+                    <Press compact hitSlop={8} label={t('chat.stopTurn')} disabled={!!r.action} onPress={requestStop}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: p.danger }}>{t('chat.stopTurn')}</Text>
+                    </Press>
+                  )}
+                </View>
+              )}
+              {r.pending && <ApprovalCard key={refKey(r, r.pending)} c={c} r={r} q={r.pending} />}
+              {r.question && (
+                <QuestionCard
+                  key={r.question.key}
+                  c={c}
+                  r={r}
+                  form={r.question}
+                  exclude={drawer.exclude}
+                />
+              )}
+              {r.receiptKey === 'receipt.questionSubmitted' ? (
+                <QuestionReceipt text={r.receipt} />
+              ) : !!r.receipt && (
+                <Text accessibilityLiveRegion="polite" style={[u.note, { color: p.sub }]}>
+                  {r.receipt}
+                </Text>
+              )}
+              {stalePermission && <Hint text={t('permission.draftUnavailable')}
+                action={t('chat.composer.permissions')} onPress={openPermissions} />}
+              {c.online && showError && (
+                <Hint
+                  text={r.note || t('chat.resultUnknown')}
+                  action={r.noteKey === 'note.modelsUpdated' && !r.uncertain ? t(c.isCLI(r) ? 'model.cliDefaults' : 'model.desktopDefaults') : r.id ? t('common.resync') : t('chat.viewChats')}
+                  onPress={() => {
+                    if (r.noteKey === 'note.modelsUpdated' && !r.uncertain) c.clearUnavailablePick(r)
+                    else if (r.id) {
+                      if (r.uncertain) newer()
+                      else void c.resync(r)
+                    } else {
+                      c.back()
+                      void c.refresh()
+                    }
+                  }}
+                />
+              )}
+              {c.online && (r.phase === 'cancelled' || expiredApproval) && (
+                <View style={[u.card, { padding: 14, gap: 10, backgroundColor: p.surface }]}>
+                  <Text accessibilityLiveRegion="polite" style={[u.note, { color: p.sub }]}>
+                    {expiredApproval ? t('chat.approvalExpiredContinue') : offersContinuation
+                      ? t('chat.interruptedContinue')
+                      : t('chat.interrupted')}
+                  </Text>
+                  {offersContinuation && (
+                    <Action
+                      text={t('chat.continueTask')}
+                      disabled={!!r.action || !!r.uncertain || c.permissions.changing(r) || c.modelSettings.changing(r)}
+                      kind="soft"
+                      onPress={() => void c.resume(r, resumeTurn)}
+                    />
+                  )}
+                </View>
+              )}
+              {r.phase === 'failed' && (
+                <Hint danger text={t('chat.turnFailed')} />
+              )}
+            </View>
+          </View>
+        }
+      />
+      <BottomFade height={28} />
+      {pill && <ChangesPill c={c} r={r} open={openChanges} drawer={drawer} />}
+      {scroll.jump && (
+        <Press
+          compact
+          hitSlop={8}
+          onPress={() => scroll.follow(true)}
+          label={t('chat.jumpToLatest')}
+          style={{
+            position: 'absolute',
+            right: 16,
+            bottom: 10 + (pill ? changesClearance : 0),
+          }}
+        >
+          <View
+            style={{
+              ...dockShadow(p),
+              ...u.center,
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: p.surface,
+              borderWidth: 1,
+              borderColor: p.border,
+            }}
+          >
+            <Icon icon="up" size={16} rotate={180} color={p.text} />
+          </View>
+        </Press>
+      )}
+    </View>
+  )
+}

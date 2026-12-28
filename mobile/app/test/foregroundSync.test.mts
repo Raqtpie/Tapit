@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { setImmediate as flush } from 'node:timers/promises'
+import { Client, type Json, type Room } from '../src/data/client.ts'
+
+const frame = (type: string, body: Json) => ({ type, body })
+const unavailable = frame('session.result', { accepted: false, code: 'not_available' })
+const projects = [{ id: 'p', name: 'Project', can_create: true }, { id: 'e', name: 'Empty', can_create: true }]
+const page = (ids: string[], more = false, scope = projects, agent = 'codex') => frame('session.snapshot', {
+  agent, more, projects: scope,
+  sessions: ids.map(id => ({ id, title: id, project: 'p' })),
+})
+const delta = (id: string, text: string, offset: number, final = false, turn = 'one') =>
+  frame('message.delta', {
+    session_id: id, turn_id: turn, step: 1, offset, text, reset: false,
+    state: final ? 'completed' : 'running', final,
+  })
+
+function rig(t: TestContext, name = 'codex') {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.now() })
+  const agents = [{ name, available: true, capabilities: [
+    'session.list', 'session.history', 'session.read', 'session.start', 'message.send', 'model.read', 'permission.read',
+  ] }]
+  const devices = ['A', 'B'].map(device => ({ device, name: device, pin: 'test', relay: '' }))
+  const calls: { type: string; handle: string; at: number; body: Json }[] = []
+  const hooks: {
+    list: (offset: number, handle: string) => Json | Promise<Json>
+    read: (id: string, offset: number) => Json | Promise<Json>
+    history: (id: string) => Json | Promise<Json>
+  } = {
+    list: () => page(['a', 'b'], false, projects, name),
+    read: id => delta(id, 'ready', 5, true),
+    history: id => frame('session.page', { session_id: id, entries: [] }),
+  }
+  const c = new Client({
+    async call(cmd: any) {
+      if (cmd.op === 'list') return { devices }
+      if (cmd.op === 'open') return { handle: cmd.device, snapshot: { agents } }
+      if (cmd.op !== 'request') return {}
+      const { type, handle, body } = cmd
+      calls.push({ type, handle, body, at: Date.now() })
+      switch (type) {
+        case 'device.hello': return frame('device.snapshot', { agents })
+        case 'session.list': return hooks.list(body.offset, handle)
+        case 'session.history': return hooks.history(body.session_id)
+        case 'session.read': return hooks.read(body.session_id, body.offset)
+        case 'message.send': return frame('session.result', { accepted: true, code: 'submitted' })
+        default: return unavailable
+      }
+    },
+  })
+  t.after(() => c.dispose())
+  const tick = async (ms: number) => { t.mock.timers.tick(ms); await flush() }
+  const requests = (type: string) => calls.filter(x => x.type === type)
+  const offsets = () => requests('session.list').map(x => x.body.offset)
+  const open = async (r: Room) => { c.open(r); await flush() }
+  return { c, agents, hooks, tick, requests, offsets, open }
+}
+
+for (const agent of ['cc', 'codex', 'agy']) test(agent + ' serializes stream reads 100ms after each reply, independent of RTT and heartbeat', async t => {
+  const { c, hooks, tick, requests, open } = rig(t, agent)
+  const telemetry = t.mock.method(c, 'refreshTelemetry')
+  hooks.read = id => delta(id, '💡中', 2)
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  assert.equal(telemetry.mock.calls.at(-1)?.arguments[1], true)
+  let final = false
+  hooks.read = (id, offset) => new Promise<Json>(resolve => {
+    setTimeout(() => resolve(delta(id, final ? '文' : '', offset + (final ? 1 : 0), final)), 160)
+  })
+  const reads = () => requests('session.read')
+  for (let i = 0; i < 10; ++i) {
+    const replied = Date.now()
+    await tick(99)
+    assert.equal(reads().length, i + 1)
+    await tick(1)
+    assert.equal(reads().at(-1)?.at, replied + 100)
+    assert.equal(reads().at(-1)?.body.offset, 2)
+    await tick(159)
+    assert.equal(reads().length, i + 2)
+    await tick(1)
+    assert.equal(telemetry.mock.calls.at(-1)?.arguments[1], false)
+  }
+  assert.equal(requests('model.read').length, 1)
+  assert.equal(requests('permission.read').length, 1)
+  final = true
+  await tick(100)
+  await tick(160)
+  assert.equal(r.live, '💡中文')
+  assert.equal(telemetry.mock.calls.at(-1)?.arguments[1], true)
+  await tick(500)
+  assert.equal(reads().length, 12)
+  assert.equal(requests('model.read').length, 2)
+  assert.equal(requests('permission.read').length, 2)
+})
+
+test('waiting follows the winning turn, never repeats the send and cancels a stale foreground read', async t => {
+  const { c, hooks, tick, requests, open } = rig(t)
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  r.draft = 'once'
+  await c.send(r)
+  assert.equal(r.phase, 'waiting')
+  hooks.read = id => delta(id, 'new', 3, false, 'two')
+  await tick(100)
+  assert.equal(r.live, 'new')
+  const gate = Promise.withResolvers<Json>()
+  hooks.read = () => gate.promise
+  await tick(100)
+  await tick(1750)
+  assert.equal(requests('session.read').length, 4)
+  c.setForeground(false)
+  await tick(500)
+  const telemetry = t.mock.method(c, 'refreshTelemetry')
+  hooks.read = id => delta(id, 'fresh', 5, false, 'two')
+  c.setForeground(true)
+  await flush()
+  assert.equal(telemetry.mock.calls.at(-1)?.arguments[1], true)
+  gate.resolve(delta(r.id, 'stale', 5, true, 'stale'))
+  await flush()
+  assert.equal(r.live, 'fresh')
+  assert.equal(requests('session.read').length, 5)
+  hooks.read = id => delta(id, '!', 6, false, 'two')
+  await tick(100)
+  assert.equal(r.live, 'fresh!')
+  c.back()
+  await tick(700)
+  assert.equal(requests('session.read').length, 6)
+  assert.equal(requests('message.send').length, 1)
+})
+
+test('a transient history failure heals during a long stream without resetting or waking the live turn', async t => {
+  const { c, hooks, tick, requests, open } = rig(t, 'cc')
+  hooks.history = () => unavailable
+  hooks.read = (id, offset) => delta(id, '文', offset + 1)
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  assert.equal(r.loaded, false)
+  hooks.history = id => frame('session.page', { session_id: id, entries: [{ role: 'user', step: 1, text: 'prompt' }] })
+  for (let i = 0; i < 23; i++) await tick(100)
+  assert.equal(r.history[0].text, 'prompt')
+  assert.equal(r.live, '文'.repeat(24))
+  assert.equal(r.offset, 24)
+  assert.equal(r.loaded, true)
+  assert.deepEqual(requests('session.history').map(x => x.body.wake), [true, undefined])
+})
+
+test('a second offline agent does not put a catalog walk in front of an active stream on each hello', async t => {
+  const { c, agents, hooks, tick, requests, open } = rig(t)
+  agents.push({ name: 'cc', available: false, capabilities: [] })
+  hooks.read = id => delta(id, '', 0)
+  await c.start()
+  await open(c.all[0])
+  await tick(11550)
+  assert.equal(requests('device.hello').length, 1)
+  assert.equal(requests('session.list').length, 1)
+  agents[0].capabilities = agents[0].capabilities.filter(x => x !== 'message.send')
+  await tick(11550)
+  assert.equal(requests('session.list').length, 2)
+  assert.equal(c.capability(c.active!, 'message.send'), false)
+})
+
+test('an older catalog refresh cannot restart the history walk of a different room', async t => {
+  const { c, hooks, requests, open } = rig(t)
+  await c.start()
+  await open(c.all[0])
+  const gate = Promise.withResolvers<Json>()
+  hooks.list = () => gate.promise
+  const refresh = c.refresh()
+  await flush()
+  const next = c.all[1]
+  await open(next)
+  gate.resolve(page(['a', 'b']))
+  await refresh
+  assert.equal(c.active, next)
+  assert.deepEqual(requests('session.history').map(x => x.body.session_id), ['a', 'b'])
+})
+
+test('a Codex catalog follows every full and short page beyond 5000 sessions', async t => {
+  const { c, hooks, offsets } = rig(t)
+  const rows = Array.from({ length: 5147 }, (_, i) => 'id-' + i)
+  hooks.list = offset => {
+    const end = offset + (offset ? 32 : 17)
+    return page(rows.slice(offset, end), end < rows.length)
+  }
+  await c.start()
+  assert.equal(c.group('codex')?.partial, undefined)
+  assert.deepEqual(c.group('codex')?.projects, projects)
+  assert.deepEqual(c.all.map(r => r.id), rows)
+  assert.equal(offsets()[1], 17)
+  assert.ok(Number(offsets().at(-1)) > 5000)
+})
+
+for (const gap of ['overlap', 'missing', 'unavailable', 'scope']) test('a Codex ' + gap + ' is checked before publishing a replacement walk', async t => {
+  const { c, hooks, open, offsets, requests } = rig(t)
+  await c.start()
+  const r = c.all[1]
+  await open(r)
+  r.draft = 'local'
+  let walk = 0
+  hooks.list = offset => {
+    if (!offset) ++walk
+    if (walk > 1) return offset ? page(['a', 'b']) : page(['c'], true)
+    if (!offset) return page(['a'], true)
+    if (gap === 'unavailable') return unavailable
+    if (gap === 'scope') return page(['b'], false, projects.slice(0, 1))
+    return page(gap === 'missing' ? ['c'] : ['a', 'c'])
+  }
+  const visible: string[][] = []
+  t.after(c.subscribe(() => visible.push(c.all.map(row => row.id))))
+  await c.refresh()
+  assert.deepEqual(offsets(), [0, 0, 1, 0, 1])
+  assert.ok(visible.every(ids => ids.includes('b')))
+  assert.equal(c.active, r)
+  assert.equal(r.draft, 'local')
+  assert.equal(c.group('codex')?.partial, undefined)
+  assert.deepEqual(c.all.map(row => row.id), ['c', 'a', 'b'])
+  assert.equal(requests('message.send').length, 0)
+})
+
+test('persistent repeated pages freeze the missing room until a complete, authorized snapshot', async t => {
+  const { c, hooks, offsets, requests, open, tick } = rig(t)
+  await c.start()
+  const r = c.all[1]
+  await open(r)
+  r.draft = 'local'
+  r.queue = [{ text: 'held' }]
+  hooks.list = () => page(['a'], true)
+  await c.refresh()
+  assert.deepEqual(offsets(), [0, 0, 1, 0, 1])
+  assert.equal(c.group('codex')?.partial, true)
+  assert.equal(c.active, r)
+  assert.equal(c.thread(r), undefined)
+  assert.equal(c.canPost(r), false)
+  assert.ok(r.paused)
+  hooks.list = () => page(['a', 'b'])
+  await tick(11550)
+  assert.equal(c.active, r)
+  assert.equal(r.draft, 'local')
+  assert.equal(c.canPost(r), true)
+  hooks.list = () => page(['a'])
+  await c.refresh()
+  assert.equal(c.active, undefined)
+  assert.equal(requests('message.send').length, 0)
+})
+
+test('a superseded catalog cannot fetch another offset on the newly selected device', async t => {
+  const { c, hooks, requests } = rig(t)
+  await c.start()
+  const gate = Promise.withResolvers<Json>()
+  hooks.list = (_, handle) => handle === 'A' ? gate.promise : page(['other'])
+  const old = c.refresh()
+  await flush()
+  await c.select(c.desktops[1])
+  gate.resolve(page(['late'], true))
+  await old
+  assert.deepEqual(c.all.map(r => r.id), ['other'])
+  assert.deepEqual(requests('session.list').map(x => [x.handle, x.body.offset]), [['A', 0], ['A', 0], ['B', 0]])
+})
+
+for (const agent of ['cc', 'agy']) test(agent + ' retries a reordered catalog before removing a session', async t => {
+  const { c, hooks, offsets } = rig(t, agent)
+  await c.start()
+  let pass = 0
+  hooks.list = offset => {
+    if (!offset) ++pass
+    const ids = pass === 1 ? (offset ? ['a'] : ['a', 'c']) : (offset ? ['b'] : ['c', 'a'])
+    return page(ids, !offset, projects, agent)
+  }
+  await c.refresh()
+  assert.deepEqual(offsets(), [0, 0, 2, 0, 2])
+  assert.deepEqual(c.all.map(r => r.id), ['c', 'a', 'b'])
+  assert.equal(c.group(agent)?.partial, undefined)
+})

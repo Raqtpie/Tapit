@@ -36,3 +36,16 @@ invitation.png
 *.mobileprovision
 google-services.json
 GoogleService-Info.plist
+
+# Machine-local signing and cloud messaging configuration.
+*.pfx
+*.pem
+*.key
+local.properties
+keystore.properties
+signing.properties
+google-services-*.json
+GoogleService-Info-*.plist
+*-firebase-adminsdk-*.json
+firebase-service-account*.json
+service-account*.json

@@ -1,0 +1,12 @@
+**
+!LICENSE
+!go.mod
+!go.sum
+!cmd/tapit-server/*.go
+!internal/release/*.go
+!internal/pushgateway/*.go
+!protocol/**/*.go
+!internal/server/*.go
+!internal/transport/local.go
+!internal/transport/relay/*.go
+**/*_test.go

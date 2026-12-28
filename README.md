@@ -1,0 +1,84 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="mobile/app/assets/mark-dark.png">
+    <img src="mobile/app/assets/mark-light.png" width="72" alt="">
+  </picture>
+</p>
+
+<h1 align="center">Tapit</h1>
+
+<p align="center">
+  Pick up your <strong>Codex, Claude Code, and Antigravity</strong> sessions on your phone.
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/getting-started.md">Setup</a> · <a href="deploy/README.md">Self-hosting</a> · <a href="LICENSE">MIT</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/sessions-dark.png">
+    <img src="docs/images/sessions.png" width="30%" alt="Browse conversations by project and agent">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/guide-dark.png">
+    <img src="docs/images/guide.png" width="30%" alt="Follow a running Codex task">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/approval-dark.png">
+    <img src="docs/images/approval.png" width="30%" alt="Review a proposed file before Claude Code writes it">
+  </picture>
+</p>
+
+<p align="center"><sub>Android emulator screenshots with sample conversations.</sub></p>
+
+Step away from your desk while an agent works. When it needs a decision, open the same conversation on your phone, inspect the proposed change, and approve or decline it. Your agent keeps running on your Mac, in the original project.
+
+- **Follow the work.** Browse projects across agents, read live replies, expand tool output, and review file changes.
+- **Change direction.** Send a message or screenshot, steer a running task, queue the next request, or stop a turn.
+- **Stay in control.** Answer questions and review requests from the desktop agent. Available actions depend on the host and the access you grant.
+
+Tapit uses a self-hosted relay. Your phone and computer authenticate each other and encrypt session traffic end to end. You don’t need a Tapit account. **Keep your computer awake and connected.**
+
+## Try it on Android
+
+The current preview targets **macOS and Android ARM64**. The relay can run on Linux. The repository also includes an iOS client and Windows build checks. See [platform support](docs/getting-started.md#platforms) before choosing a build.
+
+### 1. Build the desktop tools
+
+On your Mac, install Go 1.26+, Make, and the Xcode command line tools. From the repository root, run
+
+```sh
+make build
+./bin/tapit install
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+[Build the Android app](docs/getting-started.md#android-app) with the included native module. For a quick desktop-only check, run `make smoke`. It uses temporary data and needs no agent account.
+
+### 2. Choose how to connect
+
+| Where you’ll use Tapit | Setup |
+| --- | --- |
+| At your desk, with an Android phone or emulator | [Try it over USB](docs/getting-started.md#local-connection). Use `adb reverse` and the local relay. No server or domain needed. |
+| Away from your desk | [Deploy the relay](deploy/README.md) behind a WSS endpoint. Register the computer’s public key and check the relay with `tapit doctor`. |
+
+### 3. Connect an agent and pair
+
+Choose **one** command to start. These examples include eligible local projects, including projects you open later. See [project filters and permissions](docs/getting-started.md#connect-an-agent) to start with a narrower scope.
+
+| Desktop agent | Command | Before you connect |
+| --- | --- | --- |
+| [Codex](internal/agents/codex/appserver/README.md) | `tapit connect codex` | Quit Codex normally the first time so it can use the shared App Server. |
+| [Claude Code](internal/agents/cc/mod/README.md) | `tapit connect cc --user-plugin` | Install the native `claude` CLI. This registers a user-level plugin for Claude Desktop Code. |
+| [Antigravity](internal/agents/agy/plugin/README.md) | `tapit connect agy` | Open the desktop app and make sure `agy` is on your PATH. |
+
+Run `tapit pair` and keep the terminal open. In Tapit, go to **Devices → Add device**, scan the QR code, verify the computer, and confirm. Open **Chats** to continue a conversation. The invitation expires in two minutes by default. **Keep the QR code private.**
+
+## Learn more
+
+- [Setup, access scopes, and troubleshooting](docs/getting-started.md)
+- [Relay deployment](deploy/README.md) · [Optional notifications](docs/push-delivery.md) · [Security and data handling](SECURITY.md)
+- [Architecture](docs/architecture.md) · [Protocol](protocol/README.md) · [Contributing](CONTRIBUTING.md)
+
+Tapit is an independent project. The [MIT license](LICENSE) covers Tapit’s own code. Third-party components and trademarks belong to their respective owners.

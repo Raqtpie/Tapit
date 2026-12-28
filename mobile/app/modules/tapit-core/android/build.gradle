@@ -1,0 +1,54 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.tapit'
+version = '0.1.0'
+
+// Only a prebuild that enabled the Google Services plugin may link Firebase.
+def useFcm = findProperty('tapit.fcm.enabled') == 'true'
+if (useFcm != rootProject.file('app/google-services.json').isFile()) {
+  throw new GradleException('Google Services configuration changed. Regenerate Android in a fresh directory.')
+}
+
+android {
+  namespace "dev.tapit.core"
+  defaultConfig {
+    minSdk 24
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+  sourceSets.main.jniLibs.srcDirs += ["$buildDir/generated/tapit"]
+  sourceSets.main.java.srcDir(useFcm ? 'src/fcm/java' : 'src/noFcm/java')
+  if (useFcm) sourceSets.main.res.srcDir('src/fcm/res')
+}
+
+def appRoot = file('../../..')
+def sdkDir = android.sdkDirectory
+def ndkVersionName = rootProject.ext.ndkVersion
+def abis = (findProperty('reactNativeArchitectures') ?: "armeabi-v7a,arm64-v8a,x86_64")
+  .split(',').join(' ')
+
+def buildGo = tasks.register('buildTapitCore', Exec) {
+  workingDir appRoot
+  environment 'TAPIT_ABIS', abis
+  environment 'TAPIT_OUT', "$buildDir/generated/tapit"
+  commandLine 'bash','tool/native.sh','android',new File(sdkDir, "ndk/$ndkVersionName")
+  inputs.files(fileTree(new File(appRoot, 'native')) { exclude '**/*_test.go' }, new File(appRoot, 'tool/native.sh'),new File(appRoot,'../../go.mod'),new File(appRoot,'../../go.sum'))
+  inputs.files(fileTree(new File(appRoot, '../../protocol')),fileTree(new File(appRoot, '../../internal/security')),new File(appRoot, '../../internal/transport/local.go'),fileTree(new File(appRoot, '../../internal/transport/relay')))
+  inputs.property('abis',abis)
+  outputs.dir("$buildDir/generated/tapit")
+}
+tasks.named('preBuild').configure { dependsOn buildGo }
+
+dependencies {
+  if (useFcm) {
+    implementation 'com.google.firebase:firebase-messaging:25.0.2'
+    implementation 'com.google.android.gms:play-services-basement:18.10.0'
+    implementation 'com.google.android.gms:play-services-tasks:18.2.1'
+  }
+  implementation 'com.google.zxing:core:3.5.3'
+  implementation 'androidx.camera:camera-camera2:1.6.0'
+  implementation 'androidx.camera:camera-lifecycle:1.6.0'
+  implementation 'androidx.camera:camera-view:1.6.0'
+}

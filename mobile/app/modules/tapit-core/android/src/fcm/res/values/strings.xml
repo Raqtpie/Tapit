@@ -1,0 +1,5 @@
+<resources>
+  <string name="tapit_events_channel">Approvals and task updates</string>
+  <string name="tapit_event_approval">Approval requested</string>
+  <string name="tapit_event_done">Task ended</string>
+</resources>

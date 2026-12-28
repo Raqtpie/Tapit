@@ -1,0 +1,5 @@
+<resources>
+  <string name="tapit_events_channel">审批与任务更新</string>
+  <string name="tapit_event_approval">有待处理的审批</string>
+  <string name="tapit_event_done">任务已结束</string>
+</resources>

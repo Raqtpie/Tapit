@@ -1,0 +1,43 @@
+// Share the versions already used by expo-image-picker at runtime.
+[project, rootProject.project(':expo')].each { target ->
+    target.pluginManager.withPlugin(target == project ? 'com.android.application' : 'com.android.library') {
+        target.dependencies.constraints {
+            implementation 'androidx.activity:activity:1.11.0'
+            implementation 'androidx.exifinterface:exifinterface:1.4.1'
+        }
+    }
+}
+
+// Build-only inputs. Neither credentials nor their locations enter Expo config.
+// With no signing inputs, assembleRelease emits an unsigned APK for inspection.
+if (android.buildTypes.release.signingConfig != null) {
+    throw new GradleException('Unexpected release signing configuration. Regenerate the Expo Android project.')
+}
+// Use one complete source. A partial environment must never pick up a local key.
+def signingKeys = [
+    'TAPIT_ANDROID_KEYSTORE', 'TAPIT_ANDROID_STORE_PASSWORD',
+    'TAPIT_ANDROID_KEY_ALIAS', 'TAPIT_ANDROID_KEY_PASSWORD',
+]
+def signingValues = signingKeys.collect { System.getenv(it) }
+if (signingValues.every { it == null }) {
+    // android/ is generated and ignored. Keep local.properties out of version control.
+    def local = rootProject.file('local.properties')
+    if (local.isFile()) {
+        def props = new Properties()
+        local.withReader('UTF-8') { props.load(it) }
+        signingValues = signingKeys.collect { props.getProperty(it) }
+    }
+}
+if (signingValues.any { it != null }) {
+    def (keystore, password, aliasName, keyPass) = signingValues
+    if (!signingValues.every { it?.trim() } || !new File(keystore).isAbsolute() || !new File(keystore).isFile()) {
+        throw new GradleException('Set all four TAPIT_ANDROID_* signing values in the environment or android/local.properties, including an absolute path to an existing keystore.')
+    }
+    def external = android.signingConfigs.create('tapitRelease') {
+        storeFile = new File(keystore)
+        storePassword = password
+        keyAlias = aliasName
+        keyPassword = keyPass
+    }
+    android.buildTypes.release.signingConfig = external
+}

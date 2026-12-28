@@ -1,0 +1,82 @@
+{
+  "expo": {
+    "name": "Tapit",
+    "slug": "tapit",
+    "version": "0.1.0",
+    "icon": "./assets/icon.png",
+    "orientation": "default",
+    "android": {
+      "package": "dev.tapit.mobile",
+      "versionCode": 1,
+      "allowBackup": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "dev.tapit.mobile",
+      "buildNumber": "1",
+      "userInterfaceStyle": "automatic",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "用于扫描配对二维码或拍摄要发送的照片。",
+        "NSPhotoLibraryUsageDescription": "用于选择配对二维码或要发送的图片。"
+      }
+    },
+    "locales": {
+      "en": {
+        "ios": {
+          "NSCameraUsageDescription": "Scan a pairing code or take a photo to attach to a message.",
+          "NSPhotoLibraryUsageDescription": "Select a pairing code or an image to attach to a message."
+        }
+      },
+      "zh-Hans": {
+        "ios": {
+          "NSCameraUsageDescription": "用于扫描配对二维码或拍摄要发送的照片。",
+          "NSPhotoLibraryUsageDescription": "用于选择配对二维码或要发送的图片。"
+        }
+      }
+    },
+    "updates": {
+      "enabled": false
+    },
+    "plugins": [
+      [
+        "expo-localization",
+        {
+          "supportedLocales": {
+            "android": [
+              "zh",
+              "en"
+            ],
+            "ios": [
+              "zh-Hans",
+              "en"
+            ]
+          },
+          "allowDynamicLocaleChangesAndroid": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "用于选择配对二维码或要发送的图片。",
+          "cameraPermission": "用于扫描配对二维码或拍摄要发送的照片。",
+          "microphonePermission": false
+        }
+      ],
+      "./tool/withPrivateDeviceData.cjs",
+      "./tool/withPushIOS.cjs",
+      "./tool/withMobileRelease.cjs"
+    ]
+  }
+}

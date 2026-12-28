@@ -1,0 +1,87 @@
+import { pageImages, sendPageImages } from './historyImages.mjs'
+import { turnCards } from './progress.mjs'
+import { proposalReports, proposalRows } from './suggested.mjs'
+import { cfg, sessionState, turnState } from './state.mjs'
+
+// Naming the normal 4096-row window asks the host for stable row UUIDs.
+// SessionMessage has no timestamp. Never sample a clock while reading history.
+async function transcript($) {
+  try { return await $.session.messages({last:4096}) }
+  catch { return $.session.messages() } // Older hosts may only accept a bare read.
+}
+async function observedMS($) {
+  try {
+    const ms=await $.clock.now()
+    if(Number.isSafeInteger(ms)&&ms>=946684800000&&ms<4102444800000)return ms
+  }catch{}
+}
+async function beginObservation($,text) {
+  const sent=await observedMS($)
+  try {
+    // A repeated prompt and answer alone cannot identify a new turn.
+    const rows=await $.session.messages({last:1})
+    if(!Array.isArray(rows))return
+    if(!rows.length)return {sent,text}
+    const tail=rows[rows.length-1].uuid
+    if(typeof tail==='string'&&tail)return {sent,text,tail}
+  }catch{}
+}
+function remember(row,i,info) {
+  turnState.metadata.set(row.uuid||i,{role:row.role,end:row.text.slice(-96),info})
+  if(turnState.metadata.size>300)turnState.metadata.delete(turnState.metadata.keys().next().value)
+}
+function recordAnswer(rows,i,info,e,start,end) {
+  const row=rows[i]
+  if(row.uuid&&turnState.metadata.has(row.uuid))return
+  const anchor=start?.tail?rows.findIndex(r=>r.uuid===start.tail):-1
+  if(start?.tail&&(anchor<0||anchor>=i))return
+  if(start&&typeof row.uuid==='string'&&row.uuid&&!e.isAborted&&
+     (!e.reason||e.reason==='answer')&&e.answer&&row.text===e.answer){
+    if(end)info.sent_at_ms=end
+    if(Number.isSafeInteger(e.durationMs)&&e.durationMs>0&&e.durationMs<=604800000)info.duration_ms=e.durationMs
+    // The prompt may already be the tail at turn.start. Ignore tool-only rows.
+    for(let j=i-1;start.sent&&j>=Math.max(0,anchor);j--){
+      const prompt=rows[j]
+      if(prompt.role!=='user'||!prompt.text)continue
+      if(typeof prompt.uuid==='string'&&prompt.uuid&&prompt.text===start.text&&!turnState.metadata.has(prompt.uuid)){
+        remember(prompt,j,{sent_at_ms:start.sent})
+      }
+      break
+    }
+  }
+  remember(row,i,info)
+}
+async function history($, before, limit, imageKey, taskReports, owner) {
+  const rows=await transcript($)
+  if(!Array.isArray(rows))throw Error('No transcript')
+  let i=before?Math.min(before,rows.length):rows.length
+  const images=imageKey?await pageImages($,rows,i,limit):undefined
+  let proposals=[]
+  if(!cfg.launch&&taskReports)try{proposals=proposalRows(rows)}catch{}
+  const cards=turnCards(rows,new Set(proposals.map(p=>p.step)))
+  const entries=[]
+  let bytes=0,more=false
+  while(i>0) {
+    const row=rows[--i]
+    const imageOnly=images?.has(i)&&!row.text?.trim()
+    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly)continue
+    if(entries.length>=limit||bytes>=20000){more=true;break}
+    const text=imageOnly?'[Image]':row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,'')
+    bytes+=text.length
+    const tag=turnState.metadata.get(row.uuid||i)
+    const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
+    const progress=cards.get(i)
+    if(progress)bytes+=JSON.stringify(progress).length
+    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<row.text.length,...info})
+  }
+  if(images){
+    await sendPageImages($,imageKey,entries,images)
+    for(const e of entries)delete e.imageOnly
+  }
+  if(taskReports)try{
+    taskReports.push(...await proposalReports($,proposals,entries,owner))
+  }catch{} // A missing or malformed optional card cannot hide ordinary history.
+  return {session_id:sessionState.me.id,entries,more}
+}
+
+export { beginObservation, history, observedMS, recordAnswer, transcript }

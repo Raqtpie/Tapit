@@ -1,0 +1,174 @@
+package cc
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"tapit/protocol/session"
+)
+
+// One read per engine can run alongside an independent write. Readers
+// wait on release only: neither a Page nor its device-specific projection
+// is cached or shared between callers.
+type historySlot struct {
+	command
+	images   historyImages
+	released chan struct{}
+}
+
+func (e *engine) releaseHistory(r *historySlot) {
+	if e.history == r {
+		e.history = nil
+		close(r.released)
+	}
+}
+
+func (e *engine) invalidateHistory() {
+	if r := e.history; r != nil {
+		r.reply <- event{}
+		e.releaseHistory(r)
+	}
+}
+
+func (b *bridge) MayReadFile(ctx context.Context, sid, path string) bool {
+	v, err := b.queryTranscript(ctx, session.History{SessionID: sid}, path)
+	return err == nil && v.OK && v.Path == path
+}
+
+func (b *bridge) queryTranscript(ctx context.Context, q session.History, path string) (event, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := b.live(q.SessionID)
+	if e == nil || ctx.Err() != nil {
+		return event{}, errInactive
+	}
+	sid, project, epoch, pid := e.sid, e.project, e.startEpoch, e.native.pid
+	current := func() bool {
+		return ctx.Err() == nil && b.live(q.SessionID) == e && e.sid == sid &&
+			e.project == project && e.startEpoch == epoch && e.native.pid == pid
+	}
+	for e.history != nil {
+		released := e.history.released
+		b.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-released:
+		}
+		b.mu.Lock()
+		if !current() {
+			return event{}, errInactive
+		}
+	}
+	if run := b.cli.running[q.SessionID]; run != nil {
+		run.used = time.Now()
+	}
+	r := &historySlot{
+		command: command{Op: "history", InputImages: path == "", ID: q.SessionID, SID: sid, Key: uuid.NewString(),
+			Limit: q.Limit, Before: q.Before, reply: make(chan event, 1)},
+		released: make(chan struct{}),
+	}
+	if path != "" {
+		r.Op = "fileAccess"
+		r.Text = path
+	}
+	e.history = r
+	b.mu.Unlock()
+	var result event
+	select {
+	case <-ctx.Done():
+	case result = <-r.reply:
+	}
+	b.mu.Lock()
+	e.releaseHistory(r)
+	if !result.OK || result.Key != r.Key || !current() {
+		return event{}, errInactive
+	}
+	return result, nil
+}
+
+func (b *bridge) History(ctx context.Context, q session.History) (session.Page, error) {
+	if ctx.Err() != nil || !q.Valid() || !b.wake(ctx, q.SessionID, q.Wake) {
+		return session.Page{}, errInactive
+	}
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 4800*time.Millisecond)
+		defer cancel()
+	}
+	if q.Limit == 0 {
+		q.Limit = 20
+	}
+	v, err := b.queryTranscript(ctx, q, "")
+	if err != nil || v.Page == nil || v.Page.SessionID != q.SessionID {
+		return session.Page{}, errInactive
+	}
+	page := *v.Page
+	// The Mod supplies correlation hints only. Native queue membership
+	// and currently permitted actions are checked below on this computer.
+	for _, entry := range page.Entries {
+		if entry.Progress != nil && len(entry.Progress.Tasks) != 0 {
+			return session.Page{}, errInactive
+		}
+	}
+	if len(v.historyImages) > 0 {
+		page.Entries = slices.Clone(page.Entries)
+		for i := range page.Entries {
+			entry := &page.Entries[i]
+			if entry.Role == "user" {
+				entry.InputImages = v.historyImages[entry.Step]
+			}
+		}
+	}
+	if !page.Valid() {
+		return session.Page{}, errInactive
+	}
+	filtered := make([]session.Entry, 0, len(page.Entries))
+	for _, item := range page.Entries {
+		if v, ok := visible(item); ok {
+			if v.Model != "" && !safeModelID(v.Model) {
+				v.Model = ""
+			}
+			filtered = append(filtered, v)
+		}
+	}
+	if len(filtered) == 0 && page.More {
+		// If the whole page consisted of host notices, continue before its first raw step.
+		first := page.Entries[0].Step
+		if first <= 0 || (q.Before > 0 && first >= q.Before) {
+			return session.Page{}, errInactive
+		}
+		q.Before = first
+		q.Wake = false
+		return b.History(ctx, q)
+	}
+	page.Entries = filtered
+	if len(v.TaskReports) > 0 {
+		b.attachSuggested(ctx, &page, v)
+	}
+	// Keep room for the enclosing frame and Android's 64 KiB record limit.
+	for len(page.Entries) > 0 {
+		raw, _ := json.Marshal(page)
+		if len(raw) < 60000 {
+			break
+		}
+		if len(page.Entries) == 1 {
+			entry := &page.Entries[0]
+			runes := []rune(entry.Text)
+			if len(runes) < 2 {
+				return session.Page{}, errInactive
+			}
+			entry.Text = string(runes[:len(runes)/2])
+			entry.Truncated = true
+		} else {
+			page.Entries = page.Entries[1:]
+			page.More = true
+		}
+	}
+	return page, nil
+}

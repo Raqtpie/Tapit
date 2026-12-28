@@ -1,0 +1,84 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="mobile/app/assets/mark-dark.png">
+    <img src="mobile/app/assets/mark-light.png" width="72" alt="">
+  </picture>
+</p>
+
+<h1 align="center">Tapit</h1>
+
+<p align="center">
+  在手机上接着用电脑里的 <strong>Codex、Claude Code 和 Antigravity</strong>。
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>简体中文</b> · <a href="docs/installation.md">安装与升级</a> · <a href="deploy/README.zh-CN.md">自托管</a> · <a href="LICENSE">MIT</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-sessions-dark.png">
+    <img src="docs/images/zh-sessions.png" width="30%" alt="按项目浏览三种 Agent 的会话">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-guide-dark.png">
+    <img src="docs/images/zh-guide.png" width="30%" alt="查看运行中任务的实时回复">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/zh-approval-dark.png">
+    <img src="docs/images/zh-approval.png" width="30%" alt="查看 Claude Code 的文件内容并决定是否写入">
+  </picture>
+</p>
+
+<p align="center"><sub>Android 模拟器实拍，使用示例会话。</sub></p>
+
+在电脑上交给 Agent 的任务，出门后也能跟进。它需要你确认时，打开手机上的同一条会话，查看具体改动，决定允许还是拒绝。Agent 继续在 Mac 的原项目里工作。
+
+- **跟进进度。** 按项目浏览三家 Agent 的会话，实时查看回复，展开工具输出，核对文件改动。
+- **中途补充要求。** 发文字或截图给当前任务，也可以把消息排到下一轮，或停止当前任务。
+- **处理待办。** 回答 Agent 的提问，审批电脑端发来的请求。具体能做哪些操作，取决于宿主能力和你的接入授权。
+
+Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。**
+
+## 在 Android 上试用
+
+当前预览版主要面向 **macOS 和 Android ARM64**。中继可以部署在 Linux 上。仓库也包含 iOS 客户端源码和 Windows 编译检查，详见[平台与构建说明](docs/installation.md#平台与构建)。
+
+### 1. 构建电脑端
+
+在 Mac 上准备 Go 1.26 或更高版本、Make 和 Xcode 命令行工具。在仓库根目录运行
+
+```sh
+make build
+./bin/tapit install
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+按[手机端构建说明](mobile/app/README.md#构建)安装包含原生模块的 Android 客户端。如果只想先验证电脑端，运行 `make smoke` 即可。它使用临时目录，无需登录任何 Agent。
+
+### 2. 选择连接方式
+
+| 使用场景 | 接入方式 |
+| --- | --- |
+| 在电脑旁用 Android 手机或模拟器试用 | [USB 本机试用](docs/installation.md#本机试用)。通过 `adb reverse` 连接本机中继，无需服务器或域名。 |
+| 离开电脑后继续使用 | [部署自托管中继](deploy/README.zh-CN.md)，配置 WSS 入口，登记电脑公钥，用 `tapit doctor` 验证连通性。 |
+
+### 3. 接入 Agent 并配对
+
+先从下表**任选一条命令**。这些命令会接入符合条件的本地项目，包括今后打开的新项目。如需限定范围，请先查看[项目筛选与权限选项](docs/installation.md#接入选项)。
+
+| 桌面 Agent | 命令 | 接入前准备 |
+| --- | --- | --- |
+| [Codex](internal/agents/codex/appserver/README.md) | `tapit connect codex` | 首次接入前正常退出 Codex，以便桌面应用与 Tapit 使用同一个 App Server。 |
+| [Claude Code](internal/agents/cc/mod/README.md) | `tapit connect cc --user-plugin` | 先安装原生 `claude` 命令。此操作会为当前用户注册 Claude Desktop Code 插件。 |
+| [Antigravity](internal/agents/agy/plugin/README.md) | `tapit connect agy` | 打开桌面应用，并确认终端可以运行 `agy`。 |
+
+运行 `tapit pair`，保持终端打开。在手机上进入 **设备 → 添加设备**，扫描二维码，核对电脑信息后确认配对。打开 **会话** 即可接着聊。邀请默认两分钟后过期，**请勿分享二维码**。
+
+## 更多文档
+
+- [安装、权限与故障排查](docs/installation.md) · [设备配对与撤销](docs/pairing.md) · [会话文件与预览](docs/reply-content.md)
+- [部署中继](deploy/README.zh-CN.md) · [可选推送与 Webhook](docs/push-delivery.md) · [安全与数据处理](SECURITY.md)
+- [架构](docs/architecture.md) · [通信协议](protocol/README.md) · [参与贡献](CONTRIBUTING.md)
+
+Tapit 是独立项目。项目自有代码采用 [MIT 许可证](LICENSE)。第三方组件和商标归各自权利人所有。

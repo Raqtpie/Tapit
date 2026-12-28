@@ -1,0 +1,96 @@
+// The overlay compiles against the daemon tests, without installing or
+// starting a system service. The paired peers are an in-memory TLS pipe.
+package daemon
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"tapit/internal/agents"
+	"tapit/internal/agents/agy"
+	"tapit/protocol"
+	"tapit/protocol/session"
+)
+
+func TestAGY040ScopeProbe(t *testing.T) {
+	home := os.Getenv("HOME")
+	check, err := os.ReadFile(filepath.Join(home, "fixture-id"))
+	if err != nil || string(check) != os.Getenv("SCOPE_FIXTURE") || len(check) != 36 {
+		t.Fatal("isolated synthetic fixture required")
+	}
+	reg := agents.Registry{&agy.Adapter{Home: filepath.Join(home, "tapit")}}
+	store := replyStore{&stopStore{seen: map[string]bool{}}}
+	peer, _ := pipeControl(t, t.Context(), "fixture", store, reg)
+	in, out := bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)
+	for i := 1; in.Scan(); i++ {
+		var q struct {
+			Op     string
+			Read   session.Read
+			Decide protocol.ApprovalDecision
+		}
+		if err := json.Unmarshal(in.Bytes(), &q); err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		id := fmt.Sprintf("r%d", i)
+		offer := protocol.ClientOffer()
+		if q.Op == "read" {
+			offer.Approvals.Features = slices.DeleteFunc(offer.Approvals.Features, func(f string) bool {
+				return f == "details" && !q.Read.IncludeApprovalDetails ||
+					f == "host-lifetime" && !q.Read.IncludeHostLifetime ||
+					f == "scopes" && !q.Read.IncludeApprovalScopes
+			})
+		}
+		reply := controlRPC(t, peer, "hello-"+id, "", protocol.DeviceHello{DeviceID: "fixture", Offer: offer})
+		hello, ok := reply.(*protocol.DeviceSnapshot)
+		if !ok || len(hello.Agents) != 1 || hello.Agents[0].Name != "agy" || !hello.Agents[0].Available {
+			t.Fatal("missing synthetic agent")
+		}
+		switch q.Op {
+		case "caps":
+			var caps []string
+			for _, feature := range hello.Agents[0].Offer.Approvals.Features {
+				caps = append(caps, "approval."+feature)
+			}
+			if err := out.Encode(caps); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		case "read":
+			result := controlRPC(t, peer, id, "agy", protocol.SessionRead{SessionID: q.Read.SessionID, Step: q.Read.Step})
+			read, ok := result.(*protocol.ReadResult)
+			if !ok {
+				t.Fatalf("unexpected reply %T", result)
+			}
+			if read.Approval != nil {
+				view, valid := read.Approval.View()
+				if !valid {
+					t.Fatal("invalid approval view")
+				}
+				reply = view
+			} else if read.Delta != nil {
+				reply = read.Delta
+			} else {
+				t.Fatal("unexpected question")
+			}
+		case "decide":
+			reply = controlRPC(t, peer, id, "agy", q.Decide)
+		default:
+			t.Fatal("bad fixture op")
+		}
+		if err := out.Encode(map[string]any{"kind": reply.Kind(), "body": reply}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := in.Err(); err != nil {
+		t.Fatal(err)
+	}
+}

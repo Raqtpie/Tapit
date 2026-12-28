@@ -1,0 +1,28 @@
+name: tapit
+services:
+  relay:
+    image: ${TAPIT_RELAY_IMAGE:-tapit-relay:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command:
+      - --container
+      - --allow-host
+      - "${TAPIT_RELAY_HOST:?Set TAPIT_RELAY_HOST to the PUBLIC key printed by tapit relay-key}"
+    ports:
+      - "127.0.0.1:${TAPIT_RELAY_PORT:-7788}:7788"
+    healthcheck:
+      test: ["CMD", "/tapit-server", "--healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 192m
+    cpus: 1.0
