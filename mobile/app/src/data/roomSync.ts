@@ -155,7 +155,7 @@ export class RoomSync {
         ++r.version
         void this.read(r)
         this.refreshSettings(r)
-      } else void this.sync(r, !fromPush && (!navigation || (navigation === 'related' && this.ctx.related.canWakeSide(r))))
+      } else void this.sync(r, !fromPush && (!navigation || (navigation === 'related' && this.ctx.related.canWakeRelated(r))))
     } else if (this.client.online && (this.ctx.catalog.isCLI(r) ||
       (this.ctx.catalog.capability(r, 'message.start-default') && !supportsStartRecovery(this.ctx.catalog.group(r.agent))))) void this.ctx.catalog.refreshModels(r)
   }
@@ -232,7 +232,7 @@ export class RoomSync {
       // A smaller head can still fit when an unusually large page could not be encoded.
       limit: repairing && !desktopCC ? (misses > 1 ? 5 : 10) : 20,
       before,
-      ...(r.agent === 'cc' && wake && (this.ctx.related.canWakeSide(r) || (!this.ctx.related.contains(r) && !this.client.readOnly(r))) ? { wake: true } : {}),
+      ...(r.agent === 'cc' && wake && (this.ctx.related.canWakeRelated(r) || (!this.ctx.related.contains(r) && !this.client.readOnly(r))) ? { wake: true } : {}),
     }, r)
     if (r.historyRequest !== request) return
     r.historyRequest = undefined

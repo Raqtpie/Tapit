@@ -24,6 +24,7 @@ func (b *bridge) Capabilities() []string {
 	var panel, commands, promptSuggestions, trees bool
 	var modelWrite, startOptions, stopAll, steer, startMode, archive, remove, rename bool
 	b.mu.Lock()
+	panel = len(b.nested) > 0
 	for id, e := range b.engines {
 		if b.live(id) == nil {
 			continue
@@ -178,7 +179,7 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		if q.Project != "" && q.Project != v.Project {
 			continue
 		}
-		if b.groupedSide(id) {
+		if b.groupedChat(id) {
 			continue
 		}
 		if q.Offset > 0 {

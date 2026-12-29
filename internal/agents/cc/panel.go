@@ -40,7 +40,23 @@ func (b *bridge) Panel(ctx context.Context, q session.PanelRead) (session.Panel,
 	}
 	b.mu.Lock()
 	e := b.live(q.SessionID)
-	if e == nil || !e.canPanel || e.project != q.Project || b.managing[q.SessionID] != nil || e.startEpoch == "" {
+	if b.stopped || b.managing[q.SessionID] != nil || b.index[q.SessionID].Project != q.Project {
+		b.mu.Unlock()
+		return session.Panel{}, errInactive
+	}
+	out := panelBuilder{Panel: session.Panel{SessionID: q.SessionID, Project: q.Project, Items: []session.PanelItem{}},
+		seen: map[string]bool{}, redact: b.cfg.Redact}
+	if e == nil || !e.canPanel {
+		// Another Mod may have supplied the Desktop catalog while this
+		// parent was asleep. No history read, activation or inferred write.
+		out.catalogChats(b, nil)
+		b.mu.Unlock()
+		if len(out.Items) == 0 || !out.Valid() || ctx.Err() != nil {
+			return session.Panel{}, errInactive
+		}
+		return out.Panel, nil
+	}
+	if e.project != q.Project || e.startEpoch == "" {
 		b.mu.Unlock()
 		return session.Panel{}, errInactive
 	}
@@ -65,10 +81,14 @@ func (b *bridge) Panel(ctx context.Context, q session.PanelRead) (session.Panel,
 	if !ok || current != root || discoveryPath(v.Panel.Root) != root {
 		return session.Panel{}, errInactive
 	}
-	out := panelBuilder{Panel: session.Panel{SessionID: q.SessionID, Project: q.Project, Items: []session.PanelItem{}, Incomplete: v.Panel.Incomplete},
-		seen: map[string]bool{}, redact: b.cfg.Redact}
+	out.Incomplete = v.Panel.Incomplete
 	if !isCLI(q.SessionID) {
 		out.relations(b, v.Panel.Relations)
+		// Older parents can miss startedBy relationships which a more
+		// recent sibling has already identified in this same catalog.
+		if !e.childCatalog || v.Panel.Incomplete {
+			out.catalogChats(b, v.Panel.Relations)
+		}
 	}
 	out.copies(b, root, v.Panel.Worktrees)
 	if !out.redact && e.observations.tid == tid && tid != "" {
@@ -131,6 +151,38 @@ func (p *panelBuilder) add(key string, row session.PanelItem) {
 	p.Items = append(p.Items, row)
 }
 
+// Supply missing navigation links only. A live panel's explicit row, even
+// one rejected due to a changed binding, always takes precedence.
+func (p *panelBuilder) catalogChats(b *bridge, reported []panelRelation) {
+	seen := make(map[string]bool, len(reported))
+	for _, r := range reported {
+		seen[r.ID] = true
+	}
+	for _, id := range b.order {
+		link := b.nested[id]
+		if link.parent != p.SessionID || seen[id] || !b.groupedChat(id) {
+			continue
+		}
+		info := b.index[id]
+		row := p.chatItem(info, link.kind)
+		row.SessionID, row.Project, row.CanOpen = id, info.Project, true
+		row.Status = "notLoaded"
+		if target := b.live(id); target != nil && target.sid != "" {
+			row.Status = "attached"
+			row.CanSend = managementIdle(target) && target.job == nil
+		}
+		p.add(id, row)
+	}
+}
+
+func (p *panelBuilder) chatItem(info session.Info, kind string) session.PanelItem {
+	title := panelText(info.Title, 512)
+	if title == "" || p.redact {
+		title = "Claude Code"
+	}
+	return session.PanelItem{Kind: kind, Title: title}
+}
+
 // A relationship is a display hint. Only an independently authorized live
 // engine at the catalog location can supply an actionable destination.
 func (p *panelBuilder) relations(b *bridge, rows []panelRelation) {
@@ -184,10 +236,7 @@ func (p *panelBuilder) relations(b *bridge, rows []panelRelation) {
 		if r.OriginCWD != "" && discoveryPath(r.OriginCWD) != project.Path && discoveryPath(r.OriginCWD) != cwd {
 			continue
 		}
-		row := session.PanelItem{Kind: r.Kind, Title: panelText(info.Title, 512)}
-		if row.Title == "" || p.redact {
-			row.Title = "Claude Code"
-		}
+		row := p.chatItem(info, r.Kind)
 		if r.Detached {
 			row.Status = "detached"
 		} else {
@@ -199,7 +248,7 @@ func (p *panelBuilder) relations(b *bridge, rows []panelRelation) {
 				row.CanSend = managementIdle(target) && target.job == nil
 				row.SessionID, row.Project = id, info.Project
 			}
-		} else if target == nil && r.Kind == "side" && !r.Detached && b.sideChats[id] == p.SessionID && b.groupedSide(id) {
+		} else if target == nil && !r.Detached && b.nested[id] == (chatLink{p.SessionID, r.Kind}) && b.groupedChat(id) {
 			// An explicit tap can wake an independently indexed chat. No
 			// input capability until its own live Mod has verified the target.
 			row.Status = "notLoaded"

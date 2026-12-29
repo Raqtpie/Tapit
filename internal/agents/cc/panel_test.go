@@ -219,7 +219,7 @@ func TestBtwUsesParentPanelWithoutLosingTheAuthorizedTarget(t *testing.T) {
 	f.v.CanPanel, f.v.CatalogV2 = true, true
 	b.handle("/poll", f.v)
 	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: f.v.Project, Title: "Side"}}
-	f.v.SideChats = []desktopSide{{ID: otherID, Parent: chatID}}
+	f.v.SideChats = []desktopEdge{{ID: otherID, Parent: chatID}}
 	list := func(want int) {
 		t.Helper()
 		if b.handle("/index", f.v) == nil {
@@ -251,11 +251,130 @@ func TestBtwUsesParentPanelWithoutLosingTheAuthorizedTarget(t *testing.T) {
 	}
 	f.v.CatalogV2 = false
 	b.handle("/poll", f.v)
-	list(2)
+	list(1)
 	f.v.CatalogV2 = true
 	b.handle("/poll", f.v)
-	f.v.SideChats = append(f.v.SideChats, desktopSide{ID: chatID, Parent: otherID})
+	f.v.SideChats = append(f.v.SideChats, desktopEdge{ID: chatID, Parent: otherID})
 	list(2)
-	f.v.SideChats = []desktopSide{}
+	f.v.SideChats = []desktopEdge{}
 	list(2)
+}
+
+func TestRootListAndPanelKeepSeparateNestedChatsWhenParentSleeps(t *testing.T) {
+	f := newHistoryFixture(t)
+	b := f.b
+	b.cfg.Projects[0].Path = "/work/lab"
+	const child = "local_21222324-2526-2728-292a-2b2c2d2e2f30"
+	const grandchild = "local_31323334-3536-3738-393a-3b3c3d3e3f40"
+	f.v.Rows = []session.Info{
+		*f.v.Self,
+		{ID: otherID, Project: f.v.Project, Title: "Aside"},
+		{ID: child, Project: f.v.Project, Title: "Task"},
+		{ID: grandchild, Project: f.v.Project, Title: "Nested"},
+	}
+	f.v.SideChats = []desktopEdge{{ID: otherID, Parent: chatID}}
+	f.v.ChildChats = []desktopEdge{{ID: child, Parent: chatID}, {ID: grandchild, Parent: child}}
+	check := func(want ...string) {
+		t.Helper()
+		if b.handle("/index", f.v) == nil {
+			t.Fatal("missing index")
+		}
+		for _, project := range []string{"", f.v.Project} {
+			out, err := b.List(t.Context(), session.List{Agent: "cc", Project: project})
+			if err != nil || len(out.Sessions) != len(want) || len(b.index) != len(f.v.Rows) {
+				t.Fatalf("wrong root projection %+v %v", out.Sessions, err)
+			}
+			for i, id := range want {
+				if out.Sessions[i].ID != id {
+					t.Fatalf("wrong root %+v", out.Sessions)
+				}
+			}
+		}
+	}
+	check(chatID)
+	// A legacy sibling can still provide the fresh list of IDs, but lacks
+	// relationship fields and cannot undo an earlier complete catalog.
+	f.v.ChildChats, f.v.SideChats = nil, nil
+	check(chatID)
+	delete(b.engines, chatID)
+	panel := func(owner string) []session.PanelItem {
+		t.Helper()
+		out, err := b.Panel(t.Context(), session.PanelRead{SessionID: owner, Project: f.v.Project})
+		if err != nil || !out.Valid() || len(b.opening) != 0 {
+			t.Fatalf("panel should be available without waking anyone: %v", err)
+		}
+		return out.Items
+	}
+	items := panel(chatID)
+	if len(items) != 2 || items[0].Kind != "side" || items[0].SessionID != otherID ||
+		items[1].Kind != "child" || items[1].SessionID != child {
+		t.Fatalf("bad groups %+v", items)
+	}
+	for _, item := range items {
+		if !item.CanOpen || item.CanSend || item.Status != "notLoaded" {
+			t.Fatalf("wrong access for dormant target %+v", item)
+		}
+	}
+	if nested := panel(child); len(nested) != 1 || nested[0].SessionID != grandchild {
+		t.Fatalf("wrong direct parent %+v", nested)
+	}
+	if _, err := b.Panel(t.Context(), session.PanelRead{SessionID: chatID, Project: "wrong"}); err == nil {
+		t.Fatal("wrong project accepted")
+	}
+	if b.bindEngine(b.index[child], "child-engine") == nil || !panel(chatID)[1].CanSend {
+		t.Fatal("live child did not supply its own input grant")
+	}
+	// Clearing the side list must not also clear child relationships.
+	f.v.SideChats = []desktopEdge{}
+	check(chatID, otherID)
+	f.v.ChildChats = []desktopEdge{}
+	check(chatID, otherID, child, grandchild)
+	f.v.ChildChats = []desktopEdge{{child, otherID}, {grandchild, child}, {otherID, grandchild}}
+	check(chatID, otherID, child, grandchild)
+	f.v.ChildChats = []desktopEdge{{child, otherID}, {otherID, child}, {grandchild, child}}
+	check(chatID, otherID, child, grandchild)
+	f.v.ChildChats = []desktopEdge{{child, otherID}}
+	f.v.SideChats = []desktopEdge{{child, chatID}}
+	check(chatID, otherID, child, grandchild)
+}
+
+func TestIndexedChildUsesLiveParentWithoutGrantingInputOrReplacingRejectedRows(t *testing.T) {
+	f := newHistoryFixture(t)
+	b := f.b
+	b.cfg.Projects[0].Path = "/work/lab"
+	f.v.CanPanel, f.v.CatalogV2, f.v.ChildCatalog = true, true, true
+	b.handle("/poll", f.v)
+	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: f.v.Project, Title: "Child"}}
+	f.v.ChildChats = []desktopEdge{{ID: otherID, Parent: chatID}}
+	b.handle("/index", f.v)
+	rel := panelRelation{desktopCatalogRow: desktopCatalogRow{ID: otherID, CWD: "/work/lab"}, Kind: "child", Parent: chatID}
+	p := emptyPanel(false)
+	p.relations(b, []panelRelation{rel})
+	if len(p.Items) != 1 || !p.Items[0].CanOpen || p.Items[0].CanSend || p.Items[0].Status != "notLoaded" {
+		t.Fatal("wrong dormant child offer", p.Items)
+	}
+	rel.CWD = "/wrong"
+	p = emptyPanel(false)
+	p.relations(b, []panelRelation{rel})
+	p.catalogChats(b, []panelRelation{rel})
+	if len(p.Items) != 0 {
+		t.Fatal("catalog overrode rejected live row", p.Items)
+	}
+}
+
+func TestChatGroupingRequiresBothRowsAndProject(t *testing.T) {
+	f := newHistoryFixture(t)
+	b := f.b
+	b.cfg.Projects = append(b.cfg.Projects, project{ID: "other", Path: "/work/other"})
+	f.v.ChildChats = []desktopEdge{{ID: otherID, Parent: chatID}}
+	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: "other"}}
+	b.handle("/index", f.v)
+	if b.groupedChat(otherID) {
+		t.Fatal("cross-project group")
+	}
+	f.v.ID, f.v.Project, f.v.Rows = otherID, "other", f.v.Rows[1:]
+	b.handle("/index", f.v)
+	if b.groupedChat(otherID) {
+		t.Fatal("orphan hidden")
+	}
 }

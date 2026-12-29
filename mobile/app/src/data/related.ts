@@ -137,18 +137,18 @@ export class RelatedSessions {
       }
     }
   }
-  // Only a tap on an explicitly indexed, unloaded Claude side chat
-  // can request Desktop activation. Other links stay passive.
-  canWakeSide(r: Room) {
+  // Only a tap on an explicitly indexed, unloaded Claude conversation
+  // can request Desktop activation. Agents and parent links stay passive.
+  canWakeRelated(r: Room) {
     const item = this.item(r)
-    return r.agent === 'cc' && item?.kind === 'side' && item.status === 'notLoaded' &&
+    return r.agent === 'cc' && (item?.kind === 'side' || item?.kind === 'child') && item.status === 'notLoaded' &&
       item.can_open === true && !item.can_send && this.inScope(r) && !this.checking(r)
   }
   // Hosts can omit direct input on an unloaded chat. Only a fresh
   // explicit offer for this same destination may enable its composer.
   async afterLoad(r: Room) {
     const visit = this.path.at(-1)
-    if (!visit || visit.target !== r || this.checking(r) || (r.agent !== 'codex' && !this.canWakeSide(r)) || !isChat(visit.item.kind) ||
+    if (!visit || visit.target !== r || this.checking(r) || (r.agent !== 'codex' && !this.canWakeRelated(r)) || !isChat(visit.item.kind) ||
         visit.item.can_send || !r.loaded || r.phase === 'unknown' || !this.inScope(r) || visit.probed === visit.generation) return
     visit.probed = visit.generation
     const version = r.version, offer = visit.item

@@ -101,14 +101,15 @@ function sidebarRelations(current,rows,entries) {
     if(id!==current.sessionId&&localID.test(id))listed.set(id,listed.has(id)?null:row)
   }
   listed.set(current.sessionId,current)
-  const sideChats=[]
+  const sideChats=[],childChats=[]
   for(const [id,row] of listed){
-    if(!attachedSide(row)||!localRecord(row)||!projects.has(id))continue
+    if(!localRecord(row)||!projects.has(id)||row.detached!=null&&row.detached!==false)continue
     const parent=desktopParent(row)
-    if(!parent||!listed.get(parent)||projects.get(parent)!==projects.get(id))continue
-    sideChats.push({id,parent})
+    if(!parent||!localRecord(listed.get(parent))||projects.get(parent)!==projects.get(id))continue
+    if(attachedSide(row))sideChats.push({id,parent})
+    else if(row.sideChat==null||row.sideChat===false)childChats.push({id,parent})
   }
-  return sideChats
+  return {sideChats,childChats}
 }
 function descriptor(row) {
   const record=localRecord(row)
@@ -250,7 +251,7 @@ async function catalog($) {
   if(!Array.isArray(entries)||discovery&&!await bound($)||self!==sessionState.me)throw Error('Stale index')
   managementIndex(rows,entries,current)
   const index=[self,...entries]
-  return {rows:index,sideChats:sidebarRelations(current,rows,index)}
+  return {rows:index,...sidebarRelations(current,rows,index)}
 }
 // Desktop can prewarm an engine in .claude/spares before it assigns a
 // project. Never register the spare directory. At the first main turn,

@@ -31,9 +31,9 @@ tapit connect cc \
 
 ### 侧聊与删除
 
-Desktop 的会话列表通常不含查询方。Tapit 用 `get_session(self)` 核对查询方，通过 `startedBy` 或 `parentSessionId` 和 `sideChat` 标记识别已关联的侧聊。父会话的新版插件可用时，侧聊归入父会话摘要。打开休眠侧聊后，需要它自己的插件完成绑定才能发送消息。没有明确关系或已移到顶层的会话保留在列表中。
+Desktop 的会话列表通常不含查询方。Tapit 用 `get_session(self)` 核对查询方，通过 `startedBy` 或 `parentSessionId` 识别直接父会话。父子关系明确且双方属于同一已授权项目时，带 `sideChat` 标记的侧聊和其他子会话分别归入父会话摘要。父会话休眠时也保留分组，点开具体会话后，由该会话的插件核实能否发送。已独立、父会话缺失或关系冲突的会话仍在外层显示。
 
-删除前后都核对包含归档项的完整列表和当前插件身份。列表缺项、目标变化或宿主拒绝时不会自动重试。更新后，旧引擎需要重载插件才能处理删除。用 `tapit doctor --json` 的 `cc_creation.catalog_v2_sessions` 查看已加载新列表协议的引擎数，`grouped_side_chats` 表示已归入摘要的侧聊数。
+删除前后都核对包含归档项的完整列表和当前插件身份。列表缺项、目标变化或宿主拒绝时不会自动重试。更新后，旧引擎需要重载插件才能处理删除。用 `tapit doctor --json` 的 `cc_creation` 查看分组情况。`catalog_v2_sessions` 和 `child_catalog_sessions` 分别统计能上报侧聊、子会话的引擎数，`grouped_side_chats` 和 `grouped_child_chats` 分别统计已归入摘要的侧聊和子会话。
 
 ## 注册范围和冷启动
 

@@ -41,7 +41,9 @@ type event struct {
 	Management                                            *managementReport
 	Managed                                               *managementReceipt
 	DesktopRows                                           []desktopCatalogRow `json:"desktopRows,omitempty"`
-	SideChats                                             []desktopSide       `json:"sideChats,omitempty"`
+	SideChats                                             []desktopEdge       `json:"sideChats,omitempty"`
+	ChildChats                                            []desktopEdge       `json:"childChats,omitempty"`
+	ChildCatalog                                          bool                `json:"childCatalog,omitempty"`
 	CatalogV2                                             bool                `json:"catalogV2,omitempty"`
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
 	CanPanel                                              bool                `json:"canPanel,omitempty"`
@@ -130,6 +132,7 @@ type engine struct {
 	canSteer      bool
 	canPanel      bool
 	catalogV2     bool
+	childCatalog  bool
 	canCommands   bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
@@ -182,7 +185,7 @@ type bridge struct {
 	engines    map[string]*engine
 	planSeen   map[string]struct{}
 	index      map[string]session.Info
-	sideChats  map[string]string // verified catalog child -> parent, never an access grant
+	nested     map[string]chatLink // verified catalog child -> parent, never an access grant
 	order      []string
 	opening    map[string]time.Time
 	created    map[string]string // Desktop ID to original target, even across index refreshes.
@@ -277,7 +280,7 @@ func (b *bridge) handle(op string, v event) any {
 			return nil
 		}
 		b.replace(v.Rows)
-		b.indexSideChats(v.Rows, v.SideChats)
+		b.indexChats(v.Rows, v.SideChats, v.ChildChats)
 		clear(b.dormant)
 		return struct{}{}
 	}
@@ -305,6 +308,7 @@ func (b *bridge) handle(op string, v event) any {
 		e.canCommands = !isCLI(v.ID) && v.CanCommands
 		e.canPanel = v.CanPanel
 		e.catalogV2 = v.CatalogV2 && !isCLI(v.ID)
+		e.childCatalog = e.catalogV2 && v.ChildCatalog
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {

@@ -124,23 +124,16 @@ func (b *bridge) insert(v session.Info) {
 	b.index[v.ID] = v
 }
 
-type desktopSide struct{ ID, Parent string }
+type desktopEdge struct{ ID, Parent string }
+type chatLink struct{ parent, kind string }
 
-// Keep the full index for routing and history. Only suppress a duplicate
-// root when both rows belong to this refresh and its parent can show it.
-func (b *bridge) indexSideChats(rows []session.Info, sides []desktopSide) {
-	// A still-running old Mod knows nothing about edges. Do not let
-	// it ungroup a live parent's list on every heartbeat. A new Mod
-	// always supplies an array, even when the last side chat is detached.
-	if sides == nil {
-		for id, parent := range b.sideChats {
-			if parent != "" {
-				sides = append(sides, desktopSide{ID: id, Parent: parent})
-			}
-		}
-	}
-	b.sideChats = nil
-	if len(sides) == 0 || len(sides) > len(rows) {
+// Desktop may poll from multiple plugin versions during a rolling reload.
+// A missing array carries no information about that kind of chat. An empty
+// one explicitly clears it. Never carry a link across project changes.
+func (b *bridge) indexChats(rows []session.Info, sides, children []desktopEdge) {
+	previous := b.nested
+	b.nested = nil
+	if len(rows) == 0 || len(sides)+len(children) > len(rows) {
 		return
 	}
 	projects := make(map[string]string, len(rows))
@@ -151,28 +144,74 @@ func (b *bridge) indexSideChats(rows []session.Info, sides []desktopSide) {
 		}
 		projects[r.ID] = r.Project
 	}
-	b.sideChats = make(map[string]string, len(sides))
+	links := make(map[string]chatLink)
+	add := func(id, parent, kind string) {
+		if _, duplicate := links[id]; duplicate || parent == id || projects[id] == "" || projects[id] != projects[parent] {
+			links[id] = chatLink{}
+			return
+		}
+		links[id] = chatLink{parent, kind}
+	}
 	for _, edge := range sides {
-		if _, duplicate := b.sideChats[edge.ID]; duplicate || edge.Parent == edge.ID ||
-			projects[edge.ID] == "" || projects[edge.ID] != projects[edge.Parent] {
-			b.sideChats[edge.ID] = ""
+		add(edge.ID, edge.Parent, "side")
+	}
+	for _, edge := range children {
+		kind := "child"
+		// get_session(self) may only supply parentSessionId. Prefer the
+		// explicit sideChat flag from list_sessions for that same edge.
+		if edge.ID == rows[0].ID && previous[edge.ID] == (chatLink{edge.Parent, "side"}) {
+			kind = "side"
+		}
+		add(edge.ID, edge.Parent, kind)
+	}
+	for id, old := range previous {
+		if _, seen := links[id]; seen {
 			continue
 		}
-		b.sideChats[edge.ID] = edge.Parent
+		if old.kind == "child" && children == nil || old.kind == "side" && sides == nil {
+			add(id, old.parent, old.kind)
+		}
+	}
+	if len(links) == 0 {
+		return
+	}
+	// Only follow links reachable from real roots. A cycle (and its
+	// descendants) has no visible ancestor and must stay in the root list.
+	byParent := make(map[string][]string)
+	var queue []string
+	for _, row := range rows {
+		if projects[row.ID] == "" {
+			continue
+		}
+		if parent := links[row.ID].parent; parent != "" {
+			byParent[parent] = append(byParent[parent], row.ID)
+		} else {
+			queue = append(queue, row.ID)
+		}
+	}
+	b.nested = make(map[string]chatLink)
+	for i := 0; i < len(queue); i++ {
+		for _, child := range byParent[queue[i]] {
+			b.nested[child] = links[child]
+			queue = append(queue, child)
+		}
 	}
 }
 
-func (b *bridge) groupedSide(id string) bool {
-	parent := b.sideChats[id]
-	if parent == "" || b.sideChats[parent] != "" || b.managing[parent] != nil || b.managing[id] != nil {
+// Grouping is an index decision, independent of which engine happens to be
+// running. Both IDs must still have their own authorized Desktop locations.
+func (b *bridge) groupedChat(id string) bool {
+	parent := b.nested[id].parent
+	if parent == "" || b.managing[parent] != nil || b.managing[id] != nil {
 		return false
 	}
-	e := b.live(parent)
-	if e == nil || !e.canPanel || !e.catalogV2 || e.project != b.index[id].Project {
+	project := b.index[id].Project
+	if project == "" || b.index[parent].Project != project {
 		return false
 	}
-	_, ok := b.desktopRoot(id, e.project)
-	return ok
+	_, owner := b.desktopRoot(parent, project)
+	_, target := b.desktopRoot(id, project)
+	return owner && target
 }
 
 func (b *bridge) replace(rows []session.Info) {

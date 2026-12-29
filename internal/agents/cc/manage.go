@@ -227,7 +227,12 @@ func (b *bridge) finishManagement(j *command, v event) bool {
 		delete(e.management, id)
 	}
 	delete(b.index, id)
-	delete(b.sideChats, id)
+	delete(b.nested, id)
+	for child, link := range b.nested {
+		if link.parent == id {
+			delete(b.nested, child)
+		}
+	}
 	delete(b.opening, id)
 	delete(b.dormant, id)
 	b.order = slices.DeleteFunc(b.order, func(k string) bool { return k == id })
