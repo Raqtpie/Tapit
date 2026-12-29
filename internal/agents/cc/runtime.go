@@ -17,7 +17,7 @@ import (
 func (b *bridge) Close() error { return nil } // The daemon owns the shared listener.
 func (b *bridge) Capabilities() []string {
 	caps := []string{"session.list", "session.history", "session.process", "session.read", "session.stop", "session.continue", "message.send", "message.model", "message.effort", "permission.read", "question.answer", "model.read"}
-	caps = append(caps, "session.step", "session.context", "session.changes")
+	caps = append(caps, "session.step", "session.context", "session.changes", "session.delete-pending")
 	if checkDesktopHost() == nil {
 		caps = append(caps, "session.task")
 	}
@@ -142,6 +142,7 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 	cliProjects := b.cliTargets(ctx, q)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.pruneDeletes()
 	for _, p := range b.discovered.projects(b.cfg) {
 		if q.Project == "" || q.Project == p.ID {
 			name := filepath.Base(p.Path)
@@ -194,6 +195,18 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		// status when the engine is no longer sending heartbeats.
 		v.Activity = ""
 		v.CanArchive, v.CanDelete, v.CanRename = b.managementChoices(id, v.Project)
+		if j := b.pendingDeletes[id].job; j != nil && j.Management.Project == v.Project {
+			v.CanArchive, v.CanDelete, v.CanRename = false, false, false
+			if q.IncludeDeletePending {
+				v.DeletePending = &session.DeletePending{}
+				if source, ok := b.index[j.ID]; ok && source.Project == j.management.parent.project &&
+					(q.Project == "" || q.Project == source.Project) && !b.groupedChat(j.ID) {
+					if _, allowed := b.project(source.Project); allowed {
+						v.DeletePending.Source = j.ID
+					}
+				}
+			}
+		}
 		if q.IncludeActivity {
 			v.Activity = engineActivity(b.live(id))
 		}

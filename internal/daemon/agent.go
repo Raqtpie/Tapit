@@ -473,7 +473,11 @@ func permissionModeMatches(q permission.Set, mode string) bool {
 }
 
 func commandFailure(body protocol.Payload, err error) session.Result {
-	switch body.(type) {
+	switch v := body.(type) {
+	case *session.Manage:
+		if v.Action == "delete" && v.Confirmed && errors.Is(err, agents.ErrDeletePending) {
+			return session.Result{Code: "desktop_delete_pending"}
+		}
 	case *message.Send, *session.Continue, *message.Steer:
 		if _, send := body.(*message.Send); send && errors.Is(err, agents.ErrTurnBusy) {
 			return session.Result{Code: "turn_busy"}

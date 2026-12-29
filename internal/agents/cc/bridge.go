@@ -168,6 +168,7 @@ type engine struct {
 type bridge struct {
 	taskClaims      map[string]int64
 	managing        map[string]*command
+	pendingDeletes  map[string]pendingDeletion
 	recentlyManaged map[string]time.Time
 
 	magpie     magpieCatalog
@@ -411,6 +412,9 @@ func (b *bridge) handle(op string, v event) any {
 			}
 		}
 		return out
+	}
+	if op == "/ack" && b.settlePendingDelete(e, v) {
+		return struct{}{}
 	}
 	if e == nil || e.sid != v.SID || e.project != v.Project {
 		return nil

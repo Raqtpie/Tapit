@@ -45,7 +45,7 @@ function SessionRow({ c, room, close }: { c: Client; room: Room; close?: () => v
     room.phase === 'completed' && !unread && room.loaded
       ? clockLabel(room.history.at(-1)?.sent_at_ms, uiLocale())
       : ''
-  const detail =
+  const detail = c.management.pendingDelete(room) ? t('session.deletePending') :
     room.uncertain || pending
       ? stateText(room, c)
       : !room.id
@@ -63,7 +63,7 @@ function SessionRow({ c, room, close }: { c: Client; room: Room; close?: () => v
         close?.()
         if (!current) c.open(room)
       }}
-      onLongPress={c.management.available(room).length ? () => c.management.open(room) : undefined}
+      onLongPress={c.management.canOpen(room) ? () => c.management.open(room) : undefined}
       label={title}
       selected={drawer ? current : undefined}
       style={{

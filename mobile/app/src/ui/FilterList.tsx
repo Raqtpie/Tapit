@@ -183,7 +183,7 @@ export function FilterList({ c, kind, back }: { c: Client; kind: Filter; back: (
                 <Press
                   style={{ ...u.row, paddingVertical: 12, alignItems: 'flex-start' }}
                   onPress={() => c.open(r)}
-                  onLongPress={c.management.available(r).length ? () => c.management.open(r) : undefined}
+                  onLongPress={c.management.canOpen(r) ? () => c.management.open(r) : undefined}
                 >
                   <View style={{ paddingTop: 7 }}>
                     <Dot color={statusColor(r, c, p)} />

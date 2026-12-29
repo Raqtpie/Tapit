@@ -21,6 +21,55 @@ type managementOffer struct {
 	seen                    time.Time
 }
 type managementReceipt struct{ ID, Project, Action, Title string }
+
+// Desktop can keep its native confirmation open long after the phone RPC.
+// Retain only a receipt matcher, never a dispatch or permission slot. Bound
+// the hold in case Desktop exits without sending a final acknowledgement.
+type pendingDeletion struct {
+	job   *command
+	until time.Time
+}
+
+func (b *bridge) waitForDelete(j *command) {
+	if b.pendingDeletes == nil {
+		b.pendingDeletes = make(map[string]pendingDeletion)
+	}
+	b.pruneDeletes()
+	b.pendingDeletes[j.Management.SessionID] = pendingDeletion{job: j, until: time.Now().Add(15 * time.Minute)}
+}
+
+func (b *bridge) pruneDeletes() {
+	now := time.Now()
+	for id, pending := range b.pendingDeletes {
+		if !now.Before(pending.until) {
+			delete(b.pendingDeletes, id)
+		}
+	}
+}
+
+func (b *bridge) settlePendingDelete(e *engine, v event) bool {
+	for id, pending := range b.pendingDeletes {
+		j := pending.job
+		if v.Key != j.Key || v.ID != j.ID || v.SID != j.SID || v.Project != j.management.parent.project ||
+			!time.Now().Before(pending.until) || e != nil && (e.sid != v.SID || e.project != v.Project || e.startEpoch != j.management.parent.epoch) {
+			continue
+		}
+		// A blocked Mod stops polling and can age out of the engine cache.
+		// In that case let the next catalog, not the late ACK, update rows.
+		if v.OK {
+			if !matchesManagement(j, v) {
+				return false
+			}
+			if e != nil {
+				b.finishManagement(j, v)
+			}
+		}
+		delete(b.pendingDeletes, id)
+		return true
+	}
+	return false
+}
+
 type managementBinding struct {
 	parent               parentOffer
 	sourceDir, targetDir string
@@ -73,6 +122,7 @@ func managementIdle(e *engine) bool {
 func (b *bridge) canManage(id string, e *engine, target, project string, job *command) bool {
 	if !localID.MatchString(id) || !localID.MatchString(target) || project == "" ||
 		b.index[target].Project != project || b.dormant[target] != "" || b.desktopCheckout(target) ||
+		time.Now().Before(b.pendingDeletes[target].until) ||
 		b.managing[target] != job || id != target && b.managing[id] != nil || !managementIdle(e) || e.job != job ||
 		b.live(id) != e || time.Since(e.seen) > modeTTL {
 		return false

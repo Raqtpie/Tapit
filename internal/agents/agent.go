@@ -18,6 +18,10 @@ import (
 
 var ErrNotImplemented = errors.New("agent integration is not implemented")
 
+// The host may still be waiting for the user. This is neither a successful
+// deletion nor a refusal, and must never trigger a second dispatch.
+var ErrDeletePending = errors.New("desktop deletion has no final receipt yet")
+
 // Only use these for a preflight refusal or an explicit negative host receipt.
 // I/O errors and ambiguous replies keep their uncertain delivery semantics.
 var (

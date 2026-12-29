@@ -60,6 +60,7 @@ type Summary = {
   incomplete: boolean
 }
 export interface Thread {
+  delete_pending?: { source?: string }
   can_rename?: boolean
   can_archive?: boolean
   can_delete?: boolean

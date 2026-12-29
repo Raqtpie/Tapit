@@ -11,6 +11,7 @@ async function fixture(t: TestContext, name = 'cc', modes: PermissionMode[] = []
   const agent = { name, available: true, capabilities: [
     'agent.route', 'session.list', 'session.start', 'message.send', 'session.history', 'session.read',
     'permission.start', 'session.archive', 'session.delete', 'session.rename', 'session.task', 'attachment.chunks',
+    ...(name === 'cc' ? ['session.delete-pending'] : []),
   ] }
   const p: Project = { id: 'p', name: 'Project', can_create: true, start_permissions: modes }
   const sessions: Thread[] = [{ id: 's', title: 'Current', project: p.id, can_archive: true, can_delete: true }]
@@ -176,6 +177,58 @@ test('deletion requires a second gesture, cancellation and duplicate gestures ne
   assert.equal(c.all.length, 0)
   assert.equal(c.recent.length, 0)
   assert.ok(!c.current!.trail?.[r.key])
+})
+
+test('a delayed Claude deletion points to the source chat and only reloads the catalog on recheck', async t => {
+  const { c, sessions, existing: r, commands, deferred } = await fixture(t)
+  const m = c.management
+  m.open(r)
+  m.choose(m.menu!, 'delete')
+  const old = m.menu!
+  const pending = m.confirmDelete(old)
+  sessions[0] = { id: 's', project: 'p', title: r.title, delete_pending: { source: 'elsewhere' } }
+  sessions.push({ id: 'elsewhere', project: 'p', title: 'Release review' })
+  deferred.resolve(result(false, 'desktop_delete_pending'))
+  await pending
+  assert.equal(m.menu!.stage, 'desktop')
+  assert.equal(m.deleteSource(r), 'Release review')
+  assert.deepEqual(m.available(r), [])
+  assert.ok(c.thread(r))
+  m.close(m.menu!)
+  assert.ok(m.canOpen(r))
+  m.open(r)
+  assert.equal(m.menu!.stage, 'desktop')
+  m.confirmDelete(old)
+  m.confirmDelete(m.menu!)
+  sessions.splice(0, 1)
+  await m.checkDelete(m.menu!)
+  assert.equal(m.menu, undefined)
+  assert.equal(c.thread(r), undefined)
+  assert.equal(c.all[0].title, 'Release review')
+  assert.deepEqual(commands.map(q => q.body.action), ['delete'])
+})
+
+test('a hidden source, refusal or older Claude backend never implies successful deletion', async t => {
+  for (const code of ['desktop_delete_pending', 'rejected_or_unknown']) {
+    const { c, sessions, existing: r, commands, deferred } = await fixture(t)
+    const m = c.management
+    m.open(r)
+    m.choose(m.menu!, 'delete')
+    const pending = m.confirmDelete(m.menu!)
+    if (code === 'desktop_delete_pending')
+      sessions[0] = { id: 's', project: 'p', title: r.title, delete_pending: {} }
+    deferred.resolve(result(false, code))
+    await pending
+    if (code === 'desktop_delete_pending') {
+      assert.equal(m.menu!.stage, 'desktop')
+      assert.equal(m.deleteSource(r), undefined)
+      sessions[0] = { id: 's', project: 'p', title: r.title, can_delete: true }
+      await m.checkDelete(m.menu!)
+    }
+    assert.equal(m.menu!.stage, 'unconfirmed')
+    assert.ok(c.thread(r))
+    assert.equal(commands.length, 1)
+  }
 })
 
 test('an archive refusal never hides the room, and no unoffered operation can be dispatched', async t => {

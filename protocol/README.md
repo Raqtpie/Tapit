@@ -28,6 +28,8 @@
 
 会话管理通过 `session.manage` 指定 `session_id`、`project`、`action` 和 `confirmed`。重命名需协商 `controls.session.rename` 和 `agent.route`，目标行需有 `can_rename`。保存时发送 `action=rename` 和新名称 `title`。归档和删除不接受新名称。三种操作均需在宿主回读确认，结果不明时禁止自动重试。
 
+Claude Desktop 可能在另一条会话中请求删除确认。插件已开始处理、但未在请求期限内给出最终回执时，返回 `session.result`，其中 `accepted=false`、`code=desktop_delete_pending`。协商 `recovery.session.delete-pending` 和 `agent.route` 后，Claude 会话列表的目标行可带 `delete_pending`。可见范围内的确认会话以 `source` 指向其 ID，手机从当前列表解析标题。这个提示不授予审批权限。等待期间不开放该行的管理操作，用户在电脑端处理后可刷新列表。后台仅在内存中保留待核对的请求，收到对应终态回执或等待满 15 分钟后解除限制。超时、断连和列表缺项都不能作为删除成功的回执。
+
 `session.read` 只传 `session_id`、可选的 `turn_id`、`step`、`offset`。偏移按 Unicode 码点计算。`session.read.result` 在 `delta`、`question`、`approval` 中恰选一项，并核对原会话。业务失败另用 `session.result`。
 
 `message.steer` 单独协商，携带 `session_id`、`turn_id` 和 `text`，只向指定的进行中轮次补充内容。附带文件时还需协商 `attachment.steer`、`attachment.chunks`、`agent.route` 和 `message.send`，采用同一会话的临时上传编号。宿主核对实时状态。该操作使用命令 ID 去重，失败时不可自动转为普通发送。

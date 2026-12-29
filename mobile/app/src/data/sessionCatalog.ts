@@ -342,6 +342,19 @@ export class SessionCatalog {
     const groups = this.client.groups.map(g => g === agent ? fresh : g)
     await this.publish(groups, new Set(), current, fresh)
   }
+  // Only reload the Claude catalog. A pending Desktop prompt can outlive
+  // the originating request, including while another room is streaming.
+  async refreshDeleteStatus(visible: () => boolean) {
+    const agent = this.group('cc')
+    if (this.loading !== undefined || !agent || !listable(agent) || !this.client.online) return
+    const ticket = this.catalogRequest, created = this.creationVersion
+    const current = () => visible() && ticket === this.catalogRequest && created === this.creationVersion
+    const collecting = () => current() && this.group('cc') === agent
+    const fresh = await this.verifiedGroup(agent, collecting)
+    if (!fresh || fresh.partial || !collecting()) return
+    const groups = this.client.groups.map(g => g === agent ? fresh : g)
+    return this.publish(groups, new Set(), current, fresh)
+  }
   async refreshActions(room: Room) {
     const agent = this.group(room.agent)
     if (!agent || !this.capability(room, 'session.list')) return
@@ -351,9 +364,10 @@ export class SessionCatalog {
     const result = await this.collect(agent, current)
     if (!result || !current() || result.group.partial || result.verify) return
     const offer = result.group.sessions.find(t => t.id === room.id && t.project === room.project)
-    if (!offer || !(offer.can_archive || offer.can_delete || offer.can_rename)) return
+    if (!offer || !(offer.can_archive || offer.can_delete || offer.can_rename || offer.delete_pending)) return
     const sessions = agent.sessions.map(t => t.id === room.id && t.project === room.project ?
-      { ...t, can_archive: offer.can_archive, can_delete: offer.can_delete, can_rename: offer.can_rename } : t)
+      { ...t, can_archive: offer.can_archive, can_delete: offer.can_delete, can_rename: offer.can_rename,
+        delete_pending: offer.delete_pending } : t)
     this.client.groups = this.client.groups.map(g => g === agent ? { ...g, sessions } : g)
     this.snapshots.set(this.client.current!.device, this.client.groups)
     this.client.emit()
@@ -465,7 +479,8 @@ export class SessionCatalog {
         // A revoked AGY creation offer closes the composer, but its unsent
         // draft stays local to this device and project until offered again.
         if (!this.ctx.related.back()) this.ctx.state.leaveActive(!r.id && r.agent === 'agy')
-        this.ctx.noticeKey = 'notice.sessionUnauthorized'
+        const menu = this.ctx.management.menu
+        if (menu?.stage !== 'desktop' || menu.room !== r) this.ctx.noticeKey = 'notice.sessionUnauthorized'
       }
     }
     if (this.client.active && !this.client.active.id) this.checkDraftPick(this.client.active)

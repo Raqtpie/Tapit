@@ -274,13 +274,17 @@ func projectSessionActions(s *session.Snapshot, o Offer) *session.Snapshot {
 	archive := o.Has("controls", "agent.route") && o.Has("controls", "session.archive")
 	del := o.Has("controls", "agent.route") && o.Has("controls", "session.delete")
 	rename := o.Has("controls", "agent.route") && o.Has("controls", "session.rename")
-	if !archive || !del || !rename {
+	pending := s.Agent == "cc" && o.Has("controls", "agent.route") && o.Has("recovery", "session.delete-pending")
+	if !archive || !del || !rename || !pending {
 		out.Sessions = slices.Clone(s.Sessions)
 		for i := range out.Sessions {
 			row := &out.Sessions[i]
 			row.CanArchive = row.CanArchive && archive
 			row.CanDelete = row.CanDelete && del
 			row.CanRename = row.CanRename && rename
+			if !pending {
+				row.DeletePending = nil
+			}
 		}
 	}
 	return &out

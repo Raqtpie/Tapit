@@ -24,6 +24,7 @@ const (
 // Desktop sidebar. A live callback, outstanding command or undispatched
 // decision must never be evicted merely to fit a new engine.
 func (b *bridge) pruneEngines(grace time.Duration) {
+	b.pruneDeletes()
 	now := time.Now()
 	for id, e := range b.engines {
 		b.pruneEngine(id, e, now, grace)
@@ -121,6 +122,7 @@ func (b *bridge) insert(v session.Info) {
 	}
 	v.Created = b.created[v.ID] != ""
 	v.CanArchive, v.CanDelete, v.CanRename = false, false, false
+	v.DeletePending = nil
 	b.index[v.ID] = v
 }
 
