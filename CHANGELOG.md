@@ -1,18 +1,22 @@
 # Changelog
 
-## 0.1.1 · Unreleased / 尚未发布
+## [0.1.1](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.1) · 2026-12-29
 
 - Tap the status line above a finished reply to review progress, tool activity and screenshots. Related images open in a swipeable gallery. Command groups indicate when only a summary or status reached the phone.
 - Long-press a conversation to rename it when the desktop agent supports that action. Claude deletion uses the confirmation in Tapit and checks the desktop result.
-- See steering messages immediately and read Codex answers alongside the original questions. Claude compaction notes and duplicate wrap-up summaries stay out of the conversation.
+- Steering messages appear immediately. Your answers to Codex questions stay paired with the original questions, and you can keep steering after you answer. Claude compaction notes and duplicate wrap-up summaries stay out of the conversation.
 - View Claude widgets, Codex generated images and supported interactive visuals in chat. This update also improves Claude session sync and first-turn model and effort selection.
+- Choose a suggested next step from Claude without losing your draft. Messages sent from the desktop no longer show extra blank lines at the end.
+- On Mac, Tapit waits for Codex to become idle before restarting updated services it manages. If Codex Desktop was open, Tapit reopens it and restores the connection.
 
 ### 中文
 
 - 点击最终答复上方的状态行，可以展开进度、工具记录和截图。图片支持左右滑动查看。命令只同步了摘要或状态时，会显示相应说明。
 - 长按会话可在桌面端支持时重命名。删除 Claude 会话时，Tapit 会使用手机上的二次确认并核对桌面端结果。
-- 引导消息即时显示，Codex 的答复保留原问题。Claude 的上下文压缩记录和重复总结不再占用对话区。
+- 引导消息即时显示。回答 Codex 的问题后，可以逐题回顾问答，也可以继续引导当前任务。Claude 的上下文压缩记录和重复总结不再占用对话区。
 - 对话中可以查看 Claude 可视化组件、Codex 生成的图片和支持的交互式图表。改进了 Claude 会话同步和新建时的模型与强度设置。
+- 点选 Claude 的下一步建议时保留输入框草稿。修复了电脑端消息在手机上显示多余尾部空行的问题。
+- 在 Mac 上更新由 Tapit 管理的 Codex 后台组件时，Tapit 会等到 Codex 空闲再重启相关服务。如果 Codex Desktop 原本已打开，Tapit 会重新打开它并恢复连接。
 
 ## [0.1.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0) · 2026-12-28
 

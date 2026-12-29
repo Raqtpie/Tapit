@@ -4,7 +4,7 @@
 
 ## 平台与构建
 
-[v0.1.0 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.0)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
+[v0.1.1 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.1)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
 
 正式 Android 客户端的应用 ID 为 `io.github.raqtpie.tapit`。旧的 Tapit Preview 单独安装，迁移时请在正式版重新配对。正式版升级请保留原应用及其数据，直接安装后续同签名版本。
 
@@ -45,7 +45,7 @@ CLI 的安装记录为相邻的 `.tapit-install.json`，包含版本、二进制
 
 只用一部开启 USB 调试的 Android 手机或一个 ARM64 模拟器即可。连接手机并在电脑上确认 `adb devices` 能看到它。如果有多台设备，请用 `adb -s 序列号 reverse …` 指定一台。
 
-若使用发布包，在下载目录运行 `chmod +x tapit-server-0.1.0-darwin-arm64` 和 `./tapit-server-0.1.0-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
+若使用发布包，在下载目录运行 `chmod +x tapit-server-0.1.1-darwin-arm64` 和 `./tapit-server-0.1.1-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788
