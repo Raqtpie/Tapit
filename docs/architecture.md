@@ -16,7 +16,7 @@ Phone  ──→  tapit-server  ←──  tapit daemon  ──┬── Codex A
 
 - [中继](../internal/server/)在内存中匹配两端。进程重启后客户端依靠原配对重连。每个通道必须落在同一实例。可选的[电脑公钥准入](relay-admission.md)由服务器检查，[手机配对](pairing.md)由电脑核验一次性邀请。
 - [Daemon](../internal/daemon/)逐台维护设备连接，负责授权校验、[协议协商](../protocol/README.md)和请求派发。`daemon.listen` 是本机健康检查地址。`daemon.relay` 是新设备的默认出站地址。
-- macOS 登录服务 `dev.tapit.daemon` 管理手机连接及 Agent 适配器，`dev.tapit.codex` 管理共享 App Server 和桌面恢复。断开 Codex 不会卸载 Daemon，重启 Daemon 也不会重启 Codex。
+- macOS 登录服务 `dev.tapit.daemon` 管理手机连接及 Agent 适配器。`dev.tapit.codex` 只登记 `CODEX_CLI_PATH`，让用户从 Dock 打开原应用时能共享 Codex 服务。Desktop 启动并管理应用自带的 App Server。退出 Desktop 会让手机上的 Codex 离线，其他 Agent 和 Daemon 可继续运行。
 - [推送网关](push-gateway.md)可在中继进程中单独启用。[桌面通知](push-delivery.md)只传事件类型与随机路由标识。推送平台还需要收件设备令牌。
 
 ## 接入层
@@ -25,11 +25,11 @@ Phone  ──→  tapit-server  ←──  tapit daemon  ──┬── Codex A
 
 | 接入点 | 宿主接口 | 使用前提 |
 | --- | --- | --- |
-| [Codex](../internal/agents/codex/appserver/README.md) | 本机共享 App Server | 同一服务上的已授权项目 |
+| [Codex](../internal/agents/codex/appserver/README.md) | 本机共享 App Server | 托管接入需保持 Desktop 运行，外部 `--socket` 由用户自行维护 |
 | [Claude Code](../internal/agents/cc/mod/README.md) | Desktop Mod 和原生工具回调 | 已核实的本地项目与可用会话 |
 | [Antigravity](../internal/agents/agy/plugin/README.md) | Link、桌面索引与原生钩子 | 桌面应用运行并加载插件 |
 
-[手机 App](../mobile/app/README.md)通过[原生模块](../mobile/app/modules/tapit-core/)调用[Go 通信层](../mobile/app/native/)。引导消息携带指定轮次，上传引用由电脑端在提交前核对。回复文件经适配器复核，再按需读取。详见[会话内容和附件](reply-content.md)。
+[手机 App](../mobile/app/README.md)通过[原生模块](../mobile/app/modules/tapit-core/)调用[Go 通信层](../mobile/app/native/)。设备页从当前连接的快照读取[剩余额度](installation.md#查看剩余额度)。引导消息携带指定轮次，上传引用由电脑端在提交前核对。回复文件经适配器复核，再按需读取。详见[会话内容和附件](reply-content.md)。
 
 ## 配置及存储
 

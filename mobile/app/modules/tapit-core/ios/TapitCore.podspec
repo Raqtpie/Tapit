@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'TapitCore'
-  s.version = '0.2.0'
+  s.version = '0.3.0'
   s.summary = 'Tapit local device transport'
   s.author = 'Tapit'
   s.homepage = 'https://tapit.invalid'
