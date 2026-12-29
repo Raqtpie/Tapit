@@ -52,7 +52,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		o.initCommand(),
 		simple("scan", "Find agent executables on PATH without running them", o.scan),
 		simple("status", "Inspect local storage and daemon availability", o.status),
-		o.daemonCommand(), o.dockWorker(), ccPlanHook(), ccNativeHook(),
+		o.daemonCommand(), o.dockWorker(), o.dockHandoff(), ccPlanHook(), ccNativeHook(),
 		o.doctor(), o.devices(), o.connector(false), o.connector(true),
 		o.pair(), o.relayKey(),
 		o.lifecycle("install"), o.lifecycle("upgrade"), o.lifecycle("uninstall"), o.plugins(),
@@ -214,6 +214,10 @@ func (o *options) status(ctx context.Context) error {
 		if d := codex.DockStatus(home); d != "" {
 			r["codex_dock"] = d
 			mode += "\nCodex Dock     " + d
+			if phase := codex.HandoffStatus(home, ""); phase != "" {
+				r["codex_handoff"] = phase
+				mode += "\nCodex handoff  " + phase
+			}
 		}
 		return o.emit(r, "Storage       %s\nActive devices %d\nDaemon         %s (reachable: %t)%s", c.Storage.Driver, count, c.Daemon.Listen, reachable, mode)
 	})

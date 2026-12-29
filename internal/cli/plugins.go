@@ -24,6 +24,7 @@ type component struct {
 	Running   string `json:"running,omitempty"`
 	State     string `json:"state"`
 	Projects  int    `json:"projects,omitempty"`
+	Handoff   string `json:"handoff,omitempty"`
 }
 
 func (o *options) plugins() *cobra.Command {
@@ -56,8 +57,12 @@ func (o *options) components(ctx context.Context, target string) error {
 			return err
 		}
 		defer unlock()
-		if e := busyCheck(ctx, home); e != nil {
-			return e
+		// A Codex-only update never restarts the shared device daemon or
+		// modifies CC/AGY. Its own job checks Codex idle at the point of use.
+		if target != "codex" {
+			if e := busyCheck(ctx, home); e != nil {
+				return e
+			}
 		}
 	}
 	reports := []component{}
@@ -100,6 +105,8 @@ func (o *options) components(ctx context.Context, target string) error {
 				r.State = "update-available"
 			case name == "agy" && r.Running != r.Installed:
 				r.State = "reload-required"
+			case name == "codex" && r.Handoff != "" && r.Handoff != "completed":
+				r.State = r.Handoff
 			case name == "codex" && r.Running != r.Installed:
 				r.State = "next-login"
 			default:
@@ -150,6 +157,11 @@ func (o *options) dockComponent(ctx context.Context, home string, upgrade bool, 
 	}
 	r.Installed = o.version
 	if !diff {
+		if upgrade {
+			r.Handoff, e = codex.ScheduleHandoff(home, hash, false)
+			return e
+		}
+		r.Handoff = codex.HandoffStatus(home, hash)
 		return nil
 	}
 	r.Installed = active
@@ -164,12 +176,12 @@ func (o *options) dockComponent(ctx context.Context, home string, upgrade bool, 
 			return e
 		}
 	}
-	if _, _, e = codex.Worker(ctx, home, true); e != nil {
-		return e
-	}
+	// Only stage an atomic file replacement here. The detached job checks
+	// for idle again under the maintenance lock before touching live processes.
 	if e = lifecycle.Apply([]lifecycle.Change{change}, nil, nil); e != nil {
 		return e
 	}
 	r.Installed = o.version
-	return nil
+	r.Handoff, e = codex.ScheduleHandoff(home, hash, true)
+	return e
 }

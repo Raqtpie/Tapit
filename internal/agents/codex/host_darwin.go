@@ -44,7 +44,7 @@ func launchControl(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/launchctl", args...)
-	if args[0] != "getenv" {
+	if args[0] != "getenv" && args[0] != "list" {
 		return "", cmd.Run()
 	}
 	v, err := cmd.Output()

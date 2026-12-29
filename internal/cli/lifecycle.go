@@ -25,7 +25,7 @@ import (
 
 func (o *options) lifecycle(op string) *cobra.Command {
 	var dir, src, hash string
-	var disconnect, skipWorker bool
+	var disconnect, skipWorker, skipDaemon bool
 	desc := map[string]string{"install": "Install this CLI in a user bin directory (no shell edits)", "upgrade": "Update the managed CLI, login service and Codex worker from a local build", "uninstall": "Remove the managed CLI and login service, retaining Tapit data"}
 	cmd := simple(op, desc[op], func(ctx context.Context) error {
 		home, err := config.Home(o.root)
@@ -45,6 +45,9 @@ func (o *options) lifecycle(op string) *cobra.Command {
 				args := []string{"--home", home, "upgrade", "--bin-dir", base.Dir}
 				if skipWorker {
 					args = append(args, "--skip-codex-worker")
+				}
+				if skipDaemon {
+					args = append(args, "--skip-daemon")
 				}
 				if o.json {
 					args = append(args, "--json")
@@ -107,7 +110,7 @@ func (o *options) lifecycle(op string) *cobra.Command {
 				updates = append(updates, "cli")
 			}
 		case "upgrade":
-			updates, err = updateManaged(ctx, i, skipWorker)
+			updates, err = updateManaged(ctx, i, skipWorker, skipDaemon)
 		case "uninstall":
 			err = removeManaged(ctx, i, disconnect)
 			result["data_retained"] = true
@@ -129,7 +132,8 @@ func (o *options) lifecycle(op string) *cobra.Command {
 	})
 	cmd.Flags().StringVar(&dir, "bin-dir", "", "managed CLI directory (default ~/.local/bin)")
 	if op == "upgrade" {
-		cmd.Flags().BoolVar(&skipWorker, "skip-codex-worker", false, "update the CLI and Tapit service only, leaving the managed Codex launcher untouched")
+		cmd.Flags().BoolVar(&skipWorker, "skip-codex-worker", false, "leave the managed Codex worker untouched")
+		cmd.Flags().BoolVar(&skipDaemon, "skip-daemon", false, "leave the shared device daemon and its installed files untouched")
 		cmd.Flags().StringVar(&src, "from", "", "local Tapit release binary (requires --sha256)")
 		cmd.Flags().StringVar(&hash, "sha256", "", "trusted release SHA-256 for --from")
 	}
@@ -181,7 +185,7 @@ func managedChange(i *lifecycle.Install, path string) (lifecycle.Change, bool, e
 	return i.CopyChange(path)
 }
 
-func updateManaged(ctx context.Context, i *lifecycle.Install, skipWorker bool) ([]string, error) {
+func updateManaged(ctx context.Context, i *lifecycle.Install, skipWorker, skipDaemon bool) ([]string, error) {
 	changed := []string{}
 	if err := release.CheckUpgrade(i.Existing.Version, i.Version); err != nil {
 		return nil, err
@@ -191,8 +195,9 @@ func updateManaged(ctx context.Context, i *lifecycle.Install, skipWorker bool) (
 	}
 	var changes []lifecycle.Change
 	var verify, rollback func() error
+	var managed, workerChanged bool
 	if !skipWorker && exists(filepath.Join(i.Home, "codex.json")) {
-		path, _, e := codex.Worker(ctx, i.Home, false)
+		path, active, e := codex.Worker(ctx, i.Home, false)
 		if e != nil {
 			return nil, e
 		}
@@ -201,66 +206,82 @@ func updateManaged(ctx context.Context, i *lifecycle.Install, skipWorker bool) (
 			if e != nil {
 				return nil, e
 			}
+			managed, workerChanged = true, diff
+			if active != "offline" {
+				if e = release.CheckUpgrade(active, i.Version); e != nil {
+					return nil, e
+				}
+			}
 			if diff {
 				changes = append(changes, c)
-				changed = append(changed, "codex (next login)")
 			}
 		}
 	}
-	status := platform.DaemonStatus(ctx, i.Home)
-	if status == "loaded" || status == "unloaded" {
-		c, diff, e := managedChange(i, filepath.Join(i.Home, "daemon-service", "tapit"))
-		if e != nil {
-			return nil, e
-		}
-		if diff {
-			cfg, e := config.Load(i.Home)
+	if !skipDaemon {
+		status := platform.DaemonStatus(ctx, i.Home)
+		if status == "loaded" || status == "unloaded" {
+			c, diff, e := managedChange(i, filepath.Join(i.Home, "daemon-service", "tapit"))
 			if e != nil {
 				return nil, e
 			}
-			addr := cfg.Daemon.Listen
-			if status == "loaded" {
-				current, _, ok := daemon.Probe(ctx, i.Home, addr)
-				if !ok {
-					return nil, errors.New("managed daemon unavailable; repair the service before upgrade")
+			if diff {
+				cfg, e := config.Load(i.Home)
+				if e != nil {
+					return nil, e
 				}
-				if current != "" {
-					if e := release.CheckUpgrade(current, i.Version); e != nil {
-						return nil, e
+				addr := cfg.Daemon.Listen
+				if status == "loaded" {
+					current, _, ok := daemon.Probe(ctx, i.Home, addr)
+					if !ok {
+						return nil, errors.New("managed daemon unavailable; repair the service before upgrade")
+					}
+					if current != "" {
+						if e := release.CheckUpgrade(current, i.Version); e != nil {
+							return nil, e
+						}
+					}
+					verify = func() error {
+						if e := platform.NewServiceManager().Restart(ctx, i.Home, addr); e != nil {
+							return e
+						}
+						if v, _, ok := daemon.Probe(ctx, i.Home, addr); !ok || v != i.Version {
+							return errors.New("new daemon failed version or profile check")
+						}
+						return nil
+					}
+					rollback = func() error {
+						recovery, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+						defer cancel()
+						return platform.NewServiceManager().Restart(recovery, i.Home, addr)
 					}
 				}
-				verify = func() error {
-					if e := platform.NewServiceManager().Restart(ctx, i.Home, addr); e != nil {
-						return e
-					}
-					if v, _, ok := daemon.Probe(ctx, i.Home, addr); !ok || v != i.Version {
-						return errors.New("new daemon failed version or profile check")
-					}
-					return nil
-				}
-				rollback = func() error {
-					recovery, cancel := context.WithTimeout(context.Background(), 55*time.Second)
-					defer cancel()
-					return platform.NewServiceManager().Restart(recovery, i.Home, addr)
-				}
+				changes = append(changes, c)
+				changed = append(changed, "daemon")
 			}
-			changes = append(changes, c)
-			changed = append(changed, "daemon")
+		} else if exists(filepath.Join(i.Home, "daemon-service")) {
+			return nil, lifecycle.ErrForeign
 		}
-	} else if exists(filepath.Join(i.Home, "daemon-service")) {
-		return nil, lifecycle.ErrForeign
-	}
-	if len(changes) > 0 {
-		if e := busyCheck(ctx, i.Home); e != nil {
-			return nil, e
-		}
-		if !skipWorker && exists(filepath.Join(i.Home, "codex.json")) {
-			if _, _, e := codex.Worker(ctx, i.Home, true); e != nil {
+		if len(changes) > 0 {
+			if e := busyCheck(ctx, i.Home); e != nil {
 				return nil, e
 			}
 		}
 	}
-	return changed, i.Update(changes, verify, rollback)
+	if err := i.Update(changes, verify, rollback); err != nil {
+		return nil, err
+	}
+	if managed {
+		state, err := codex.ScheduleHandoff(i.Home, i.Hash, workerChanged)
+		if err != nil {
+			return nil, err
+		}
+		if state != "" && state != "completed" {
+			changed = append(changed, "codex ("+state+")")
+		} else if workerChanged {
+			changed = append(changed, "codex")
+		}
+	}
+	return changed, nil
 }
 
 func removeManaged(ctx context.Context, i *lifecycle.Install, disconnect bool) error {

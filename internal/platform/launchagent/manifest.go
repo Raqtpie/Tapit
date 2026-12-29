@@ -14,6 +14,7 @@ const maxManifest = 8192
 type Job struct {
 	Label, Executable, Home, Command string
 	RestartOnFailure                 bool
+	Once                             bool
 	ExitTimeout, Throttle            int
 }
 
@@ -38,6 +39,9 @@ func (j Job) document() element {
 	if j.RestartOnFailure {
 		keep = group("dict", key("SuccessfulExit"), value("false", ""))
 	}
+	if j.Once {
+		keep = value("false", "")
+	}
 	root := group("plist", group("dict",
 		key("Label"), str(j.Label),
 		key("ProgramArguments"), group("array", str(j.Executable), str("--home"), str(j.Home), str(j.Command)),
@@ -47,6 +51,9 @@ func (j Job) document() element {
 		key("ExitTimeOut"), value("integer", strconv.Itoa(j.ExitTimeout)),
 		key("ThrottleInterval"), value("integer", strconv.Itoa(j.Throttle)),
 	))
+	if j.Once {
+		root.Items[0].Items = append(root.Items[0].Items, key("LaunchOnlyOnce"), value("true", ""))
+	}
 	root.Version = "1.0"
 	return root
 }
@@ -90,7 +97,7 @@ func (j Job) ownsDocument(root element) bool {
 		}
 		seen[k.Text] = true
 	}
-	return seen["Label"] && seen["ProgramArguments"]
+	return seen["Label"] && seen["ProgramArguments"] && (!j.Once || seen["LaunchOnlyOnce"] && seen["KeepAlive"] && seen["RunAtLoad"])
 }
 
 func (v element) blank() bool {
@@ -118,7 +125,12 @@ func (j Job) field(name string, v element) bool {
 		return true
 	case "LimitLoadToSessionType":
 		return v.scalar("string", "Aqua")
+	case "LaunchOnlyOnce":
+		return j.Once && v.scalar("true", "")
 	case "KeepAlive":
+		if j.Once {
+			return !j.RestartOnFailure && v.scalar("false", "")
+		}
 		if j.RestartOnFailure {
 			return v.XMLName.Local == "dict" && v.blank() && len(v.Items) == 2 &&
 				v.Items[0].scalar("key", "SuccessfulExit") && v.Items[1].scalar("false", "")

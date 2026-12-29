@@ -63,7 +63,9 @@ static BOOL restoredWindow(NSRunningApplication *a) {
     return !a.active && ![NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:appID]
         && quiet(age);
 }
-int tapitQuit(int pid,int restored) {
+// 0: explicit reconnect, 1: system login restore, 2: verified live upgrade.
+int tapitQuit(int pid,int mode) {
+    BOOL restored=mode==1;
     @autoreleasepool {
         NSRunningApplication *a=single(appID);
         if (!original(a) || a.processIdentifier!=pid) return 0;
@@ -77,6 +79,7 @@ int tapitQuit(int pid,int restored) {
             refreshWorkspace();
             if (!original(a) || !restoredWindow(a) || single(appID).processIdentifier!=pid) return 0;
         }
+        if (mode==2 && !quiet(6.0)) return -2;
         if (birth(pid) != started || ![a terminate]) return 0;
         // Pace normal termination even when this thread has no run-loop
         // sources. A cached AppKit object alone cannot prove process exit.
@@ -135,4 +138,44 @@ int tapitChildKind(int parent, int pid) {
     if (info.pbsi_ppid!=(uint32_t)parent || info.pbsi_pid!=(uint32_t)pid) return 0;
     if (info.pbsi_uid!=getuid()) return -1;
     return strncmp(info.pbsi_comm,"codex",sizeof(info.pbsi_comm))==0 ? 2 : 1;
+}
+
+// Match a *connected* Unix stream at the registered address, not just a
+// listener or a same-named file. Only compare opaque kernel socket handles.
+// A descriptor can disappear while enumerating it. Never infer a connection
+// from an incomplete read or fall back to command lines or environment data.
+struct tapitPair { uint64_t local, peer; };
+static int unixPairs(int pid, const char *path, int server, struct tapitPair *pairs, int capacity) {
+    struct proc_fdinfo fds[4096];
+    int bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, sizeof(fds));
+    if (bytes <= 0 || bytes >= sizeof(fds) || bytes % sizeof(fds[0])) return 0;
+    int count = 0;
+    for (int i = 0; i < bytes / sizeof(fds[0]); i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo info = {0};
+        if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) continue;
+        const struct socket_info *s = &info.psi;
+        if (s->soi_family != AF_UNIX || s->soi_type != SOCK_STREAM || s->soi_kind != SOCKINFO_UN) continue;
+        const struct un_sockinfo *u = &s->soi_proto.pri_un;
+        if (!s->soi_so || !u->unsi_conn_so) continue;
+        const struct sockaddr_un *addr = server ? &u->unsi_addr.ua_sun : &u->unsi_caddr.ua_sun;
+        if (addr->sun_family != AF_UNIX || strlen(path) >= sizeof(addr->sun_path) ||
+            strncmp(addr->sun_path, path, sizeof(addr->sun_path)) != 0) continue;
+        if (count == capacity) return 0;
+        pairs[count++] = (struct tapitPair){s->soi_so, u->unsi_conn_so};
+    }
+    return count;
+}
+int tapitUnixPeer(int client, int service, const char *path) {
+    if (client <= 1 || service <= 1 || client == service || !path || *path != '/') return 0;
+    struct tapitPair left[64], right[64];
+    int n = unixPairs(client, path, 0, left, 64);
+    if (!n) return 0;
+    int m = unixPairs(service, path, 1, right, 64);
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < m; j++) {
+            if (left[i].local == right[j].peer && left[i].peer == right[j].local) return 1;
+        }
+    }
+    return 0;
 }

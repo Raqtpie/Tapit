@@ -59,8 +59,24 @@ func TestInstallLifecycle(t *testing.T) {
 	if data, e := os.ReadFile(workerConfig); e != nil || string(data) != "unavailable independent launcher" {
 		t.Fatal("changed worker config")
 	}
+	if e := run("upgrade", "--skip-daemon"); e == nil {
+		t.Fatal("skipping device daemon must still validate Codex")
+	}
 	if e := os.Remove(workerConfig); e != nil {
 		t.Fatal(e)
+	}
+	service := filepath.Join(home, "daemon-service")
+	if e := os.Mkdir(service, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := run("upgrade"); e == nil {
+		t.Fatal("full upgrade must still validate the shared service")
+	}
+	if e := run("upgrade", "--skip-daemon"); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Remove(service); e != nil {
+		t.Fatal("skipped daemon directory changed", e)
 	}
 	if e := run("uninstall"); e != nil {
 		t.Fatal(e)

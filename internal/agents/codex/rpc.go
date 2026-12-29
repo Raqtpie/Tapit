@@ -112,6 +112,16 @@ func (c *client) callMarked(ctx context.Context, method string, params any, out 
 	if !c.connected() {
 		return errUnavailable
 	}
+	if c.cfg.Managed {
+		switch method {
+		case "thread/start", "thread/resume", "thread/settings/update", "turn/start", "turn/steer", "thread/name/set", "thread/archive", "thread/delete":
+			unlock, err := lockDispatch(c.cfg.Socket)
+			if err != nil {
+				return errUnavailable
+			}
+			defer unlock()
+		}
+	}
 	// A follow can be superseded while checking membership. Preserve
 	// cancellation only for catalog reads, separately from host failures.
 	catalog := method == "project/list" || method == "thread/list"

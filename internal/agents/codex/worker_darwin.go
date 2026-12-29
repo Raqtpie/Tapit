@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"tapit/internal/lifecycle"
 	"tapit/internal/release"
 )
 
@@ -83,7 +84,7 @@ func (w *worker) sampleIdle(ctx context.Context, c *client, scope []project) {
 		return
 	}
 	pid := desktopPID()
-	if pid < 0 || pid > 0 && len(backends(pid)) != 0 {
+	if desktopPrivate(pid, w.progress, w.cfg.Socket) {
 		w.setSample(sample{})
 		return
 	}
@@ -233,7 +234,11 @@ func RunDock(ctx context.Context, home string) error {
 	if err != nil {
 		return err
 	}
-	w := worker{dock: d, cfg: s, progress: progress{Version: release.Version, Job: os.Getpid(), Generation: s.Generation, Boot: bootTime()}}
+	build, err := lifecycle.Digest(d.binary)
+	if err != nil {
+		return err
+	}
+	w := worker{dock: d, cfg: s, progress: progress{Version: release.Version, Build: build, Job: os.Getpid(), Generation: s.Generation, Boot: bootTime()}}
 	old, _ := readRecord[handoff](w.file("resume.json"))
 	if err = atomicRecord(w.file("resume.json"), handoff{}); err != nil {
 		return err

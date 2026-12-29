@@ -17,3 +17,13 @@ func (o *options) dockWorker() *cobra.Command {
 		return codex.RunDock(cmd.Context(), home)
 	}}
 }
+
+func (o *options) dockHandoff() *cobra.Command {
+	return &cobra.Command{Use: "__codex-handoff", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := config.Home(o.root)
+		if err != nil {
+			return err
+		}
+		return codex.RunHandoff(cmd.Context(), home)
+	}}
+}

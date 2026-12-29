@@ -17,3 +17,8 @@ func DockStatus(string) string                              { return "" }
 func managedWorker(context.Context, string, settings, bool) (string, string, error) {
 	return "", "", errDock
 }
+
+func ScheduleHandoff(string, string, bool) (string, error) { return "", errDock }
+func HandoffStatus(string, string) string                  { return "" }
+func RunHandoff(context.Context, string) error             { return errDock }
+func lockDispatch(string) (func(), error)                  { return nil, errDock }

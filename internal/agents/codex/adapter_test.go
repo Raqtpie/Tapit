@@ -288,7 +288,17 @@ func TestRuntimeLifecycle(t *testing.T) {
 				if mode == "busy" {
 					phase = "active"
 				}
-				result = object{"thread": object{"id": id, "cwd": cwd, "projectId": "native", "ephemeral": mode == "temporary", "status": object{"type": phase}}}
+				status := object{"type": phase}
+				if mode == "approval" {
+					status["activeFlags"] = []string{"waitingOnApproval"}
+				}
+				result = object{"thread": object{"id": id, "cwd": cwd, "projectId": "native", "ephemeral": mode == "temporary", "status": status}}
+			case "thread/queue/list":
+				queue := []object{}
+				if mode == "queued" {
+					queue = append(queue, object{})
+				}
+				result = object{"data": queue}
 			case "thread/backgroundTerminals/list":
 				items := []terminal{}
 				if mode == "terminal" || mode == "secondTerminal" && strings.Contains(string(req.Params), foreign) {
@@ -347,6 +357,7 @@ func TestRuntimeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer probe.shutdown()
+	probe.management = true
 	for _, test := range []struct {
 		mode                string
 		restore, disconnect bool
@@ -354,7 +365,7 @@ func TestRuntimeLifecycle(t *testing.T) {
 		{"idle", true, true}, {"empty", false, true}, {"temporary", false, true}, {"multi", true, true},
 		{"paged", true, true}, {"reordered", true, true}, {"duplicate", false, false}, {"cycle", false, false},
 		{"changed", false, false}, {"secondBusy", false, false}, {"secondForeign", false, true}, {"secondTerminal", false, false},
-		{"busy", false, false}, {"terminal", false, false}, {"bad-terminal", false, false}, {"unknown", false, false},
+		{"busy", false, false}, {"approval", false, false}, {"queued", true, false}, {"terminal", false, false}, {"bad-terminal", false, false}, {"unknown", false, false},
 	} {
 		mu.Lock()
 		idleCase = test.mode

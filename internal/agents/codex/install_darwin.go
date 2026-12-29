@@ -60,6 +60,7 @@ func (p dockPlan) checkEnv(requested agents.LaunchEnv) error {
 
 type progress struct {
 	Version        string `json:",omitempty"`
+	Build          string `json:",omitempty"`
 	IdleCount      int
 	Phase, Restore string
 	Idle           bool
@@ -203,7 +204,7 @@ func (d dock) stage(s dockPlan) error {
 	return nil
 }
 func (d dock) cleanFiles() error {
-	for _, name := range []string{"status.json", "resume.json", "plan.json", "tapit"} {
+	for _, name := range []string{"status.json", "resume.json", "upgrade.json", "plan.json", "tapit"} {
 		if err := os.Remove(d.file(name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -276,7 +277,7 @@ func resumeDock(ctx context.Context, a *Adapter, s settings) error {
 	if pid < 0 {
 		return errPrivate
 	}
-	if pid > 0 && (r.Phase == "private" || len(backends(pid)) > 0) {
+	if pid > 0 && (r.Phase == "private" || desktopPrivate(pid, r, s.Socket)) {
 		if !a.Reopen {
 			return errPrivate
 		}
@@ -390,7 +391,7 @@ func DockStatus(home string) string {
 		if url, e := d.address(); e != nil || url != d.url || !alive(record.Service) {
 			return "offline"
 		}
-		if p := desktopPID(); p < 0 || p > 0 && len(backends(p)) != 0 {
+		if desktopPrivate(desktopPID(), record, DefaultSocket(home)) {
 			return "private"
 		}
 	}

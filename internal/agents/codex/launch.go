@@ -10,8 +10,8 @@ import (
 
 func DefaultSocket(home string) string { return filepath.Join(home, "codex.sock") }
 
-// Worker inspects only the existing Tapit registration. Never restart the
-// bundled App Server during a version change.
+// Worker only inspects the existing registration. A live upgrade uses a
+// separate coordinator so the initiating thread can itself become idle.
 func Worker(ctx context.Context, home string, idle bool) (path, active string, err error) {
 	a := &Adapter{Home: home}
 	s, e := a.config()
@@ -113,13 +113,6 @@ func (s sample) afterFailure(ctx context.Context, err error, grace time.Duration
 	return sample{}
 }
 
-type idleThread struct {
-	Thread struct {
-		thread
-		Status struct{ Type string }
-	}
-}
-
 // loadedIDs describes the live set, which can be much smaller than the
 // project history. Fail closed on invalid pages, cycles and duplicate IDs.
 func (c *client) loadedIDs(ctx context.Context) ([]string, error) {
@@ -160,23 +153,23 @@ func (c *client) loadedIDs(ctx context.Context) ([]string, error) {
 }
 
 // Only a stable, nonempty set of exclusively authorized idle conversations
-// qualifies for automatic reopening. Explicit disconnect passes nil scope:
-// it checks for active work across the whole service even outside the grant.
+// qualifies for automatic reopening. Disconnect and live handoff use nil scope, so Tapit
+// checks for active work across the whole service even outside the grant.
 func (c *client) idle(ctx context.Context, scope []project) ([]string, error) {
 	ids, err := c.loadedIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, id := range ids {
-		var r idleThread
+		var r struct{ Thread thread }
 		if err := c.idleCall(ctx, "thread/read", object{"threadId": id, "includeTurns": false}, &r); err != nil {
 			return nil, err
 		}
-		if r.Thread.ID != id || r.Thread.Status.Type != "idle" {
+		if r.Thread.ID != id || r.Thread.Status.Type != "idle" || len(r.Thread.Status.ActiveFlags) != 0 {
 			return nil, errBusy
 		}
 		if scope != nil && !slices.ContainsFunc(scope, func(p project) bool {
-			return p.matches(r.Thread.thread) && p.valid()
+			return p.matches(r.Thread) && p.valid()
 		}) {
 			return nil, errBusy
 		}
@@ -186,6 +179,15 @@ func (c *client) idle(ctx context.Context, scope []project) ([]string, error) {
 		}
 		if background.Data == nil || len(background.Data) != 0 || background.NextCursor != "" {
 			return nil, errBusy
+		}
+		if scope == nil && c.management {
+			var queue page[struct{}]
+			if err := c.idleCall(ctx, "thread/queue/list", object{"threadId": id, "limit": 1}, &queue); err != nil {
+				return nil, err
+			}
+			if queue.Data == nil || len(queue.Data) > 0 || queue.NextCursor != "" {
+				return nil, errBusy
+			}
 		}
 	}
 	after, err := c.loadedIDs(ctx)

@@ -27,7 +27,14 @@ tapit connect codex \
 
 ## 版本维护
 
-`tapit upgrade` 会在检查空闲状态后更新 Tapit 的后台副本，保留共享地址、项目、授权和启动变量。已运行的 Dock 工作进程继续运行，下次登录加载新版。`tapit plugins list` 会标出 `next-login`。参见[升级说明](../../../../docs/installation.md)。
+`tapit upgrade` 和 `tapit plugins upgrade codex` 替换托管副本后，会在当前图形登录会话中安排一次交接。发起升级的对话也要先结束。等待时 `tapit plugins list` 显示 `restart-pending`，重复升级同一构建可复用等待中的任务。无需保持终端打开。参见[升级说明](../../../../docs/installation.md)。
+
+- 交接任务每隔 4 秒核对共享服务的全部已加载会话，包括手机授权范围外的会话。连续两次确认同一组会话都空闲、没有活动标记或后台终端，且支持队列查询的版本没有待发消息，才尝试交接。查询不含对话正文。一次性任务不会注册为新的登录项。
+- 交接前再次核对登录、安装、构建、进程归属和实时套接字连接。桌面有近期键鼠操作时继续等。仅请求已确认连到该服务的原应用正常退出。退出后再次检查，如果有新工作则先恢复原连接，继续等待。拒绝退出时停止交接，不会强制退出。
+- 只通知本机托管 Worker 正常结束，它负责停止自己的子进程。旧进程均退出后启动新副本，核对新进程、版本、构建和服务响应。原先开着的桌面会使用保存的共享地址和启动变量重开，核对实际连接后才记为 `completed`。桌面原本关闭时保持关闭。原窗口与标签页由桌面应用自行恢复。
+- `codex-dock/upgrade.json` 是本机交接记录，仅包含本次任务、版本、构建、注册标识、进程、时间和结果等元数据。不记录会话 ID、正文或启动变量。
+
+部分桌面版本会额外启动名为 `codex` 的辅助进程。Tapit 在报告共享状态时会核对这些进程的来源，并确认主窗口或其界面进程与托管的 App Server 通过同一 Unix 套接字通信。遇到来源不明的进程或无法核实连接时，仍保留 `private` 状态。此检查不读取命令行、环境变量或通信内容。`ready` 代表共享服务可用，升级还会单独检查活跃会话、待审批请求和后台终端。
 
 ## 代理和时区
 
@@ -49,7 +56,7 @@ tapit connect codex \
 
 ## 运行方式和回退
 
-- 测试对象是 `/Applications/ChatGPT.app` 中捆绑的 Codex CLI。Tapit 保存本次 CLI 副本和计划到 `$TAPIT_HOME/codex-dock/`，注册当前用户的 `~/Library/LaunchAgents/dev.tapit.codex.plist`。macOS 可能提示新增后台项目。[Apple 的用户级后台任务说明](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)介绍了登录时的加载方式。升级 CLI 后需断开再接入才能更换已登记的副本。
+- 测试对象是 `/Applications/ChatGPT.app` 中捆绑的 Codex CLI。Tapit 保存本次 CLI 副本和计划到 `$TAPIT_HOME/codex-dock/`，注册当前用户的 `~/Library/LaunchAgents/dev.tapit.codex.plist`。macOS 可能提示新增后台项目。[Apple 的用户级后台任务说明](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)介绍了登录时的加载方式。升级保留原有注册、项目、授权和启动变量。
 - 工作进程启动 `app-server --listen unix://…`。Tapit 主动打开原应用时，使用进程局部环境把共享地址和用户选定的启动变量传给新实例。[Apple 启动环境说明](https://developer.apple.com/documentation/appkit/nsworkspace/openconfiguration/environment)
 - **原 Dock 图标的兼容边界**　应用完全退出后，点击原图标会由系统发起另一次启动。为保留退出再打开与登录恢复，[macOS 宿主层](../host_darwin.go)在握手成功后仍用 `launchctl setenv` 发布一个 `CODEX_APP_SERVER_WS_URL`。该用户随后启动的其他 GUI 进程也可能继承此地址。已有冲突设置不会被覆盖，断开时仅移除仍指向本安装的地址。代理和时区不在此处发布。Tapit 保留原应用、签名、图标及 Codex 配置，不需要辅助功能。该地址变量、路径和部分实验协议依赖 Desktop 版本，升级后应复测。
 - macOS 自动恢复窗口可能早于后台任务。Tapit 仅在正常关机前 10 秒内确认所有已加载的会话都在授权范围、空闲且没有后台终端，开机实例早于 Dock、在启动时间窗内、没有置前且无交互时，才请求[正常退出](https://developer.apple.com/documentation/appkit/nsrunningapplication/terminate%28%29)并串行重开。Tapit 比对查询前后的会话集合，遇到非空闲状态、超出授权的项目、无效分页或集合变化即取消本次恢复。若最后一次查询因连接中断或超时未完成，仅在 1.5 秒内同时收到退出信号时保留上一份仍然新鲜的记录。不会把会话 ID 列表写入关机记录。
