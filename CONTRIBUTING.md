@@ -45,17 +45,32 @@ The [mobile build guide](mobile/app/README.md) covers native builds and the chec
 
 ## Build and release
 
-Run **Actions → Build and release → Run workflow** to test a commit. The
-manual run skips production signing and publication, even when run on a tag.
-Download `tapit-<version>-unsigned` from the run for the Mac CLI, three relays,
-unsigned Android ARM64 APK and `SHA256SUMS`. The unsigned APK is for inspection.
+Run **Actions → Build and release → Run workflow** to test a commit.
+Pull requests to `main` that change the release workflow or its Python scripts
+run the same checks. These jobs use Linux, skip production signing and never
+publish, even when a manual run selects a tag. Download
+`tapit-<version>-unsigned` for the three relays (Linux x64, Linux ARM64 and
+macOS ARM64), the unsigned Android ARM64 APK and `SHA256SUMS`.
+
+The desktop CLI uses native macOS frameworks. Run `python3 scripts/release.py mac`
+from a clean Apple silicon checkout to test the committed source, build the
+CLI, run the smoke test and save the verified archive in `dist/`. This command
+does not upload anything.
 
 For a release, commit the version changes, Android build number, download
-links and bilingual changelog on `main` first. Push a new stable `vX.Y.Z` tag
-on that commit. The workflow checks the version against Latest, runs the
-builds, verifies the APK certificate and compares each uploaded asset with
-its local SHA-256 before publishing the draft. Reruns can resume a matching
-draft. Published releases are never overwritten.
+links and bilingual changelog on `main`. On an Apple silicon Mac with GitHub
+CLI write access to the repository, use the following sequence.
+
+1. Push a new stable `vX.Y.Z` tag on the release commit. This starts the Linux
+   builds and Android signing workflow.
+2. On the same commit, run `python3 scripts/release.py mac --upload`. It checks
+   the remote tag, tests and packages the Mac CLI, then uploads it to a matching
+   draft. Existing assets are never overwritten.
+3. The publish job waits up to five minutes after the cloud builds finish for
+   the Mac archive. It verifies the archive, generates a combined checksum
+   list and checks all five files and the list against the draft before
+   publishing. If the Mac build is late, finish the upload and re-run only
+   the publish job while the signed build artifact is available (seven days).
 
 Before the first tagged build, restrict the GitHub `release` environment to
 release tags and configure its environment secrets. Use

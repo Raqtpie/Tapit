@@ -27,7 +27,13 @@ func discoveryFixture(t *testing.T, explicit bool) (*Adapter, *bridge, string) {
 
 func discoveryRegistration(t *testing.T, explicit, create bool) (*Adapter, *bridge, string) {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", "t42-")
+	// The Desktop Mod canonicalizes /tmp to /private/tmp on macOS. On
+	// Linux use a short path without that alias for the Unix socket fixture.
+	tmp := "/tmp"
+	if runtime.GOOS == "linux" {
+		tmp = "/var/tmp"
+	}
+	base, err := os.MkdirTemp(tmp, "t42-")
 	if err != nil {
 		t.Fatal(err)
 	}
