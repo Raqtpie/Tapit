@@ -2,12 +2,12 @@
   "expo": {
     "name": "Tapit",
     "slug": "tapit",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "android": {
       "package": "io.github.raqtpie.tapit",
-      "versionCode": 2,
+      "versionCode": 3,
       "allowBackup": false,
       "permissions": [
         "android.permission.CAMERA"
@@ -24,7 +24,7 @@
     },
     "ios": {
       "bundleIdentifier": "dev.tapit.mobile",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "userInterfaceStyle": "automatic",
       "supportsTablet": true,
       "infoPlist": {

@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/tapit-0.1.1-android-arm64.apk"><b>Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/tapit-0.1.1-darwin-arm64.tar.gz"><b>Mac CLI for Apple silicon</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.1">All v0.1.1 downloads</a>
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/tapit-0.1.2-android-arm64.apk"><b>Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/tapit-0.1.2-darwin-arm64.tar.gz"><b>Mac CLI for Apple silicon</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2">All v0.1.2 downloads</a>
 </p>
 
 <p align="center">
@@ -46,13 +46,13 @@ Tapit uses a self-hosted relay. Your phone and computer authenticate each other 
 
 ## Get started on Android
 
-**v0.1.1** includes an Android ARM64 app, a Mac CLI for Apple silicon, and relay binaries for Linux AMD64, Linux ARM64 and macOS ARM64. See [platforms](docs/getting-started.md#platforms) for iOS source and Windows build coverage.
+**v0.1.2** includes an Android ARM64 app, a Mac CLI for Apple silicon, and relay binaries for Linux AMD64, Linux ARM64 and macOS ARM64. See [platforms](docs/getting-started.md#platforms) for iOS source and Windows build coverage.
 
 ### 1. Install the phone app and desktop CLI
 
 Install the APK above. If you used Tapit Preview, keep it installed while you pair the new app. Subsequent releases use the same app ID and signing key for in-place upgrades. [Check the signing fingerprint](SECURITY.md#android-releases).
 
-On your Mac, verify the CLI archive against [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/SHA256SUMS), extract it and run these commands inside the extracted directory.
+On your Mac, verify the CLI archive against [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/SHA256SUMS), extract it and run these commands inside the extracted directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS

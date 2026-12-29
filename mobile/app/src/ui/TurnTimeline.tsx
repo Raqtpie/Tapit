@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react'
+import { Component, memo, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AccessibilityInfo, ActivityIndicator, Animated, FlatList, StyleSheet, Text, View } from 'react-native'
 import { Syntax } from './CodeSpans'
 import { fileLanguage } from '../data/syntax'
@@ -12,7 +12,7 @@ import type { Client, Room } from '../data/client'
 import type { FileTarget } from '../data/replyFiles'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { UploadedImage } from './Attachments'
-import { activityRows, viewFiles, type ActivityRow, type ViewFile } from './turnActivity'
+import { activityRows, timelineIdentity, viewFiles, type ActivityRow, type ViewFile } from './turnActivity'
 
 export type ActivityContext = {
   c: Client; r: Room; choices: Map<string, boolean>
@@ -22,6 +22,24 @@ export type ActivityContext = {
 type Steps = { steps?: readonly TurnStep[] }
 type Props = Steps & { activity?: ActivityContext; phase?: TimelinePhase; reply?: Entry; onInspect?: () => void }
 type StepProps = TurnStep & { expanded: boolean; toggle: (id: string, open: boolean) => void }
+
+// A broken activity item must leave the answer and composer usable. Remount
+// on a new turn instead of retrying the same failing tree on every poll.
+class ActivityBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <ActivityUnavailable /> : this.props.children
+  }
+}
+
+function ActivityUnavailable() {
+  const t = useCopy()
+  const p = usePalette()
+  return <Text style={[u.note, { color: p.muted }]}>{t('timeline.unavailable')}</Text>
+}
 
 function StepIcon({ step, color }: { step: TurnStep; color: string }) {
   const p = usePalette()
@@ -256,7 +274,16 @@ function Timeline({ rows, phase, summary, onInspect, activity, identity }: Props
   )
 }
 
-export const TurnTimeline = memo(function TurnTimeline({ steps, phase, reply, onInspect, activity }: Props) {
+export const TurnTimeline = memo(function TurnTimeline(props: Props) {
+  const { activity, reply } = props
+  return (
+    <ActivityBoundary key={activity?.current ? activity.r.turn : reply?.step}>
+      <TimelineContent {...props} />
+    </ActivityBoundary>
+  )
+})
+
+function TimelineContent({ steps, phase, reply, onInspect, activity }: Props) {
   const t = useCopy()
   const rows = visibleSteps(steps, phase === 'running') ?? []
   const details = activityRows(rows, activity?.entries)
@@ -274,8 +301,7 @@ export const TurnTimeline = memo(function TurnTimeline({ steps, phase, reply, on
       </View>
     ) : null
   }
-  const identity = JSON.stringify([activity?.r.key, activity?.entries?.[0].process?.turn ?? reply?.process?.turn ??
-    (activity?.current ? activity.r.turn : reply?.step ?? rows[0]?.turn_id)])
+  const identity = timelineIdentity(activity, reply, rows[0])
   return (
     <Timeline
       key={identity}
@@ -287,7 +313,7 @@ export const TurnTimeline = memo(function TurnTimeline({ steps, phase, reply, on
       onInspect={onInspect}
     />
   )
-})
+}
 
 function Pulse({ color }: { color: string }) {
   const [pulse] = useState(() => new Animated.Value(0))

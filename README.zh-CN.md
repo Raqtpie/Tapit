@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/tapit-0.1.1-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/tapit-0.1.1-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.1">v0.1.1 全部文件</a>
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/tapit-0.1.2-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/tapit-0.1.2-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2">v0.1.2 全部文件</a>
 </p>
 
 <p align="center">
@@ -46,13 +46,13 @@ Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容�
 
 ## 在 Android 上开始使用
 
-**v0.1.1** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
+**v0.1.2** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
 
 ### 1. 安装手机和电脑客户端
 
 安装上方的 APK。首次从 Tapit Preview 切换时，两个应用可共存，请在正式版重新配对。以后安装同一签名的新版 APK 即可覆盖升级。[查看签名指纹及更新说明](SECURITY.md#android-releases)。
 
-在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.1/SHA256SUMS) 核对文件，解压后在包内运行
+在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.1.2/SHA256SUMS) 核对文件，解压后在包内运行
 
 ```sh
 shasum -a 256 -c SHA256SUMS

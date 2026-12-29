@@ -30,7 +30,7 @@ The official app is **Tapit**, application ID `io.github.raqtpie.tapit`. The SHA
 Check it with Android SDK Build Tools. The signing certificate identifies the publisher across updates. The file checksum in `SHA256SUMS` verifies a particular download.
 
 ```sh
-apksigner verify --verbose --print-certs tapit-0.1.1-android-arm64.apk
+apksigner verify --verbose --print-certs tapit-0.1.2-android-arm64.apk
 ```
 
 Use the published APK for in-place upgrades. Preview builds and independently signed builds have different installation identities. Keep the old installation until you have verified that the new app can connect. Revoke only the old device entry.

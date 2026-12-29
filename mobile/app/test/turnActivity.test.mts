@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../src/data/session.ts'
 import type { TurnStep } from '../src/data/telemetry.ts'
-import { projectActivity, activityRows, viewFiles } from '../src/ui/turnActivity.ts'
+import { projectActivity, activityRows, timelineIdentity, viewFiles } from '../src/ui/turnActivity.ts'
 import { replyFooters } from '../src/data/messageTime.ts'
 
 const user: Entry = { step: 0, role: 'user', text: 'check' }
@@ -17,6 +17,24 @@ function image(n: number, after = 's' + n): Entry {
 function step(n: number, tool='command'): TurnStep {
   return { step_id: 's' + n, sequence: n + 1, type: 'tool', status: 'completed', session_id: 's', turn_id: 't', tool }
 }
+
+test('tool steps before the first process entry keep their identity as the turn fills in', () => {
+  const r = { key: 'room', turn: 't' }
+  const { tail } = projectActivity([user], 'running', true)
+  const first = { ...step(1), status: 'running' as const }
+  assert.deepEqual(tail, [])
+  assert.equal(activityRows([first], tail).length, 1)
+  const key = timelineIdentity({ r, current: true, entries: tail }, undefined, first)
+  assert.equal(key, JSON.stringify(['room', 't']))
+  for (const entries of [undefined, [note], [image(1)]]) {
+    assert.equal(timelineIdentity({ r, current: true, entries }, undefined, first), key)
+  }
+  const next = { ...r, turn: 'next' }
+  assert.notEqual(timelineIdentity({ r: next, current: true, entries: [] }), key)
+  assert.equal(timelineIdentity({ r: next, current: false, entries: [] }, answer), key)
+  assert.equal(timelineIdentity({ r: next, current: false }, { ...answer, process: undefined }),
+    JSON.stringify(['room', answer.step]))
+})
 
 test('only public process rows fold into the same final answer without changing pagination', () => {
   const raw = [user, note, image(3), image(5), answer]

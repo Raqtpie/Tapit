@@ -470,6 +470,7 @@ export const en: Record<CopyKey, string> = {
   'timeline.repeated': '{action} × {count}',
   'timeline.openImage': 'View image {index} of {count}',
   'timeline.activity': 'Activity',
+  'timeline.unavailable': 'Activity is temporarily unavailable',
   'timeline.previousImage': 'Previous image',
   'timeline.nextImage': 'Next image',
   'timeline.commands': 'Ran {count} commands',

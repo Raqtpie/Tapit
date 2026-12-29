@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.2](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2) · 2026-12-29
+
+- Fixed an Android crash that could occur when opening or scrolling through an active Codex, Claude Code, or Antigravity conversation. Tool steps can now appear before the first progress message.
+- If the activity timeline fails to load, Tapit shows a short notice and keeps the conversation and message box available.
+
+### 中文
+
+- 修复了在 Android 上打开或滚动正在运行的 Codex、Claude Code 或 Antigravity 会话时可能出现的闪退。即使第一条进度消息尚未到达，也能正常显示工具步骤。
+- 如果过程记录无法显示，Tapit 会在原处给出简短提示，仍可查看对话和输入消息。
+
 ## [0.1.1](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.1) · 2026-12-29
 
 - Tap the status line above a finished reply to review progress, tool activity and screenshots. Related images open in a swipeable gallery. Command groups indicate when only a summary or status reached the phone.

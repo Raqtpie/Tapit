@@ -463,6 +463,7 @@ export const zh = {
   'timeline.repeated': '{action} × {count}',
   'timeline.openImage': '查看图像 {index} / {count}',
   'timeline.activity': '过程记录',
+  'timeline.unavailable': '暂时无法显示过程记录',
   'timeline.previousImage': '上一张',
   'timeline.nextImage': '下一张',
   'timeline.commands': '已运行 {count} 条命令',
