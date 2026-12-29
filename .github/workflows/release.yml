@@ -201,7 +201,9 @@ jobs:
   bundle:
     needs: [prepare, mac, linux, android, sign]
     if: >-
-      !cancelled() && !failure() &&
+      !cancelled() && needs.prepare.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.android.result == 'success' &&
       (github.event_name == 'workflow_dispatch' || needs.sign.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
