@@ -362,6 +362,67 @@ func TestIndexedChildUsesLiveParentWithoutGrantingInputOrReplacingRejectedRows(t
 	}
 }
 
+func TestClaudeRootListRechecksAmbiguousHeartbeats(t *testing.T) {
+	for _, scenario := range []string{"new", "incomplete-self", "older-list", "independent", "timeout"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newHistoryFixture(t)
+				b, parent := f.b, f.v
+				child := session.Info{ID: otherID, Project: parent.Project, Title: "btw: sample"}
+				parent.CatalogV2, parent.ChildCatalog = true, true
+				parent.Rows = []session.Info{*parent.Self}
+				parent.SideChats, parent.ChildChats = []desktopEdge{}, []desktopEdge{}
+				b.dispatch("/poll", parent)
+				b.dispatch("/index", parent)
+				full := parent
+				full.Rows = append(full.Rows, child)
+				full.SideChats = []desktopEdge{{ID: otherID, Parent: parent.ID}}
+				self := event{ID: child.ID, SID: "new", Project: child.Project, Self: &child, CatalogV2: true, ChildCatalog: true,
+					Rows: []session.Info{child, *parent.Self}, SideChats: []desktopEdge{}, ChildChats: []desktopEdge{}}
+				if scenario == "incomplete-self" || scenario == "older-list" {
+					b.dispatch("/index", full)
+				}
+				b.dispatch("/poll", self)
+				if scenario == "older-list" {
+					b.dispatch("/index", parent)
+				} else {
+					b.dispatch("/index", self)
+				}
+				start := time.Now()
+				rows := make(chan []session.Info, 1)
+				go func() {
+					list, _ := b.List(t.Context(), session.List{Agent: "cc"})
+					rows <- list.Sessions
+				}()
+				synctest.Wait()
+				if len(rows) > 0 {
+					t.Fatal("provisional root was published before verification")
+				}
+				if r, ok := b.dispatch("/poll", parent).(map[string]any); !ok || r["refresh"] != true {
+					t.Fatal("did not ask the independent engine to refresh")
+				}
+				if scenario == "independent" {
+					full.SideChats = []desktopEdge{}
+				}
+				if scenario != "timeout" {
+					b.dispatch("/index", full)
+				}
+				got := <-rows
+				if scenario == "independent" || scenario == "timeout" {
+					if len(got) != 2 || (got[1].ID != otherID && got[0].ID != otherID) {
+						t.Fatal("hid an unverified chat because of its title")
+					}
+				} else if len(got) != 1 || got[0].ID != chatID {
+					t.Fatal("exposed a side chat", got)
+				}
+				if elapsed := time.Since(start); elapsed > time.Second || scenario != "timeout" && elapsed != 0 {
+					t.Fatalf("unnecessary list delay %v", elapsed)
+				}
+			})
+		})
+	}
+}
+
 func TestChatGroupingRequiresBothRowsAndProject(t *testing.T) {
 	f := newHistoryFixture(t)
 	b := f.b

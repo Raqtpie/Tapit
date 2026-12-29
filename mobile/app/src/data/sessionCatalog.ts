@@ -322,23 +322,27 @@ export class SessionCatalog {
     if (result.verify) result = await this.collect(agent, current)
     if (result && current()) return result.group
   }
-  // The drawer can show AGY while a different provider's chat stays live.
+  // The drawer may show a different provider while a chat stays live.
   // Refresh only its listing, without resetting the active transcript.
-  async refreshAGY(room: Room, visible: () => boolean) {
-    const agent = this.group('agy')
+  async refreshVisibleGroup(name: 'agy' | 'cc', room: Room | undefined, visible: () => boolean) {
+    const agent = this.group(name)
     // A full walk already covers this agent. Do not race its uncommitted
     // pages or let an older snapshot replace a newer drawer offer.
     if (this.loading !== undefined || !agent || !listable(agent) ||
         !this.client.online || !this.ctx.connection.foreground) return
     const epoch = this.ctx.connection.generation, ticket = this.catalogRequest
-    const created = this.creationVersion, version = room.version
+    const created = this.creationVersion, version = room?.version
     const current = () => epoch === this.ctx.connection.generation && ticket === this.catalogRequest &&
       created === this.creationVersion
-    const showing = () => current() && visible() && this.client.active === room && room.version === version &&
-      !room.action && !this.ctx.management.menu && this.group('agy') === agent
+    const showing = () => current() && visible() && this.client.active === room && room?.version === version &&
+      !room?.action && !this.ctx.management.menu && this.group(name) === agent
     if (!showing()) return
     const fresh = await this.verifiedGroup(agent, showing)
     if (!fresh || !showing()) return
+    // A background refresh must not evict an open chat that just moved
+    // under its parent, or replace a draft's project-specific model menu.
+    if (name === 'cc' && (fresh.partial || room?.agent === name &&
+        (!room.id || !fresh.sessions.some(row => row.id === room.id && row.project === room.project)))) return
     const groups = this.client.groups.map(g => g === agent ? fresh : g)
     await this.publish(groups, new Set(), current, fresh)
   }

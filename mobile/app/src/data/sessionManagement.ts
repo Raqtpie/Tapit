@@ -23,25 +23,33 @@ export function validNewTitle(title: string, previous: string) {
 export class SessionManagement {
   menu?: SessionMenu
   private readonly ctx: ClientRuntime
-  private agyDrawer?: { room: Room; busy: boolean; last: number }
+  private drawer?: { room: Room; agent: 'agy' | 'cc'; busy: boolean; last: number }
   constructor(ctx: ClientRuntime) { this.ctx = ctx }
+  watchSessions() {
+    // Going back to the list invalidates lastList. A fresh connection
+    // already walked it, so don't immediately repeat that read.
+    if (this.ctx.client.active || Date.now() - this.ctx.connection.lastList < 1000) return
+    let visible = true
+    void this.ctx.catalog.refreshVisibleGroup('cc', undefined, () => visible)
+    return () => { visible = false }
+  }
   watchDrawer(r: Room, selected: string) {
-    if (selected !== 'agy') {
+    if (selected !== 'agy' && selected !== 'cc') {
       if (selected === r.agent) void this.refreshDrawer(r)
       return
     }
-    const drawer = this.agyDrawer = { room: r, busy: false, last: -Infinity }
+    const drawer = this.drawer = { room: r, agent: selected, busy: false, last: -Infinity }
     void this.refreshProjects()
     return () => {
-      if (this.agyDrawer === drawer) this.agyDrawer = undefined
+      if (this.drawer === drawer) this.drawer = undefined
     }
   }
   async refreshProjects() {
-    const d = this.agyDrawer
+    const d = this.drawer
     if (!d || d.busy || Date.now() - d.last < 9000) return
     d.busy = true
     try {
-      await this.ctx.catalog.refreshAGY(d.room, () => this.agyDrawer === d)
+      await this.ctx.catalog.refreshVisibleGroup(d.agent, d.room, () => this.drawer === d)
     } finally {
       d.busy = false
       d.last = Date.now()

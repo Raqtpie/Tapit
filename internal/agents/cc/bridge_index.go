@@ -172,6 +172,13 @@ func (b *bridge) indexChats(rows []session.Info, sides, children []desktopEdge) 
 		}
 		if old.kind == "child" && children == nil || old.kind == "side" && sides == nil {
 			add(id, old.parent, old.kind)
+		} else if project := b.index[id].Project; project != "" && projects[old.parent] == project {
+			// get_session(self) can omit the link. An earlier list can also
+			// omit a still-live chat retained by replace. Ask another Mod
+			// before publishing it as a root, without reviving the old grant.
+			if _, listed := projects[id]; !listed || id == rows[0].ID {
+				b.recheckRoot(id)
+			}
 		}
 	}
 	if len(links) == 0 {

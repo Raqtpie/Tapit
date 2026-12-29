@@ -133,6 +133,7 @@ type engine struct {
 	canPanel      bool
 	catalogV2     bool
 	childCatalog  bool
+	refreshIndex  bool
 	canCommands   bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
@@ -177,6 +178,7 @@ type bridge struct {
 	dormant    map[string]string
 	lastHints  []byte
 	initial    initialIndex
+	rootCheck  catalogCheck
 	cli        cliPool
 	cfg        settings
 	mu         sync.Mutex
@@ -282,6 +284,7 @@ func (b *bridge) handle(op string, v event) any {
 		}
 		b.replace(v.Rows)
 		b.indexChats(v.Rows, v.SideChats, v.ChildChats)
+		b.observeRoots(v)
 		clear(b.dormant)
 		return struct{}{}
 	}
@@ -289,6 +292,7 @@ func (b *bridge) handle(op string, v event) any {
 		if b.cfg.DiscoverProjects && (v.Path != "" || co.pid != 0) && !b.matchDesktopPoll(v) {
 			return map[string]bool{"refresh": true}
 		}
+		unlisted := b.index[v.ID].ID == "" && !b.indexed.IsZero()
 		e = b.bindEngine(*v.Self, v.SID)
 		if e == nil {
 			return nil
@@ -310,6 +314,9 @@ func (b *bridge) handle(op string, v event) any {
 		e.canPanel = v.CanPanel
 		e.catalogV2 = v.CatalogV2 && !isCLI(v.ID)
 		e.childCatalog = e.catalogV2 && v.ChildCatalog
+		if unlisted && e.childCatalog && b.created[v.ID] == "" {
+			b.recheckRoot(v.ID)
+		}
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {
@@ -377,7 +384,8 @@ func (b *bridge) handle(op string, v event) any {
 		if out := b.pollCommand(e, v); out != nil {
 			return out
 		}
-		out := map[string]any{"refresh": time.Since(b.indexed) > 12*time.Second}
+		out := map[string]any{"refresh": e.refreshIndex || time.Since(b.indexed) > 12*time.Second}
+		e.refreshIndex = false
 		if e.canPromptSuggestion {
 			out["promptEpoch"] = e.startEpoch
 		}
