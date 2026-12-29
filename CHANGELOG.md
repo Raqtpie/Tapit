@@ -1,28 +1,26 @@
 # Changelog
 
-## 0.2.0 · Unreleased
+## [0.2.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.2.0) · 2026-12-29
 
-- Open the right drawer for a conversation summary. Side chats, child sessions, agents and forks have separate sections. Supported chats open on their own thread, with separate drafts. The title still opens chat details.
-- Review associated worktrees, Git branches, pull requests, sources, tasks and files when the desktop makes them available.
-- Type / or ／ to search shortcuts and supported host commands above the keyboard. Review arguments before running a command or choose to keep a path as plain text.
-- Show a draft hint only when Codex or Claude delivers an existing suggestion for the current turn. Tapit does not ask a model to generate one.
-- Use the + menu in a new chat to start an isolated worktree from a local branch. Tapit checks the starting commit and target directory before sending your first message.
-- Refresh the Antigravity project list when the drawer opens. Project discovery includes authorized folders with no conversation history.
-- On Mac, updating the managed Codex worker no longer restarts Codex Desktop in the background. Choose when to quit Desktop and run the manual restart.
-- Improved large offline HTML previews on Android, shared the WebKit resource filter across iOS previews and reduced timeline redraws while text streams.
-- Open a reply file without saving a separate copy. Android can open an APK in the system installer for confirmation. iOS offers Quick Look for supported files.
+- Open the right drawer for a conversation summary. Find side chats, child sessions, agents, forks, worktrees, pull requests and files in one place. Each supported chat keeps its own draft.
+- Type `/` or `／` to search shortcuts and commands above the keyboard. Review arguments before running a command, or keep a path as plain text.
+- Start a new chat in an isolated Git worktree from the **+** menu. Choose a local branch and review the starting commit and destination before sending the first message.
+- Tap **Fill** to use a draft suggestion from Codex or Claude. Tapit only shows suggestions the desktop has already provided for the current turn.
+- Open files directly from replies. Android can hand APKs to the system installer for confirmation. On iOS, preview supported files with Quick Look.
+- Antigravity now refreshes the project list when you open the sidebar, including authorized folders that have no chats yet.
+- On Mac, you choose when to restart Codex Desktop after a worker update. Tapit no longer closes it in the background.
+- Reduced redraws while replies stream in, improved large offline HTML previews on Android and made offline resource filtering consistent across iOS previews.
 
 ### 中文
 
-- 从右侧抽屉查看摘要，侧边会话、子会话、子智能体和聊天分支分别展示。可对话的目标有独立的消息和草稿。点标题仍可打开详情。
-- 查看桌面提供的工作树、Git 分支、PR、来源、任务和交付文件。
-- 输入 / 或 ／ 在键盘上方搜索快捷操作和受支持的宿主命令。支持填写参数、确认执行，也能把路径作为普通文字保留。
-- 仅在收到 Codex 或 Claude 当前回合的原生输入建议时显示灰字，点「填入」可编辑。Tapit 不主动请求模型生成建议。
-- 新对话中可从「＋」菜单开启独立工作树并选择起始分支。发送首条消息前核对提交与目录。
-- 打开侧栏时更新 Antigravity 项目。在自动发现模式下，没有历史会话的授权项目也可显示。
-- Mac 不再为更新托管的 Codex Worker 自动重启桌面应用。用户自行选择退出桌面和执行手动重启的时机。
-- 改进 Android 大体积离线 HTML 预览，修正并复用 iOS 离线拦截规则，减少流式输出时历史时间线的重复渲染。
-- 回复中的文件可以直接打开，也可单独保存。Android 支持打开 APK 并在系统安装界面确认，iOS 支持用快速查看预览兼容文件。
+- 打开右侧抽屉即可查看会话摘要，集中查找侧边会话、子会话、子智能体、分支、工作树、PR 和文件。支持对话的会话各自保留草稿。
+- 输入 `/` 或 `／`，在键盘上方搜索快捷操作和桌面端支持的命令。执行前可核对参数，也可以把路径作为普通文字发送。
+- 新建会话时，点「＋」可从本地分支创建独立的 Git 工作树。发送首条消息前可核对起始提交和目标目录。
+- Codex 或 Claude 为当前回合提供输入建议时，点「填入」即可编辑。Tapit 只显示桌面端已有的建议。
+- 回复中的文件可以直接打开。Android 可将 APK 交给系统安装器确认，iOS 可用「快速查看」预览支持的文件。
+- 打开侧栏时自动刷新 Antigravity 项目列表，已授权但还没有会话的文件夹也会显示。
+- Mac 上更新 Codex Worker 后，由你决定何时重启 Codex Desktop。Tapit 不再在后台自动关闭它。
+- 减少流式回复时的界面重绘，改善 Android 上的大型离线 HTML 预览，并统一 iOS 各预览页面的离线资源过滤规则。
 
 ## [0.1.2](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2) · 2026-12-29
 

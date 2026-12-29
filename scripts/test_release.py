@@ -1,6 +1,7 @@
 """Exercise the local-to-cloud handoff without a GitHub account or signing key."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import tarfile
@@ -51,6 +52,17 @@ class ReleaseTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REF="refs/tags/v0.1.2"), self.assertRaises(SystemExit):
             release.publish(TAG)
         release.gh.assert_not_called()
+
+    def test_only_complete_public_releases_can_skip_a_duplicate_tag_event(self):
+        names = [*release.artifacts(TAG[1:], True), MAC, "SHA256SUMS"]
+        data = {"isDraft": False, "isPrerelease": False,
+                "assets": [{"name": n, "state": "uploaded", "size": 1} for n in names]}
+        release.gh.return_value = json.dumps(data)
+        release.verify_published(TAG)
+        for change in ({"isDraft": True}, {"isPrerelease": True}, {"assets": data["assets"][:-1]}):
+            release.gh.return_value = json.dumps({**data, **change})
+            with self.assertRaises(SystemExit):
+                release.verify_published(TAG)
 
     def test_wrong_commit_cannot_upload(self):
         release.gh.return_value = "b" * 40

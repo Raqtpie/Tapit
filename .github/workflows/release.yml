@@ -30,6 +30,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       certificate: ${{ steps.meta.outputs.certificate }}
+      published: ${{ steps.meta.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
 
   relays:
     needs: prepare
+    if: needs.prepare.outputs.published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -85,6 +87,7 @@ jobs:
 
   android:
     needs: prepare
+    if: needs.prepare.outputs.published != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
