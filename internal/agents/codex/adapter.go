@@ -400,6 +400,9 @@ func (c *client) Capabilities() []string {
 	caps = append(caps, "session.step", "session.context", "session.changes", "session.panel", "session.prompt-suggestion")
 	if c.management {
 		caps = append(caps, "session.commands")
+		if c.cfg.Create {
+			caps = append(caps, "session.commands.side")
+		}
 	}
 	if c.cfg.Create && c.cfg.worktreeDir != "" {
 		caps = append(caps, "session.worktree")

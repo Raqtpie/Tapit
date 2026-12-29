@@ -211,3 +211,51 @@ func TestPanelWorktreeMetadataOnlyForKnownRoots(t *testing.T) {
 		t.Fatal("redacted copy names exposed")
 	}
 }
+
+func TestBtwUsesParentPanelWithoutLosingTheAuthorizedTarget(t *testing.T) {
+	f := newHistoryFixture(t)
+	b := f.b
+	b.cfg.Projects[0].Path = "/work/lab"
+	f.v.CanPanel, f.v.CatalogV2 = true, true
+	b.handle("/poll", f.v)
+	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: f.v.Project, Title: "Side"}}
+	f.v.SideChats = []desktopSide{{ID: otherID, Parent: chatID}}
+	list := func(want int) {
+		t.Helper()
+		if b.handle("/index", f.v) == nil {
+			t.Fatal("missing index")
+		}
+		out, err := b.List(t.Context(), session.List{Agent: "cc"})
+		if err != nil || len(out.Sessions) != want || out.Sessions[0].ID != chatID || b.index[otherID].Project != f.v.Project {
+			t.Fatalf("wrong root list %+v %v", out.Sessions, err)
+		}
+	}
+	list(1)
+	snapshot := f.v.SideChats
+	f.v.SideChats = nil
+	list(1)
+	f.v.SideChats = snapshot
+	side := panelRelation{desktopCatalogRow: desktopCatalogRow{ID: otherID, CWD: "/work/lab"}, Kind: "side", Parent: chatID}
+	p := emptyPanel(false)
+	p.relations(b, []panelRelation{side})
+	if len(p.Items) != 1 || !p.Items[0].CanOpen || p.Items[0].CanSend || p.Items[0].Status != "notLoaded" || len(b.opening) != 0 {
+		t.Fatal("listing should not wake or grant write", p.Items)
+	}
+	if b.bindEngine(b.index[otherID], "child") == nil {
+		t.Fatal("failed to bind")
+	}
+	p = emptyPanel(false)
+	p.relations(b, []panelRelation{side})
+	if len(p.Items) != 1 || !p.Items[0].CanSend || p.Items[0].SessionID != otherID {
+		t.Fatal(p.Items)
+	}
+	f.v.CatalogV2 = false
+	b.handle("/poll", f.v)
+	list(2)
+	f.v.CatalogV2 = true
+	b.handle("/poll", f.v)
+	f.v.SideChats = append(f.v.SideChats, desktopSide{ID: chatID, Parent: otherID})
+	list(2)
+	f.v.SideChats = []desktopSide{}
+	list(2)
+}

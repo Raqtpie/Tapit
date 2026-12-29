@@ -373,3 +373,73 @@ for (const ok of [true, false]) {
     assert.equal(writes().length, 1)
   })
 }
+
+const btw = { id: 'side-offer', name: 'btw', args: true, source: 'builtin' }
+const sideRow = { id: 'item', kind: 'side', title: 'Side', project: 'p', session_id: 'side', can_open: true, can_send: true }
+
+test('a running Codex parent offers only /btw and follows the independently verified receipt', async ctx => {
+  const { c, r, svc, hooks, draft, calls, writes } = await fixture(ctx)
+  c.groups[0].capabilities.push('session.commands.side', 'session.panel')
+  r.phase = 'running'
+  const currentTurn = r.turn
+  hooks['session.commands.read'] = () => catalog([compact, btw, review])
+  hooks['session.command'] = () => receipt({ id: btw.id, side_session_id: 'side' })
+  hooks['session.panel.read'] = () => frame('session.panel', { ...target, items: [sideRow] })
+  draft('/btw')
+  const list = await svc.discover(r)
+  assert.deepEqual(list?.items, [btw])
+  assert.equal(calls.at(-1)?.body.include_side_chat, true)
+  assert.equal(svc.prepare(r, list!.items[0]), undefined)
+  assert.equal(r.draft, '/btw ')
+  draft('/btw separate question')
+  const reviewSide = svc.prepare(r, list!.items[0])
+  assert.ok(reviewSide)
+  assert.equal((await svc.confirm(r, reviewSide)).state, 'done')
+  await flush()
+  assert.equal(c.active?.id, 'side')
+  assert.equal(r.phase, 'running')
+  assert.equal(r.turn, currentTurn)
+  assert.equal(r.draft, '')
+  assert.deepEqual(writes().map(row => row.body), [
+    { ...target, id: btw.id, args: 'separate question', confirmed: true, side_chat: true },
+  ])
+})
+
+test('the new Codex ID alone is not an authorization to enter a side chat', async ctx => {
+  const { c, r, svc, hooks, draft, calls } = await fixture(ctx)
+  c.groups[0].capabilities.push('session.commands.side', 'session.panel')
+  hooks['session.commands.read'] = () => catalog([btw])
+  hooks['session.command'] = () => receipt({ id: btw.id, side_session_id: 'unexpected' })
+  hooks['session.panel.read'] = () => frame('session.panel', { ...target, items: [sideRow] })
+  draft('/btw question')
+  const list = await svc.discover(r)
+  const confirm = svc.prepare(r, list!.items[0])
+  assert.equal((await svc.confirm(r, confirm!)).state, 'done')
+  assert.equal(c.active, r)
+  assert.ok(!calls.some(x => x.body.session_id === 'unexpected'))
+})
+
+test('Claude /btw can draft in an existing chat without a native command or a send', async ctx => {
+  const { c, r, svc, hooks, draft, writes } = await fixture(ctx, 'cc')
+  c.groups[0].capabilities.push('session.panel')
+  hooks['session.panel.read'] = () => frame('session.panel', { ...target, items: [sideRow] })
+  r.phase = 'running'
+  draft('/btw keep this')
+  assert.deepEqual(localCommands(c, r, '/btw', 'keep this').map(x => x[2]), ['side'])
+  await c.panel.read(r)
+  const item = c.panel.snapshot(r)!.panel!.items[0]
+  assert.equal(svc.chooseSide(r, { ...item }, r.draft), false)
+  assert.equal(svc.chooseSide(r, item, '/btw stale'), false)
+  assert.equal(svc.chooseSide(r, item, r.draft), true)
+  await flush()
+  assert.equal(c.active?.id, 'side')
+  assert.equal(c.active?.draft, 'keep this')
+  assert.equal(r.draft, '')
+  c.back()
+  await flush()
+  draft('/btw another question')
+  await c.panel.read(r)
+  assert.equal(svc.chooseSide(r, c.panel.snapshot(r)!.panel!.items[0], r.draft), false)
+  assert.equal(c.active, r)
+  assert.deepEqual(writes(), [])
+})

@@ -199,6 +199,12 @@ func (p *panelBuilder) relations(b *bridge, rows []panelRelation) {
 				row.CanSend = managementIdle(target) && target.job == nil
 				row.SessionID, row.Project = id, info.Project
 			}
+		} else if target == nil && r.Kind == "side" && !r.Detached && b.sideChats[id] == p.SessionID && b.groupedSide(id) {
+			// An explicit tap can wake an independently indexed chat. No
+			// input capability until its own live Mod has verified the target.
+			row.Status = "notLoaded"
+			row.CanOpen = true
+			row.SessionID, row.Project = id, info.Project
 		}
 		p.add(id, row)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"tapit/internal/display"
+	"tapit/protocol/message"
 	"tapit/protocol/session"
 )
 
@@ -34,7 +35,7 @@ func (s slashSkill) projectSkill(p project) (os.FileInfo, bool) {
 	// Exclude names which could be mistaken for local shortcuts, host
 	// management, permission controls or shell operations.
 	switch strings.ToLower(s.Name) {
-	case "model", "effort", "sessions", "details", "compact", "review", "login", "logout", "credentials", "auth",
+	case "btw", "model", "effort", "sessions", "details", "compact", "review", "login", "logout", "credentials", "auth",
 		"approve", "approval", "approvals", "permissions", "permission", "settings", "config", "plugin", "plugins", "mcp",
 		"new", "open", "side", "fork", "resume", "rename", "delete", "archive", "shell", "terminal", "exec", "bash":
 		return nil, false
@@ -55,14 +56,20 @@ func (s slashSkill) projectSkill(p project) (os.FileInfo, bool) {
 func (c *client) slashCommands(ctx context.Context, target inputTarget, nonce string, reload bool) ([]slashCommand, bool) {
 	p := target.project
 	handle := func(name string, revision any) string {
-		raw, _ := json.Marshal([]any{nonce, p.ID, p.Dir, p.Native, target.id, target.turnID, name, revision})
+		raw, _ := json.Marshal([]any{nonce, p.ID, p.Dir, p.Native, target.id, target.turnID, target.status, name, revision})
 		return stepKey(string(raw))
 	}
 	items := []slashCommand{
 		{Command: session.Command{ID: handle("compact", nil), Name: "compact", Source: "builtin", Description: "压缩当前会话的上下文"}},
 		{Command: session.Command{ID: handle("review", nil), Name: "review", Source: "builtin", Description: "审查未提交的更改，或按填写的说明审查", Args: true}},
 	}
-	if p.general() {
+	if target.status == "inProgress" {
+		items = nil
+	}
+	if target.side {
+		items = append(items, slashCommand{Command: session.Command{ID: handle("btw", nil), Name: "btw", Description: "在独立侧边会话中提问，保留主会话上下文", Source: "builtin", Args: true}})
+	}
+	if p.general() || target.status == "inProgress" {
 		return items, false
 	}
 	var result struct {
@@ -123,8 +130,8 @@ func (c *client) slashCommands(ctx context.Context, target inputTarget, nonce st
 
 // Discovery may take time. Validate membership, idle state and the latest
 // turn again after scanning and immediately before returning or dispatching.
-func (c *client) commandMenu(ctx context.Context, id, projectID string, reload bool) (inputTarget, []slashCommand, bool, error) {
-	target, err := c.idleInput(ctx, id, projectID)
+func (c *client) commandMenu(ctx context.Context, id, projectID string, reload, includeSide bool) (inputTarget, []slashCommand, bool, error) {
+	target, err := c.commandTarget(ctx, id, projectID, includeSide)
 	if err != nil {
 		return inputTarget{}, nil, false, err
 	}
@@ -142,7 +149,7 @@ func (c *client) commandMenu(ctx context.Context, id, projectID string, reload b
 		return inputTarget{}, nil, false, errUnavailable
 	}
 	items, partial := c.slashCommands(ctx, target, nonce, reload)
-	now, err := c.idleInput(ctx, id, projectID)
+	now, err := c.commandTarget(ctx, id, projectID, includeSide)
 	if err != nil || !now.same(target) {
 		return inputTarget{}, nil, false, errUnavailable
 	}
@@ -160,7 +167,7 @@ func (c *client) Commands(ctx context.Context, q session.CommandsRead) (session.
 		return zero, err
 	}
 	defer unlock()
-	_, items, partial, err := c.commandMenu(ctx, id, q.Project, false)
+	_, items, partial, err := c.commandMenu(ctx, id, q.Project, false, q.IncludeSideChat)
 	if err != nil {
 		return zero, err
 	}
@@ -182,17 +189,25 @@ func (c *client) RunCommand(ctx context.Context, q session.RunCommand) (session.
 		return zero, err
 	}
 	defer unlock()
-	target, items, _, err := c.commandMenu(ctx, id, q.Project, true)
+	target, items, _, err := c.commandMenu(ctx, id, q.Project, true, q.SideChat)
 	if err != nil {
 		return zero, err
 	}
 	for _, cmd := range items {
-		if cmd.ID == q.ID && (q.Args == "" || cmd.Args) {
+		side := cmd.Source == "builtin" && cmd.Name == "btw"
+		if cmd.ID == q.ID && side == q.SideChat && (q.Args == "" || cmd.Args) {
 			// Consume before dispatch. Even if the host reply is lost and
 			// no new turn is visible yet, a retry cannot reuse this menu.
 			c.mu.Lock()
 			delete(c.commandNonces, id)
 			c.mu.Unlock()
+			if side {
+				child, err := c.askSide(ctx, target, q.Args)
+				if err != nil {
+					return zero, err
+				}
+				return session.CommandResult{SessionID: q.SessionID, Project: q.Project, ID: q.ID, SideSessionID: child}, nil
+			}
 			if err := c.dispatchSlash(ctx, target, cmd, q.Args); err != nil {
 				return zero, err
 			}
@@ -255,4 +270,30 @@ func (c *client) dispatchSlash(ctx context.Context, target inputTarget, cmd slas
 		s.syncTurn(result.Turn)
 	}
 	return nil
+}
+
+// Create an attached chat, never a regular fork. The native receipt must
+// identify the correct owner and project. Send independently verifies its
+// indexed relationship and direct input support before the first turn.
+func (c *client) askSide(ctx context.Context, target inputTarget, text string) (string, error) {
+	if !target.side || !c.cfg.Create || strings.TrimSpace(text) == "" || ctx.Err() != nil {
+		return "", errUnavailable
+	}
+	var reply threadResult
+	params := object{"threadId": target.id, "attachToSource": true, "excludeTurns": true}
+	if err := c.call(ctx, "thread/fork", params, &reply); err != nil {
+		return "", err
+	}
+	row := reply.Thread
+	p := target.project
+	p.relation = &threadRelation{kind: "side", id: row.ID, owner: target.id, projectID: p.Native}
+	if !p.matches(row) || row.ForkedFromID != "" && row.ForkedFromID != target.id ||
+		c.rememberRelation(p).relation == nil {
+		return "", errUnavailable
+	}
+	child := prefix + row.ID
+	if err := c.Send(ctx, message.Send{SessionID: child, Text: text}); err != nil {
+		return "", err
+	}
+	return child, nil
 }

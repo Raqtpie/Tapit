@@ -1,5 +1,5 @@
 import { cfg, sessionState } from './state.mjs'
-import { bound, host, localID, same, spareRoot } from './binding.mjs'
+import { attachedSide, bound, desktopParent, host, localID, same, spareRoot } from './binding.mjs'
 import { localTarget } from './telemetry.mjs'
 import { turnCards } from './progress.mjs'
 
@@ -30,14 +30,6 @@ function panelLabel(s) {
   return s.trim()||undefined
 }
 
-// Resolve only an explicit direct relationship. A title, nested sidebar
-// position, or a sibling with the same cwd does not establish one.
-function panelParent(row) {
-  const a=row?.parentSessionId,b=row?.sideChat?.parentSessionId
-  if(a&&b&&a!==b)return
-  const id=a||b
-  if(typeof id==='string'&&localID.test(id)&&id!==row?.sessionId)return id
-}
 async function panelRelations($,self,report) {
   const response=await host($,'list_sessions',{include_archived:false,limit:2000})
   const rows=Array.isArray(response)?response:response?.sessions
@@ -48,18 +40,18 @@ async function panelRelations($,self,report) {
     const id=row?.sessionId
     if(typeof id==='string'&&localID.test(id))byId.set(id,byId.has(id)?null:row)
   }
-  const parent=panelParent(self)
+  const parent=desktopParent(self)
   if(byId.get(self.sessionId)===null)throw Error('Ambiguous owner')
   if(parent&&!byId.get(parent))report.incomplete=true
   for(const [id,row] of byId){
     if(id===self.sessionId||!row)continue
-    const child=panelParent(row)===self.sessionId
+    const child=desktopParent(row)===self.sessionId
     if(child===(id===parent))continue
     if(row.isRemote||row.isArchived||typeof row.cwd!=='string'||!row.cwd.startsWith('/')||
        row.cwd.length>4096||spareRoot(row.cwd)||row.worktreePath&&row.worktreePath!==row.cwd||
        row.originCwd!=null&&(typeof row.originCwd!=='string'||row.originCwd.length>4096)||
        row.cliSessionId!=null&&(typeof row.cliSessionId!=='string'||row.cliSessionId.length>256))continue
-    const side=child&&(row.sideChat===true||!!row.sideChat&&typeof row.sideChat==='object'&&!Array.isArray(row.sideChat))
+    const side=child&&attachedSide(row)
     if(report.relations.length>=128){report.incomplete=true;break}
     report.relations.push({id,cwd:row.cwd,originCwd:row.originCwd,worktreePath:row.worktreePath,
       sid:row.cliSessionId,kind:child?(side?'side':'child'):'parent',

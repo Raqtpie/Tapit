@@ -3781,7 +3781,7 @@ test('completed visual is paged at the tool row, independently of the wrap-up an
 
 test('Desktop delete binds one phone confirmation to the matching plug-in request only', async () => {
  const tool='mcp__ccd_session_mgmt__delete_session'
- for(const mode of ['confirmed','schema','denied','no-arm','expired','prior','foreign','mismatch','extra','cleanup','repeated','partial','not-deleted','missing-pre','wrong-call','rebound','missing-agent']){
+ for(const mode of ['confirmed','schema','excludes-self','last-other','denied','no-arm','expired','prior','foreign','mismatch','extra','cleanup','repeated','partial','not-deleted','missing-pre','wrong-call','rebound','missing-agent']){
   const f=await settingsFixture({userPlugin:true,writeRoot:undefined})
   const {api,actual,calls,state,hooks}=f
   actual.isRunning=false
@@ -3793,6 +3793,8 @@ test('Desktop delete binds one phone confirmation to the matching plug-in reques
    {...t,inputSchema:{properties:{session_ids:{}},required:['session_ids']}}:t)
   api.tool.check=async x=>x.tool===tool?{decision:mode==='denied'?'deny':'ask'}:{decision:'allow'}
   api.mcp.call=async(group,name,input)=>{
+    if(name==='list_sessions'&&mode==='excludes-self')return {structuredContent:deleted?[]:[other]}
+    if(name==='list_sessions'&&mode==='last-other')return deleted?{content:[{type:'text',text:'No other sessions found.'}]}:{structuredContent:[other]}
     if(name==='list_sessions')return {structuredContent:deleted?{sessions:[actual],hasMore:mode==='partial'}:[actual,other]}
     if(name==='get_session'&&input.session_id===childID)return {structuredContent:other}
     assert.notEqual(name,'delete_session')
@@ -3837,10 +3839,10 @@ test('Desktop delete binds one phone confirmation to the matching plug-in reques
   assert.equal(offer?.confirmedDelete===true,!unavailable,mode)
   const reply=await f.send({op:'manage',management:{action:'delete',confirmed:true,project:'p',session_id:childID}})
   assert.equal(writes,unavailable||mode==='no-arm'||mode==='missing-agent'?0:1,mode)
-  const expected=['confirmed','schema','repeated','partial','not-deleted'].includes(mode)
+  const expected=['confirmed','schema','excludes-self','last-other','repeated','partial','not-deleted'].includes(mode)
   assert.equal(confirmed,expected||mode==='expired'?1:0,mode)
   assert.equal(allowed,expected?1:0,mode)
-  assert.equal(reply.ok,['confirmed','schema','repeated'].includes(mode),mode)
+  assert.equal(reply.ok,['confirmed','schema','excludes-self','last-other','repeated'].includes(mode),mode)
  }
 })
 

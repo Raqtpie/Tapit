@@ -9,11 +9,8 @@ export const sections = {
   code: ['worktree', 'branch', 'pr'],
   sources: ['source', 'skill', 'terminal', 'environment'],
 } as const satisfies Record<string, readonly PanelKind[]>
-export const sectionLabels = {
-  overview: 'panel.overview', chats: 'panel.chats', code: 'panel.code', sources: 'panel.sources',
-} as const
-export type Section = keyof typeof sections
-export function panelTabs(groups: ReadonlyMap<PanelKind, PanelItem[]>, hasChanges: boolean) {
+type Section = keyof typeof sections
+export function panelSections(groups: ReadonlyMap<PanelKind, PanelItem[]>, hasChanges: boolean) {
   return (Object.keys(sections) as Section[]).filter(key =>
     key === 'overview' || (key === 'code' && hasChanges) || sections[key].some(kind => groups.has(kind)))
 }

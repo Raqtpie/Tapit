@@ -4,20 +4,21 @@ import (
 	"context"
 )
 
-// A command menu belongs to the exact project, thread and terminal
-// turn. None of these checks may resume a dormant conversation.
+// A command menu belongs to the exact project, thread and current
+// turn. Only an attached side chat may start alongside a running turn. None of these checks may resume a dormant conversation.
 type inputTarget struct {
+	side               bool
 	project            project
 	id, turnID, status string
 }
 
 func (a inputTarget) same(b inputTarget) bool {
-	return a.project.sameBinding(b.project) && a.id == b.id && a.turnID == b.turnID && a.status == b.status
+	return a.side == b.side && a.project.sameBinding(b.project) && a.id == b.id && a.turnID == b.turnID && a.status == b.status
 }
 
 // The caller holds the thread's operation lock. The catalog establishes
 // membership but can omit direct-input support even for a loaded thread.
-func (c *client) idleInput(ctx context.Context, id, projectID string) (inputTarget, error) {
+func (c *client) commandTarget(ctx context.Context, id, projectID string, includeSide bool) (inputTarget, error) {
 	var zero inputTarget
 	if !c.management || id == "" || ctx.Err() != nil {
 		return zero, errUnavailable
@@ -27,7 +28,9 @@ func (c *client) idleInput(ctx context.Context, id, projectID string) (inputTarg
 		return zero, errUnavailable
 	}
 	t, err := c.relationRead(ctx, p, id)
-	if err != nil || t.Status.Type != "idle" || len(t.Status.ActiveFlags) != 0 ||
+	side := includeSide && c.cfg.Create && p.relation == nil && !p.inferred() && t.HistoryMode == "paginated"
+	running := side && t.Status.Type == "active"
+	if err != nil || (!running && t.Status.Type != "idle") || len(t.Status.ActiveFlags) != 0 ||
 		t.CanAcceptDirectInput == nil || !*t.CanAcceptDirectInput ||
 		(string(t.Source) != `"appServer"` && string(t.Source) != `"vscode"`) {
 		return zero, errUnavailable
@@ -44,7 +47,12 @@ func (c *client) idleInput(ctx context.Context, id, projectID string) (inputTarg
 	}
 	last := latest.Data[0]
 	status := last.Status
+	if running != (last.Status == "inProgress") {
+		return zero, errUnavailable
+	}
 	switch last.Status {
+	case "inProgress":
+		status = "running"
 	case "completed", "failed":
 	case "interrupted":
 		status = "cancelled"
@@ -58,5 +66,5 @@ func (c *client) idleInput(ctx context.Context, id, projectID string) (inputTarg
 		s.turnID != last.ID || s.status != status || len(s.pending) != 0 || len(s.questions) != 0 || len(s.deferred) != 0) {
 		return zero, errUnavailable
 	}
-	return inputTarget{project: p, id: id, turnID: last.ID, status: last.Status}, nil
+	return inputTarget{side: side, project: p, id: id, turnID: last.ID, status: last.Status}, nil
 }

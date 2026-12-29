@@ -30,6 +30,10 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true}}}
 			b.dispatch("/poll", v)
 			list(false)
+			v.Management.Offers[0].ConfirmedDelete = true
+			b.dispatch("/poll", v)
+			list(false)
+			v.CatalogV2 = true
 			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true}}}
 			b.dispatch("/poll", v)
 			list(true)

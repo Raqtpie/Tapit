@@ -387,3 +387,20 @@ test('an incomplete optional input probe leaves a read-only chat intact, a chang
   await flush()
   assert.equal(c.active, root)
 })
+
+test('explicitly opening a dormant Claude side chat wakes only that ID, then rechecks its own input grant', async t => {
+  const { c, calls, offer, hooks, root } = await rig(t, 'cc')
+  calls.length = 0 // exclude the explicit open of the root chat in rig()
+  const item = await offer(link('side', { status: 'notLoaded' }))
+  assert.ok(!calls.some(x => x.body.wake))
+  const pending = Promise.withResolvers<Json>()
+  hooks.panel = () => pending.promise
+  assert.ok(c.openRelatedSession(item, root))
+  await flush()
+  assert.deepEqual(calls.filter(x => x.body.wake).map(x => x.body.session_id), ['side'])
+  assert.equal(c.readOnly(c.active!), true)
+  pending.resolve(frame('session.panel', { session_id: 'root', project: 'p', items: [link('side', { can_send: true })] }))
+  await flush()
+  assert.equal(c.canPost(c.active!), true)
+  assert.equal(calls.filter(x => x.body.wake).length, 1)
+})

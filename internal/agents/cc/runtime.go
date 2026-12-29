@@ -178,6 +178,9 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		if q.Project != "" && q.Project != v.Project {
 			continue
 		}
+		if b.groupedSide(id) {
+			continue
+		}
 		if q.Offset > 0 {
 			q.Offset--
 			continue

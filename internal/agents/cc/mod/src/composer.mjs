@@ -10,10 +10,10 @@ function commandChoice(row) {
   const name=row?.name,source=row?.source,plugin=row?.plugin
   if(typeof name!=='string'||name.length>128||!slashWord.test(name)||/^tapit-cc:/i.test(name))return
   if(source==='builtin'){
-    if(plugin||!['compact','context'].includes(name))return
+    if(plugin||!['compact','context','btw'].includes(name))return
   }else if(source==='plugin'){
     if(typeof plugin!=='string'||!plugin||plugin.includes(':')||!name.startsWith(plugin+':'))return
-  }else if(source!=='user'||plugin||/^(?:compact|context)$/i.test(name))return
+  }else if(source!=='user'||plugin||/^(?:compact|context|btw)$/i.test(name))return
   const description=typeof row.description==='string'?row.description.trim().replace(/\s+/gu,' '):''
   if(unsafeLabel.test(description)||description.length>512||new TextEncoder().encode(description).length>512)return
   return {name,source,description,...(plugin?{plugin}:{})}
@@ -141,7 +141,8 @@ async function runHostCommand($,cmd,last) {
   if(!await composerReady($,cmd,last,await identify($)))throw Error('Command unavailable')
   const grant=await rpc($,'composer/arm',{key:cmd.key,commandList})
   const item=commandList.items.find(c=>c.name===grant?.name)
-  if(grant?.armed!==true||!item||!composerIdle(cmd,last)||item.name==='context'&&cmd.text)throw Error('Command refused')
+  if(grant?.armed!==true||!item||!composerIdle(cmd,last)||item.name==='context'&&cmd.text||
+     item.name==='btw'&&!cmd.text?.trim())throw Error('Command refused')
   // Never fall back to prompt.submit or to a command of a different origin.
   const fresh=(await readCommands($,cmd)).items.find(c=>c.name===item.name)
   if(!fresh||fresh.source!==item.source||fresh.plugin!==item.plugin||fresh.description!==item.description||

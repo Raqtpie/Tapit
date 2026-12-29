@@ -49,11 +49,13 @@ func (b *bridge) recordStart(err error) {
 // text. Projects follow the registration order. This is a local diagnostic,
 // never a grant. Start must still recheck the exact input on the live host.
 type CreationReport struct {
-	Attempts       *CreationAttempts `json:"attempts,omitempty"`
-	SteerSessions  int               `json:"steer_sessions"`
-	EffortSessions int               `json:"effort_sessions"`
-	Indexed        int               `json:"indexed_sessions"`
-	ProjectTotals  []int             `json:"project_totals,omitempty"`
+	CatalogV2Sessions int               `json:"catalog_v2_sessions"`
+	GroupedSideChats  int               `json:"grouped_side_chats"`
+	Attempts          *CreationAttempts `json:"attempts,omitempty"`
+	SteerSessions     int               `json:"steer_sessions"`
+	EffortSessions    int               `json:"effort_sessions"`
+	Indexed           int               `json:"indexed_sessions"`
+	ProjectTotals     []int             `json:"project_totals,omitempty"`
 
 	ModeWritable   int               `json:"mode_writable_sessions,omitempty"`
 	ModelWritable  int               `json:"model_writable_sessions,omitempty"`
@@ -108,11 +110,17 @@ func (b *bridge) creationReport() CreationReport {
 		if isCLI(id) {
 			continue
 		}
+		if b.groupedSide(id) {
+			out.GroupedSideChats++
+		}
 		e := b.live(id)
 		if e == nil {
 			continue
 		}
 		out.Live++
+		if e.catalogV2 {
+			out.CatalogV2Sessions++
+		}
 		if e.canSteer {
 			out.SteerSessions++
 		}

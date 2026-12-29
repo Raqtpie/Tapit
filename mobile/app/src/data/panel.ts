@@ -76,7 +76,7 @@ export function parsePanel(value: unknown, expected: Pick<Room, 'id' | 'project'
   return Object.freeze({ session_id, project, items: rows, ...(incomplete && { incomplete }) })
 }
 
-type Snapshot = { status: 'loading' | 'error'; panel?: undefined } | { status: 'ready'; panel: Panel }
+type Snapshot = { status: 'loading'; panel?: Panel } | { status: 'error'; panel?: undefined } | { status: 'ready'; panel: Panel }
 type Visit = {
   room: Room; key: string; id: string; agent: string; project: string
   generation: number; version: number; turn: string; snapshot: Snapshot
@@ -118,7 +118,8 @@ export class PanelSync {
 
   allows(r: Room, item: PanelItem) {
     this.reconcile()
-    return !!item?.can_open && !!this.snapshot(r)?.panel?.items.includes(item)
+    const current = this.snapshot(r)
+    return !!item?.can_open && current?.status === 'ready' && current.panel.items.includes(item)
   }
 
   async read(r: Room) {
@@ -126,8 +127,11 @@ export class PanelSync {
     if (!this.available(r) || this.snapshot(r)?.status === 'loading') return
     const { client, connection } = this.ctx
     const { key, id, agent, project, version, turn } = r
+    // Retain the current layout on manual refresh, without retaining
+    // authorization to follow any of its links.
+    const previous = this.snapshot(r)?.panel
     const visit: Visit = {
-      room: r, key, id, agent, project, version, turn, generation: connection.generation, snapshot: { status: 'loading' },
+      room: r, key, id, agent, project, version, turn, generation: connection.generation, snapshot: { status: 'loading', ...(previous && { panel: previous }) },
     }
     this.visit = visit
     client.emit()

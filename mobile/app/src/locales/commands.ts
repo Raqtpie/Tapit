@@ -1,4 +1,12 @@
 export const commandZh = {
+  'slash.question': '输入问题',
+  'slash.sideDone': '问题已发到侧边会话，可在摘要中查看回复。',
+  'slash.existingSide': '打开已有侧聊',
+  'slash.selectSide': '选择已有侧聊。新侧聊可在 Claude Desktop 创建。',
+  'slash.moveDraft': '选择侧聊后，问题会填入草稿，确认后再发送。',
+  'slash.noSide': '还没有可打开的侧聊。请先在 Claude Desktop 创建。',
+  'slash.sideBusy': '无法填入这个侧聊。请检查它是否可写或已有草稿。',
+  'slash.idleOnly': '当前任务仍在运行，结束后可查看更多指令。',
   'slash.builtin': '内置',
   'slash.skill': '技能',
   'slash.plugin': '插件',
@@ -24,6 +32,14 @@ export const commandZh = {
 } as const
 
 export const commandEn = {
+  'slash.question': 'Enter a question',
+  'slash.sideDone': 'Question sent. Open the side chat in Summary to see the reply.',
+  'slash.existingSide': 'Open an existing side chat',
+  'slash.selectSide': 'Choose a side chat. Create new ones in Claude Desktop.',
+  'slash.moveDraft': 'Choose a side chat to draft your question there. You can review it before sending.',
+  'slash.noSide': 'No side chats are available. Create one in Claude Desktop first.',
+  'slash.sideBusy': 'Check whether this side chat accepts input or already has a draft.',
+  'slash.idleOnly': 'More commands will be available when this task finishes.',
   'slash.builtin': 'Built-in',
   'slash.skill': 'Skill',
   'slash.plugin': 'Plugin',

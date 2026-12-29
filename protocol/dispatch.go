@@ -362,7 +362,7 @@ func matching(q, p Payload, o Offer) bool {
 		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project
 	case *session.RunCommand:
 		r, ok := p.(*session.CommandResult)
-		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID
+		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID && v.SideChat == (r.SideSessionID != "")
 	case *session.WorkspaceRead:
 		r, ok := p.(*session.Workspace)
 		return ok && o.SupportsExtension(q) && r.Agent == v.Agent && r.Project == v.Project

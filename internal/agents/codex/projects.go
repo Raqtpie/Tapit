@@ -29,6 +29,7 @@ type threadEnvironment struct {
 	RuntimeWorkspaceRoots []string
 }
 type thread struct {
+	HistoryMode                                                           string
 	ID, Name, Preview, Cwd, ProjectID, ParentThreadID, AttachedToThreadID string
 	ForkedFromID, AgentNickname, AgentRole                                string
 	CanAcceptDirectInput                                                  *bool

@@ -43,9 +43,9 @@ func (b *bridge) observeManagement(e *engine, v event) {
 	now := time.Now()
 	for _, o := range v.Management.Offers {
 		delete(e.management, o.ID)
-		// Older engines offered deletion after a check of the wrong
-		// argument shape. Only send this job to the updated plug-in.
-		o.Delete = o.Delete && o.ConfirmedDelete
+		// During rolling upgrades only a Mod that checks the native
+		// delete schema and verifies the caller separately can delete.
+		o.Delete = o.Delete && o.ConfirmedDelete && v.CatalogV2
 		if o.ID == v.ID {
 			o.Archive, o.Delete = false, false
 		}
@@ -227,6 +227,7 @@ func (b *bridge) finishManagement(j *command, v event) bool {
 		delete(e.management, id)
 	}
 	delete(b.index, id)
+	delete(b.sideChats, id)
 	delete(b.opening, id)
 	delete(b.dormant, id)
 	b.order = slices.DeleteFunc(b.order, func(k string) bool { return k == id })

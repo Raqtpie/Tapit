@@ -1,6 +1,9 @@
 import type { ClientRuntime, Room } from './client.ts'
 import { GENERAL } from './projects.ts'
 import { utf8Length } from './utf8.ts'
+import { t } from '../i18n.ts'
+import type { PanelItem } from './panel.ts'
+import { roomKey } from './session.ts'
 
 export type HostCommand = Readonly<{
   id: string
@@ -11,7 +14,9 @@ export type HostCommand = Readonly<{
 }>
 type Target = { session_id: string; project: string }
 export type CommandList = Target & { items: HostCommand[]; incomplete?: boolean }
-export type CommandResult = Target & { id: string; text?: string; started?: boolean }
+export type CommandResult = Target & { id: string; text?: string; started?: boolean; side_session_id?: string }
+
+export const isBtw = (item: HostCommand) => item.source === 'builtin' && item.name === 'btw'
 
 // Normalize only the lookup key. A path, the user's spelling and the exact
 // whitespace in the composer must survive dismissal, cancellation or failure.
@@ -68,6 +73,8 @@ type Visit = {
   key: string
   target: Target
   turn: string
+  running: boolean
+  side: boolean
   agent: string
   policy?: string
   version: number
@@ -111,11 +118,41 @@ export class SlashCommands {
     this.ctx.client.emit()
   }
 
+  // When Claude Desktop has not exported a native /btw, offer only
+  // explicitly linked chats. Never submit the argument as a parent turn.
+  canChooseSide(r: Room) {
+    const c = this.ctx.client
+    return r.agent === 'cc' && !c.isCLI(r) && c.canEdit(r) && !r.pending && !r.question &&
+      !r.upload && !r.attachments?.length && !c.desktopApprovalPending(r) &&
+      c.capability(r, 'session.history') && c.panel.available(r)
+  }
+
+  chooseSide(r: Room, item: PanelItem, original: string) {
+    const c = this.ctx.client, parsed = parseSlash(original)
+    if (!c.current || original !== r.draft || !parsed || !'/btw'.startsWith(parsed.query) ||
+        (parsed.args && parsed.query !== '/btw') || !this.canChooseSide(r) || !isCommandDraft(r) ||
+        item.kind !== 'side' || !item.session_id || !c.panel.allows(r, item)) return false
+    const existing = this.ctx.state.rooms.get(roomKey(c.current.device, r.agent, 'chat', item.session_id))
+    if (parsed.args && (!item.can_send || existing?.draft || existing?.attachments?.length)) return false
+    if (!c.openRelatedSession(item, r)) return false
+    if (parsed.args && (!c.active || c.active.id !== item.session_id || !c.fillDraft(c.active, parsed.args))) return false
+    r.draft = ''
+    r.heldDraft = false
+    c.emit()
+    return true
+  }
+
+  private supportsSide(r: Room) {
+    const c = this.ctx.client
+    return r.agent === 'codex' && c.capability(r, 'session.commands.side') &&
+      c.panel.available(r) && c.capability(r, 'session.history') && c.capability(r, 'message.send')
+  }
+
   available(r: Room) {
     const c = this.ctx.client
     return !!r.id && this.ctx.connection.foreground && !!this.ctx.connection.handle &&
       c.canEdit(r) && !this.outcome(r) && !c.isCLI(r) && r.loaded && !r.historyRequest && !r.nextPermission &&
-      ['completed', 'cancelled', 'failed'].includes(r.phase) && !r.uncertain &&
+      (['completed', 'cancelled', 'failed'].includes(r.phase) || (r.phase === 'running' && this.supportsSide(r))) && !r.uncertain &&
       !r.pending && !r.question && !c.desktopApprovalPending(r) && !r.outgoing &&
       r.expiredApprovalTurn !== r.turn && !c.permissions.planExitConfirmation(r) &&
       !r.picking && !r.upload && !r.attachments?.length && !r.queue.length &&
@@ -136,7 +173,8 @@ export class SlashCommands {
     return v && v.room === r && r.key === v.key && v.epoch === this.ctx.connection.generation &&
       v.target.session_id === r.id && v.target.project === (r.project || GENERAL) &&
       v.agent === r.agent && v.policy === this.ctx.client.permissions.snapshot(r)?.revision &&
-      v.version === r.version && v.turn === r.turn && this.available(r)
+      v.version === r.version && v.turn === r.turn && v.running === (r.phase === 'running') &&
+      v.side === this.supportsSide(r) && this.available(r)
   }
 
   async discover(r: Room) {
@@ -145,12 +183,18 @@ export class SlashCommands {
     const target = { session_id: r.id, project: r.project || GENERAL }
     const visit = this.visit = {
       room: r, key: r.key, target, turn: r.turn, version: r.version, epoch: this.ctx.connection.generation,
+      running: r.phase === 'running', side: this.supportsSide(r),
       agent: r.agent, policy: this.ctx.client.permissions.snapshot(r)?.revision,
     }
-    const reply = await this.ctx.connection.rpc('session.commands.read', target, r)
+    const reply = await this.ctx.connection.rpc('session.commands.read',
+      { ...target, ...(visit.side && { include_side_chat: true }) }, r)
     if (this.visit !== visit || !this.current(r) || reply?.type !== 'session.commands' ||
         !validList(reply.body, target)) return
-    this.list = { ...reply.body, items: reply.body.items.map(command => Object.freeze({ ...command })) }
+    const items = reply.body.items.filter(item => {
+      if (item.name.toLowerCase() === 'btw') return isBtw(item) && !!item.args && (visit.side || r.agent === 'cc')
+      return !visit.running
+    })
+    this.list = { ...reply.body, items: items.map(command => Object.freeze({ ...command })) }
     return this.list
   }
 
@@ -170,7 +214,7 @@ export class SlashCommands {
         !matchesCommand(command, parsed.query, parsed.args) || !validCommandArgs(parsed.args)) return
     this.review = undefined
     if (command.args && !parsed.args &&
-        (draft.text.trimEnd() === draft.text || parsed.query !== '/' + command.name.toLowerCase())) {
+        (isBtw(command) || draft.text.trimEnd() === draft.text || parsed.query !== '/' + command.name.toLowerCase())) {
       c.store.getState().actions.setDraft(r, '/' + command.name + ' ')
       return
     }
@@ -187,6 +231,7 @@ export class SlashCommands {
     if (!this.visit || !this.canConfirm(r, review)) return { state: 'stale' }
     const { target, epoch, key, agent } = this.visit
     const { command, args } = review
+    const side = this.visit.side && isBtw(command)
     // Consume the review before the first await. Neither a lost reply nor a
     // second tap may issue another write or fall through to message.send.
     this.clear()
@@ -199,7 +244,7 @@ export class SlashCommands {
     const version = ++r.version
     c.emit()
     const reply = await this.ctx.connection.rpc('session.command', {
-      ...target, id: command.id, ...(args && { args }), confirmed: true,
+      ...target, id: command.id, ...(args && { args }), ...(side && { side_chat: true }), confirmed: true,
     }, r)
     if (epoch !== this.ctx.connection.generation || r.version !== version ||
         r.action !== 'session.command') return { state: 'unknown' }
@@ -215,7 +260,9 @@ export class SlashCommands {
         !c.capability(r, 'agent.route') || !c.capability(r, 'session.commands') ||
         (result.started !== undefined && typeof result.started !== 'boolean') ||
         (result.text !== undefined && (typeof result.text !== 'string' || !validCommandArgs(result.text))) ||
-        (!result.started && !result.text?.trim())) {
+        (side ? !field(result.side_session_id, 256) || result.side_session_id === target.session_id ||
+          result.started || result.text !== undefined :
+          result.side_session_id !== undefined || (!result.started && !result.text?.trim()))) {
       r.uncertain = true
       r.noteKey = 'note.actionUnconfirmed'
       c.emit()
@@ -224,6 +271,24 @@ export class SlashCommands {
     if (r.draft === review.draft.text) {
       r.draft = ''
       r.heldDraft = false
+    }
+    if (side) {
+      // A receipt is not a navigation grant. Open only the exact side chat
+      // independently offered by a fresh panel for this same parent.
+      this.results.delete(r)
+      this.ctx.connection.lastList = 0
+      c.emit()
+      if (c.active === r && this.supportsSide(r)) {
+        await c.panel.read(r)
+        const row = c.panel.snapshot(r)?.panel?.items.find(x => x.kind === 'side' &&
+          x.session_id === result.side_session_id && x.project === target.project)
+        if (c.active === r && r.version === version && !r.draft && epoch === this.ctx.connection.generation &&
+            row && c.openRelatedSession(row, r)) return { state: 'done', started: false }
+      }
+      saved.outcome = { state: 'done', text: t('slash.sideDone'), started: false }
+      this.results.set(r, saved)
+      c.emit()
+      return saved.outcome
     }
     if (result.started) {
       r.previousTurn = r.turn

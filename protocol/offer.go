@@ -98,7 +98,13 @@ func (o Offer) SupportsExtension(p Payload) bool {
 		return o.Has("telemetry", "context")
 	case *session.PanelRead, *session.Panel:
 		return o.routedControl("session.panel")
-	case *session.CommandsRead, *session.Commands, *session.RunCommand, *session.CommandResult:
+	case *session.CommandsRead:
+		return o.routedControl("session.commands") && (!v.IncludeSideChat || o.routedControl("session.commands.side"))
+	case *session.RunCommand:
+		return o.routedControl("session.commands") && (!v.SideChat || o.routedControl("session.commands.side"))
+	case *session.CommandResult:
+		return o.routedControl("session.commands") && (v.SideSessionID == "" || o.routedControl("session.commands.side"))
+	case *session.Commands:
 		return o.routedControl("session.commands")
 	case *session.WorkspaceRead, *session.Workspace:
 		return o.routedControl("session.worktree")
@@ -153,7 +159,7 @@ func Negotiate(local, peer Offer) Offer {
 var hostFeatures = []struct{ domain, prefix, names string }{
 	{"attachments", "attachment.", "chunks steer"},
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
-	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
+	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.commands.side session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start approval.expiry"},
 	{"telemetry", "session.", "timing activity step context changes replies process prompt-suggestion"},
 }
@@ -211,6 +217,9 @@ func (o Offer) ForAgent(name string) Offer {
 		switch feature {
 		case "session.task":
 			return name != "cc" || !o.routedControl(feature)
+		case "session.commands.side":
+			return name != "codex" || !o.routedControl("session.commands") || !o.routedControl("session.panel") ||
+				!o.Has("controls", "session.history") || !o.Has("controls", "session.start") || !o.Has("controls", "message.send")
 		case "session.panel", "session.commands", "session.worktree":
 			return !o.routedControl(feature)
 		}

@@ -133,3 +133,19 @@ test('only a matching native command turn is reported as started',async()=>{
   assert(ack.ok)
   assert.deepEqual(ack.commandResult,{name:skill.name,tid:'new'})
 })
+
+test('btw must be a native offer and never falls back to a user skill or parent send',async()=>{
+  const {env,exec,run}=await fixture()
+  const row={name:'btw',source:'builtin',description:'Side question'}
+  env.rows=[{...row,source:'user'}]
+  assert.deepEqual((await exec('commands')).commandList.items,[])
+  env.rows=[row]
+  assert.deepEqual((await exec('commands')).commandList.items,[row])
+  env.name='btw'
+  env.reply={text:'Side reply'}
+  assert.equal((await run('runCommand',{text:'What changed?'})).commandResult.text,'Side reply')
+  assert.deepEqual(env.calls,[{command:'btw',args:'What changed?'}])
+  env.rows=[]
+  assert.equal((await run('runCommand',{text:'Retry?'})).ok,false)
+  assert.equal(env.calls.length,1)
+})

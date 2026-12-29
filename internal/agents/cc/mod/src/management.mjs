@@ -1,5 +1,5 @@
 import { cfg, creationState, planState, questionState, reviewState, sessionState, turnState } from './state.mjs'
-import { bound, descriptor, desktopAllowed, get, host, identify, localID, same } from './binding.mjs'
+import { attachedSide, bound, descriptor, desktopAllowed, get, host, identify, localID, same } from './binding.mjs'
 import { rpc } from './transport.mjs'
 
 function managementIdle() {
@@ -8,7 +8,8 @@ function managementIdle() {
 }
 function manageableRow(row,id,project,own=false) {
   return !!row&&row.sessionId===id&&row.isRunning===false&&!row.worktreePath&&
-    (!row.originCwd||row.originCwd===row.cwd)&&(!row.parentSessionId||row.detached===true)&&
+    (!row.originCwd||row.originCwd===row.cwd)&&!attachedSide(row)&&
+    (!(row.parentSessionId||row.startedBy)||row.detached===true)&&
     descriptor(row)?.project===project&&(own?(!row.cliSessionId||row.cliSessionId===sessionState.sid):row.cliSessionId!==sessionState.sid)
 }
 // Keep only sidebar fields, never the Desktop rows. An ambiguous ID cannot be
@@ -87,7 +88,7 @@ async function managementCatalog($,source,target,project,prior) {
   let rows
   for(let limit=2000;;limit=Math.min(limit*2,32768)){
     const result=await host($,'list_sessions',{include_archived:true,limit})
-    const next=Array.isArray(result)?result:result?.sessions
+    const next=Array.isArray(result)?result:result?.text==='No other sessions found.'?[]:result?.sessions
     if(!Array.isArray(next)||rows&&next.length<=rows.length)return false
     rows=next
     if(rows.length<limit&&!result.hasMore&&!result.has_more&&!result.nextCursor&&!result.next_cursor&&
@@ -95,7 +96,14 @@ async function managementCatalog($,source,target,project,prior) {
     if(limit>=32768)return false
   }
   const own=rows.filter(x=>x?.sessionId===source.id)
-  if(own.length!==1||descriptor(own[0])?.project!==source.project)return false
+  // Desktop normally omits the caller from list_sessions. Verify the
+  // caller independently, including after the write. Keep rejecting
+  // ambiguous and changed listings on hosts that include the caller.
+  if(own.length>1||own.length===1&&descriptor(own[0])?.project!==source.project)return false
+  const current=await get($,'self')
+  if(current.sessionId!==source.id||descriptor(current)?.project!==source.project||
+     current.isRunning!==false||current.cliSessionId&&current.cliSessionId!==sessionState.sid||
+     !await bound($))return false
   const targets=rows.filter(x=>x?.sessionId===target)
   const ids=new Set(rows.map(x=>x?.sessionId))
   if(ids.size!==rows.length||ids.has(undefined))return false

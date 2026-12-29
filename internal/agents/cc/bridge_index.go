@@ -123,6 +123,58 @@ func (b *bridge) insert(v session.Info) {
 	v.CanArchive, v.CanDelete, v.CanRename = false, false, false
 	b.index[v.ID] = v
 }
+
+type desktopSide struct{ ID, Parent string }
+
+// Keep the full index for routing and history. Only suppress a duplicate
+// root when both rows belong to this refresh and its parent can show it.
+func (b *bridge) indexSideChats(rows []session.Info, sides []desktopSide) {
+	// A still-running old Mod knows nothing about edges. Do not let
+	// it ungroup a live parent's list on every heartbeat. A new Mod
+	// always supplies an array, even when the last side chat is detached.
+	if sides == nil {
+		for id, parent := range b.sideChats {
+			if parent != "" {
+				sides = append(sides, desktopSide{ID: id, Parent: parent})
+			}
+		}
+	}
+	b.sideChats = nil
+	if len(sides) == 0 || len(sides) > len(rows) {
+		return
+	}
+	projects := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if _, seen := projects[r.ID]; seen || !localID.MatchString(r.ID) || b.index[r.ID].Project != r.Project {
+			projects[r.ID] = ""
+			continue
+		}
+		projects[r.ID] = r.Project
+	}
+	b.sideChats = make(map[string]string, len(sides))
+	for _, edge := range sides {
+		if _, duplicate := b.sideChats[edge.ID]; duplicate || edge.Parent == edge.ID ||
+			projects[edge.ID] == "" || projects[edge.ID] != projects[edge.Parent] {
+			b.sideChats[edge.ID] = ""
+			continue
+		}
+		b.sideChats[edge.ID] = edge.Parent
+	}
+}
+
+func (b *bridge) groupedSide(id string) bool {
+	parent := b.sideChats[id]
+	if parent == "" || b.sideChats[parent] != "" || b.managing[parent] != nil || b.managing[id] != nil {
+		return false
+	}
+	e := b.live(parent)
+	if e == nil || !e.canPanel || !e.catalogV2 || e.project != b.index[id].Project {
+		return false
+	}
+	_, ok := b.desktopRoot(id, e.project)
+	return ok
+}
+
 func (b *bridge) replace(rows []session.Info) {
 	b.pruneEngines(cacheGrace)
 	b.pruneOpenings()
