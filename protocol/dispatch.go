@@ -52,7 +52,7 @@ func HostRequest(body Payload, o Offer) (Payload, bool) {
 			IncludeTiming: o.Has("telemetry", "timing"), IncludeProcess: o.Has("telemetry", "process"), IncludeReplies: o.Has("telemetry", "replies")}
 		return q, o.Has("controls", "session.history")
 	case *StepsRead, *ContextRead, *ChangesRead,
-		*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.Predict, *session.WorkspaceRead:
+		*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
 		return p, o.SupportsExtension(p)
 	case *AttachmentBegin:
 		return p, o.acceptsUpload(v.Project)
@@ -142,6 +142,9 @@ func readAllowed(q session.Read, r ReadResult, o Offer) bool {
 		return false
 	}
 	if d := r.Delta; d != nil {
+		if d.PromptSuggestion != "" && (!q.IncludePromptSuggestion || !o.Has("telemetry", "prompt-suggestion") || !o.Has("controls", "agent.route")) {
+			return false
+		}
 		if q.Follow && (!matchesCursor(q, *d) || r.More && q.TurnID != d.TurnID) {
 			return false
 		}
@@ -329,7 +332,7 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 // report a failure, but cannot substitute for the expected result.
 func matchingResult(q Payload, r *session.Result, o Offer) bool {
 	switch v := q.(type) {
-	case *session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.Predict, *session.WorkspaceRead:
+	case *session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
 		return !r.Accepted && o.SupportsExtension(q)
 	case *session.Start:
 		return v.Worktree == nil || !r.Accepted && o.routedControl("session.worktree")
@@ -360,9 +363,6 @@ func matching(q, p Payload, o Offer) bool {
 	case *session.RunCommand:
 		r, ok := p.(*session.CommandResult)
 		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID
-	case *session.Predict:
-		r, ok := p.(*session.Prediction)
-		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.TurnID == v.TurnID
 	case *session.WorkspaceRead:
 		r, ok := p.(*session.Workspace)
 		return ok && o.SupportsExtension(q) && r.Agent == v.Agent && r.Project == v.Project

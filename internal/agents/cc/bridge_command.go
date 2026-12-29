@@ -159,26 +159,11 @@ func (b *bridge) pollCommand(e *engine, v event) any {
 		r.taken = true
 		return r.command
 	}
-	if p := e.prediction; p != nil && !p.taken {
-		if !b.currentComposer(e, p) {
-			p.reply <- event{}
-			e.prediction = nil
-			return struct{}{}
-		}
-		p.taken = true
-		return *p
-	}
 
 	return nil
 }
 
 func (b *bridge) acknowledge(e *engine, v event) any {
-	if p := e.prediction; p != nil && p.taken && p.Key == v.Key {
-		v.OK = v.OK && p.composer.armed && b.currentComposer(e, p)
-		p.reply <- v
-		e.prediction = nil
-		return struct{}{}
-	}
 	if r := e.history; r != nil && r.taken && r.Key == v.Key {
 		if v.OK && r.InputImages && r.Op == "history" {
 			v.historyImages = r.images.ready

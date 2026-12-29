@@ -26,7 +26,6 @@ const refreshInterval = 250 * time.Millisecond
 type deviceRouter struct {
 	adapters    agents.Registry
 	pushEnabled bool
-	predictions sync.Map // in-flight predictionTarget keys only, never results
 }
 
 // Manage holds one relay slot per active phone. It reconciles local changes

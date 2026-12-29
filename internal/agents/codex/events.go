@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"tapit/internal/agents"
+	"tapit/internal/display"
 	"tapit/protocol/approval"
+	"tapit/protocol/message"
 )
 
 type request struct {
@@ -47,6 +49,11 @@ type notification struct {
 func (c *client) event(raw packet) (work func()) {
 	// Ignore account, login, hidden reasoning, and unrelated tool events.
 	switch raw.Method {
+	case "thread/prediction/updated":
+		if len(raw.ID) == 0 {
+			c.observePromptSuggestion(raw.Params)
+		}
+		return
 	case "turn/plan/updated":
 		c.observePanelPlan(raw.Params)
 		return
@@ -155,6 +162,36 @@ func (c *client) event(raw packet) (work func()) {
 		}
 	}
 	return c.reviewWork(s)
+}
+
+// The optional server notification identifies the turn the suggestion was
+// based on. It must never cause a thread lookup, a resume or a model request.
+func (c *client) observePromptSuggestion(params json.RawMessage) {
+	var event struct {
+		ThreadID     string
+		SourceTurnID string
+		Result       struct {
+			Type string
+			Text *string
+		}
+	}
+	if json.Unmarshal(params, &event) != nil || event.SourceTurnID == "" || event.SourceTurnID == "idle" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.states[event.ThreadID]
+	if s == nil || s.turnID != event.SourceTurnID {
+		return
+	}
+	s.promptHint = ""
+	result := event.Result
+	if result.Type != "completed" || result.Text == nil || s.status != "completed" && s.status != "running" ||
+		!message.ValidPromptSuggestion(*result.Text) || !display.SafeText(*result.Text) {
+		return
+	}
+	s.promptHint = *result.Text
+	s.promptUntil = time.Now().Add(30 * time.Second)
 }
 
 func absent(file string) bool { _, err := os.Lstat(file); return os.IsNotExist(err) }

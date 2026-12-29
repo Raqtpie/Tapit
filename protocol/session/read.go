@@ -4,6 +4,7 @@ package session
 type Read struct {
 	// Follow belongs to the authenticated link, never to an agent RPC.
 	Follow                   bool   `json:"-"`
+	IncludePromptSuggestion  bool   `json:"include_prompt_suggestion,omitempty"`
 	IncludeDesktopApproval   bool   `json:"include_desktop_approval,omitempty"`
 	IncludeApprovalScopes    bool   `json:"include_approval_scopes,omitempty"`
 	IncludeApprovalExpiry    bool   `json:"include_approval_expiry,omitempty"`

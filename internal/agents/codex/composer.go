@@ -2,13 +2,9 @@ package codex
 
 import (
 	"context"
-	"strings"
-
-	"tapit/internal/display"
-	"tapit/protocol/session"
 )
 
-// A menu or prediction belongs to the exact project, thread and terminal
+// A command menu belongs to the exact project, thread and terminal
 // turn. None of these checks may resume a dormant conversation.
 type inputTarget struct {
 	project            project
@@ -63,56 +59,4 @@ func (c *client) idleInput(ctx context.Context, id, projectID string) (inputTarg
 		return zero, errUnavailable
 	}
 	return inputTarget{project: p, id: id, turnID: last.ID, status: last.Status}, nil
-}
-
-const predictionPrompt = "Suggest one likely next message from the user, in the user's language. Return only a short single line of plain text without quotes, commands, approvals or private details. Do not call tools or perform any actions. If uncertain, return NONE."
-
-func (c *client) predictionTarget(ctx context.Context, q session.Predict) (inputTarget, error) {
-	id := nativeID(q.SessionID)
-	unlock, err := c.sessions.acquire(ctx, id)
-	if err != nil {
-		return inputTarget{}, err
-	}
-	defer unlock()
-	target, err := c.idleInput(ctx, id, q.Project)
-	if err != nil || target.turnID != q.TurnID || target.status != "completed" {
-		return inputTarget{}, errUnavailable
-	}
-	return target, nil
-}
-
-func (c *client) Predict(ctx context.Context, q session.Predict) (session.Prediction, error) {
-	var zero session.Prediction
-	if !q.Valid() {
-		return zero, errUnavailable
-	}
-	target, err := c.predictionTarget(ctx, q)
-	if err != nil {
-		return zero, err
-	}
-
-	// Never hold up an actual send while the sample is running. The host
-	// checks expectedTurnId atomically and we discard results that arrive
-	// after another turn, a project change or a pending user interaction.
-	params := object{"threadId": target.id, "expectedTurnId": q.TurnID, "prompt": predictionPrompt,
-		"stream": false, "allowInProgressTurn": false, "disableMcp": true, "interruptOnCancel": true}
-	var sample struct {
-		SourceTurnID string
-		Text         *string
-	}
-	if c.call(ctx, "thread/sample", params, &sample) != nil || sample.SourceTurnID != q.TurnID || ctx.Err() != nil {
-		return zero, errUnavailable
-	}
-	current, err := c.predictionTarget(ctx, q)
-	if err != nil || !current.same(target) {
-		return zero, errUnavailable
-	}
-	result := session.Prediction{SessionID: q.SessionID, Project: q.Project, TurnID: q.TurnID}
-	if sample.Text != nil {
-		result.Text = strings.TrimSpace(*sample.Text)
-		if !result.Valid() || result.Text == "NONE" || strings.HasPrefix(result.Text, "!") || !display.SafeText(result.Text) {
-			result.Text = ""
-		}
-	}
-	return result, nil
 }

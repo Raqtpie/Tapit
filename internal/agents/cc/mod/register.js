@@ -2894,38 +2894,49 @@ function composerIdle(cmd,last) {
     !turnState.active&&!turnState.pending&&!turnState.steering&&!planState.modeFlight&&
     !creationState.child&&!creationState.preparing&&!reviewState.review&&!reviewState.nativeReview&&!questionState.question
 }
+// Only observe what the host has already shown. A suggestion carries no
+// turn ID of its own. Pin the exact completed main turn across next(e)
+// and the next verified heartbeat. Never look at the prompt box or history.
+function nativeHintCurrent(hint) {
+  return !cfg.launch&&!!hint.epoch&&hint.epoch===bridgeState.promptEpoch&&hint.owner===sessionState.workspace&&
+    hint.last?.state==='completed'&&!hint.last.approvalExpired&&!!hint.tid&&hint.tid!=='idle'&&
+    composerIdle(hint,hint.last)&&!turnState.hostCommand
+}
+async function observePromptSuggestion($,e,next) {
+  turnState.promptHint=undefined
+  if(e.origin?.kind!=='suggestion'||e.agentId||typeof e.text!=='string'||!e.text||e.text!==e.text.trim()||
+     e.text.length>512||unsafeLabel.test(e.text)||/^[!／/]/u.test(e.text))return next(e)
+  const last=turnState.last,owner=sessionState.workspace
+  const hint={id:sessionState.me?.id,sid:sessionState.sid,project:owner?.id,owner,last,tid:last?.tid,epoch:bridgeState.promptEpoch}
+  if(!nativeHintCurrent(hint)||e.turnId!==undefined&&e.turnId!==hint.tid)return next(e)
+  turnState.promptHint=hint
+  const result=await next(e)
+  if(turnState.promptHint===hint){
+    if(result?.isShown===true&&nativeHintCurrent(hint)&&new TextEncoder().encode(e.text).length<=512){
+      hint.text=e.text
+      hint.until=performance.now()+30000
+    }else turnState.promptHint=undefined
+  }
+  return result
+}
+function clearPromptSuggestion($,e,next) {
+  turnState.promptHint=undefined
+  return next(e)
+}
+function promptSuggestionReport(verified) {
+  const hint=turnState.promptHint
+  if(!hint?.text)return
+  if(!verified||!nativeHintCurrent(hint)||performance.now()>=hint.until){
+    turnState.promptHint=undefined
+    return
+  }
+  return {tid:hint.tid,epoch:hint.epoch,text:hint.text}
+}
 async function composerReady($,cmd,last,row) {
   if(!composerIdle(cmd,last)||row.sessionId!==cmd.id||row.isRunning||row.cliSessionId&&row.cliSessionId!==cmd.sid)return false
   const status=(await $.session.info()).state?.status
   return (!status||status==='idle')&&await bound($)&&composerIdle(cmd,last)
 }
-function predictionText(answer) {
-  if(!answer?.isAnswered||typeof answer.text!=='string')return ''
-  const text=answer.text.trim()
-  if(!text||text==='NONE'||/^[!／/]/u.test(text)||unsafeLabel.test(text)||
-     text.length>512||new TextEncoder().encode(text).length>512)return ''
-  return text
-}
-async function generatePrediction($,cmd,last) {
-  if(!last||last.state!=='completed'||last.approvalExpired||!cmd.tid||cmd.tid==='idle'||turnState.prediction)
-    throw Error('No completed turn')
-  const stop=turnState.prediction=new AbortController()
-  const timer=$.clock.after(8000,()=>stop.abort())
-  try{
-    const grant=await rpc($,'composer/arm',{key:cmd.key})
-    if(grant?.armed!==true||!composerIdle(cmd,last)||stop.signal.aborted)throw Error('Turn changed')
-    // Preserve the main request's cache prefix. Do not submit a message,
-    // inspect history, change effort, or enable Claude's automatic suggestions.
-    const answer=await $.model.fork({prompt:'Suggest the next short message the user is likely to type, in their own language and style. Reply immediately with just that one line, without quotes, commands, tools or explanation. Do not grant approvals or include private details. If there is no clear next request, return NONE.'},{signal:stop.signal})
-    if(stop.signal.aborted||!composerIdle(cmd,last)||!await composerReady($,cmd,last,await identify($)))
-      throw Error('Stale suggestion')
-    return {prediction:{session_id:cmd.id,project:cmd.project,turn_id:cmd.tid,text:predictionText(answer)}}
-  }finally{
-    timer.cancel()
-    if(turnState.prediction===stop)turnState.prediction=null
-  }
-}
-
 function commandText(text) {
   if(typeof text!=='string')return ''
   // A terminal host may style even /context. Keep plain, visible output
@@ -2980,6 +2991,7 @@ async function runHostCommand($,cmd,last) {
   const fresh=(await readCommands($,cmd)).items.find(c=>c.name===item.name)
   if(!fresh||fresh.source!==item.source||fresh.plugin!==item.plugin||fresh.description!==item.description||
      sessionState.commandRegistration!==commandList.registration||!composerIdle(cmd,last))throw Error('Menu changed')
+  turnState.promptHint=undefined
   const run=turnState.hostCommand={cmd,last,name:item.name,args:cmd.text||''}
   try{
     const answer=await $.command.run({command:run.name,args:run.args})
@@ -3004,14 +3016,14 @@ async function composerCommand($,cmd,row) {
     if(!composerIdle(cmd,last))throw Error('Session changed')
     return {commandList}
   }
-  if(cmd.op==='runCommand'&&cfg.launch)throw Error('No CLI commands')
+  if(cmd.op!=='runCommand'||cfg.launch)throw Error('Command unavailable')
   // Keep heartbeats, approval delivery and stop available while the host
   // resolves the action. Each operation receives one keyed acknowledgement.
   $.clock.after(1,async()=>{
     let result={ok:false}
     try{
       if(!await composerReady($,cmd,last,await identify($)))throw Error('Session changed')
-      const response=cmd.op==='predict'?await generatePrediction($,cmd,last):await runHostCommand($,cmd,last)
+      const response=await runHostCommand($,cmd,last)
       result={ok:true,...response}
     }catch{}
     if(sameComposer(cmd))await emit($,'ack',{key:cmd.key,...result})
@@ -3082,7 +3094,7 @@ async function execute($,cmd) {
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
-  if(['commands','runCommand','predict'].includes(cmd.op))return composerCommand($,cmd,row)
+  if(cmd.op==='commands'||cmd.op==='runCommand')return composerCommand($,cmd,row)
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))
   if(cmd.op==='manage'&&!cfg.launch)return manageDesktop($,cmd)
   if(cmd.op==='create'&&!cfg.launch)return spawn($,cmd)
@@ -3198,7 +3210,8 @@ async function poll($,initialTurn=false) {
     if(self!==sessionState.me||engine!==sessionState.sid||pulse?.nativeIdle&&!freshIdle()||
        pulse?.nativePending&&(witness!==reviewState.nativeReview||witness.restored&&turnState.active))return
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
-      canPanel:verified,canCommands:verified&&!cfg.launch,canPredict:verified,
+      canPanel:verified,canCommands:verified&&!cfg.launch,
+      canPromptSuggestion:verified&&bridgeState.canPromptSuggestion,promptSuggestion:promptSuggestionReport(verified),
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
       creationNotes:cfg.create&&!cfg.launch&&verified&&mode&&creationState.creation?.version===mode.version&&!planState.modeFlight&&!turnState.pending&&!turnState.active&&!creationState.child&&!questionState.question?creationState.creation.notes:undefined,
@@ -3211,6 +3224,9 @@ async function poll($,initialTurn=false) {
       report.draftID=heartbeat.questionDraft
     }
     if(!heartbeat.op){
+      const epoch=verified&&typeof heartbeat.promptEpoch==='string'?heartbeat.promptEpoch:undefined
+      if(epoch!==bridgeState.promptEpoch)turnState.promptHint=undefined
+      bridgeState.promptEpoch=epoch
       // This is an intersection with the current engine's own choices.
       // Never use a returned map to add routes to the picker.
       if(!cfg.launch&&cfg.userPlugin&&verified&&self===sessionState.me&&engine===sessionState.sid){
@@ -3260,12 +3276,16 @@ async function poll($,initialTurn=false) {
       // reply, and don't delay acknowledgment on the optional detach.
       if(heartbeat.op==='create'&&result.ok&&creationState.child)await detach($)
     }else if(creationState.child&&bridgeState.ticks%4===0)await detach($)
-  }catch{planState.exitDisplay=null;reviewState.desktopWaitEnabled=false}finally{bridgeState.busy=false}
+  }catch{
+    turnState.promptHint=bridgeState.promptEpoch=undefined
+    planState.exitDisplay=null;reviewState.desktopWaitEnabled=false
+  }finally{bridgeState.busy=false}
 }
 
 // Current engines return a cancellation handle. Older engines return
 // the disposer itself. Neither should keep polling a retired binding.
 function stopHeartbeat() {
+  turnState.promptHint=bridgeState.promptEpoch=undefined
   const timer=bridgeState.timer
   bridgeState.timer=null
   if(typeof timer==='function')timer()
@@ -3564,8 +3584,7 @@ function onRequestFailure($,e,next){
 
 // src/session.mjs
 async function onSessionStart($,e,next){
-  turnState.prediction?.abort()
-  turnState.prediction=turnState.hostCommand=sessionState.commandRegistration=undefined
+  turnState.hostCommand=sessionState.commandRegistration=undefined
   modelStore.gatewayCache=modelStore.desktopMenu=creationState.preparing=undefined
   modelStore.gatewayLevels=modelStore.usedGateway=modelStore.gatewayRoute=undefined
   taskState.tree=null;taskState.taskSupport=undefined;taskState.stoppedTasks.clear()
@@ -3626,7 +3645,7 @@ async function onTurnStart($,e,next){
   const warming=sessionState.spare&&!e.agentId
   if(warming&&!await attachSpare($,sessionState.spare))return next(e)
   if(sessionState.workspace&&!e.agentId){
-    turnState.prediction?.abort()
+    turnState.promptHint=undefined
     // A delayed idle sample must never retire this or any later turn.
     reviewState.nativeIdleSent=true
     if(reviewState.nativeReview)await closeNative($,reviewState.nativeReview)
@@ -4109,6 +4128,12 @@ export function register(on) {
   // the three hook parameters here, even for a direct method delegation.
   const first=cfg.create&&cfg.userPlugin&&!cfg.launch
   if(!cfg.launch){
+    try{
+      on('prompt.edit',clearPromptSuggestion)
+      on('prompt.change',clearPromptSuggestion)
+      on('prompt.suggest',observePromptSuggestion)
+      bridgeState.canPromptSuggestion=true
+    }catch{} // Older hosts may not expose native prompt suggestions.
     try{on('session.receive',observePanelEvent)}catch{} // Optional native relay metadata.
     if(cfg.userPlugin&&cfg.desktopModes)on('prompt.attachment',{type:['plan_mode','plan_mode_reentry','plan_mode_exit']},rememberPlan)
     on('skill.prompt',renderEffort)
@@ -4116,6 +4141,7 @@ export function register(on) {
     on('session.append',{door:['command','prompt']},appendEffort)
   }
   if(!cfg.launch||cfg.stopAll)on('prompt.submit',($,e,next)=>{
+    turnState.promptHint=undefined
     if(!validateSteer(e))return {drop:'The original turn is no longer available.'}
     if(first&&e.origin?.kind==='sdk')return receiveFirst($,e,next)
     if(e.origin?.kind==='plugin'&&e.origin.name==='tapit-cc'&&e.command){

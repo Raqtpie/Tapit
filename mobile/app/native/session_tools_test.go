@@ -21,7 +21,7 @@ func TestSessionToolsMobileExchangeAndWithdrawal(t *testing.T) {
 	links.Store(handle, p.phone)
 	t.Cleanup(func() { drop(handle) })
 
-	tools := []string{"session.panel", "session.commands", "session.predict", "session.worktree"}
+	tools := []string{"session.panel", "session.commands", "session.worktree"}
 	base := []string{"agent.route", "session.start", "session.history", "message.send"}
 	full := protocol.HostOffer(append(slices.Clone(base), tools...))
 	refresh := func(enabled bool) {
@@ -54,8 +54,6 @@ func TestSessionToolsMobileExchangeAndWithdrawal(t *testing.T) {
 			&session.Commands{SessionID: "s", Project: "p", Items: []session.Command{}}},
 		{"cc", "session.command", `{"session_id":"s","project":"p","id":"cmd","args":"focus","confirmed":true}`,
 			&session.CommandResult{SessionID: "s", Project: "p", ID: "cmd", Text: "done"}},
-		{"cc", "session.predict", `{"session_id":"s","project":"p","turn_id":"t"}`,
-			&session.Prediction{SessionID: "s", Project: "p", TurnID: "t", Text: "Show me the change"}},
 		{"cc", "session.workspace.read", `{"agent":"cc","project":"p"}`,
 			&session.Workspace{Agent: "cc", Project: "p", Branches: []session.Branch{}}},
 		{"", "session.start", `{"agent":"cc","project":"p","text":"go","worktree":{"base":"main","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}`,
@@ -105,10 +103,10 @@ func TestSessionToolsMobileExchangeAndWithdrawal(t *testing.T) {
 
 func TestSessionToolStaleReplyClosesLinkWithoutRetry(t *testing.T) {
 	p := openFollowPeer(t)
-	p.phone.wire.agents["codex"] = protocol.HostOffer([]string{"agent.route", "session.predict"})
-	q := &session.Predict{SessionID: "s", Project: "p", TurnID: "t"}
+	p.phone.wire.agents["codex"] = protocol.HostOffer([]string{"agent.route", "session.commands"})
+	q := &session.RunCommand{SessionID: "s", Project: "p", ID: "new", Confirmed: true}
 	wait := p.exchange("q", "codex", q, true)
-	p.write(protocol.Frame{ID: "r", ReplyTo: "q", Body: session.Prediction{SessionID: "s", Project: "p", TurnID: "old", Text: "stale"}})
+	p.write(protocol.Frame{ID: "r", ReplyTo: "q", Body: session.CommandResult{SessionID: "s", Project: "p", ID: "old", Text: "stale"}})
 	p.result(wait, "", errFrame)
 	p.result(p.exchange("next", "codex", q, false), "", errLink)
 }

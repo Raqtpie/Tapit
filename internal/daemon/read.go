@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"tapit/internal/agents"
+	"tapit/internal/display"
 	"tapit/protocol"
 	"tapit/protocol/approval"
 	"tapit/protocol/message"
@@ -38,6 +39,10 @@ func readReply(ctx context.Context, a agents.Runtime, name string, v session.Rea
 	case message.Delta:
 		if p.SessionID != v.SessionID {
 			return denied
+		}
+		if p.PromptSuggestion != "" && (!q.IncludePromptSuggestion || !p.CanSuggest() ||
+			!message.ValidPromptSuggestion(p.PromptSuggestion) || !display.SafeText(p.PromptSuggestion)) {
+			p.PromptSuggestion = ""
 		}
 		host, declares := a.(agents.CapabilityProvider)
 		terminalCC := (p.ApprovalExpired || p.ContinuationBlocked) &&

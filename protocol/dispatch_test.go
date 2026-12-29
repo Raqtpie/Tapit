@@ -464,3 +464,49 @@ func TestHistoryReplyProjectionPerConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptHintIsAnOptionalFieldOfCompletedReads(t *testing.T) {
+	caps := []string{"agent.route", "session.read", "session.prompt-suggestion"}
+	enabled := HostOffer(caps)
+	req := SessionRead{SessionID: "s", TurnID: "t", Step: -1}
+	base := message.Delta{SessionID: "s", TurnID: "t", Step: -1, Final: true, State: "completed", PromptSuggestion: "帮我复查一下"}
+	for _, tc := range []struct {
+		o   Offer
+		has bool
+	}{
+		{enabled.ForAgent("codex"), true},
+		{enabled.ForAgent("cc"), true},
+		{enabled.ForAgent("agy"), false},
+		{HostOffer(caps[:2]), false},
+		{HostOffer(caps[1:]), false},
+	} {
+		q, ok := req.HostRequest(tc.o)
+		if !ok || q.IncludePromptSuggestion != tc.has {
+			t.Fatal("negotiation mismatch", tc.o)
+		}
+		_, sent := HostReply(&q, base, tc.o)
+		_, shown := ClientReply(&q, &ReadResult{Delta: &base}, tc.o)
+		if sent != tc.has || shown != tc.has {
+			t.Fatal("wrong read extension", tc.o, sent, shown)
+		}
+	}
+	for _, bad := range []string{" /compact", "/compact", "／compact", "!cmd", "a\nb", "a\u2028b", "abc\u2067", strings.Repeat("你", 171)} {
+		d := base
+		d.PromptSuggestion = bad
+		if d.Valid() {
+			t.Fatal("invalid suggestion accepted")
+		}
+	}
+	for _, adjust := range []func(*message.Delta){
+		func(d *message.Delta) { d.TurnID = "idle" },
+		func(d *message.Delta) { d.Final = false },
+		func(d *message.Delta) { d.State = "failed" },
+		func(d *message.Delta) { d.ApprovalExpired = true },
+	} {
+		d := base
+		adjust(&d)
+		if d.Valid() {
+			t.Fatal("unexpected prompt suggestion")
+		}
+	}
+}

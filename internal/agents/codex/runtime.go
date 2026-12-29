@@ -18,6 +18,8 @@ type state struct {
 	policy                     permissionState
 	project                    project
 	turnID, status, item, text string
+	promptHint                 string
+	promptUntil                time.Time
 	replyRevision              int
 	replyComplete              bool
 	choices                    map[string]selection
@@ -46,6 +48,7 @@ func (s *state) syncTurn(t turn) {
 		return
 	}
 	if t.ID != s.turnID {
+		s.promptHint = ""
 		s.turnID = t.ID
 		// A matching usage event may arrive before the initial turn page.
 		usage := s.telemetry.usage
@@ -541,7 +544,15 @@ func (c *client) Read(ctx context.Context, q session.Read) (protocol.Payload, er
 	if !final {
 		status = "running"
 	}
-	return message.Delta{SessionID: q.SessionID, TurnID: tid, Step: step, Offset: s.position.runes, Reset: reset, Final: final, State: status, Text: text}, nil
+	d := message.Delta{SessionID: q.SessionID, TurnID: tid, Step: step, Offset: s.position.runes, Reset: reset, Final: final, State: status, Text: text}
+	if q.IncludePromptSuggestion && d.CanSuggest() && !s.replaying && !s.reviewing && s.promptHint != "" {
+		if time.Now().Before(s.promptUntil) {
+			d.PromptSuggestion = s.promptHint
+		} else {
+			s.promptHint = ""
+		}
+	}
+	return d, nil
 }
 
 // readState shares the same short membership check across stream and telemetry

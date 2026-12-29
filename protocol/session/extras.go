@@ -146,30 +146,6 @@ func (v CommandResult) Valid() bool {
 	return (CommandsRead{v.SessionID, v.Project}).Valid() && taskField(v.ID, 256) && (v.Started && v.Text == "" || displayText(v.Text, 4096))
 }
 
-type Predict struct {
-	SessionID string `json:"session_id"`
-	Project   string `json:"project"`
-	TurnID    string `json:"turn_id"`
-}
-
-func (Predict) Kind() string { return "session.predict" }
-func (v Predict) Valid() bool {
-	return (PanelRead{v.SessionID, v.Project}).Valid() && taskField(v.TurnID, 256) && v.TurnID != "idle"
-}
-
-type Prediction struct {
-	SessionID string `json:"session_id"`
-	Project   string `json:"project"`
-	TurnID    string `json:"turn_id"`
-	Text      string `json:"text,omitempty"`
-}
-
-func (Prediction) Kind() string { return "session.prediction" }
-func (v Prediction) Valid() bool {
-	return (Predict{v.SessionID, v.Project, v.TurnID}).Valid() && (v.Text == "" ||
-		taskField(v.Text, 512) && !strings.HasPrefix(v.Text, "/") && !strings.HasPrefix(v.Text, "／"))
-}
-
 // A selected branch is pinned to the advertised commit. No paths, arbitrary
 // Git revisions or command line arguments are accepted from the phone.
 type Worktree struct {

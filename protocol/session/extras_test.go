@@ -45,7 +45,7 @@ func TestPanelKindsAndDestinations(t *testing.T) {
 	}
 }
 
-func TestCommandAndSuggestionBoundaries(t *testing.T) {
+func TestCommandBoundaries(t *testing.T) {
 	q := RunCommand{SessionID: "session", Project: GeneralProject, ID: "id", Args: "review", Confirmed: true}
 	if !q.Valid() {
 		t.Fatal("valid confirmed command")
@@ -67,16 +67,6 @@ func TestCommandAndSuggestionBoundaries(t *testing.T) {
 		c.Name = name
 		if c.Valid() {
 			t.Fatal(name)
-		}
-	}
-	v := Prediction{Project: "project", SessionID: "s", TurnID: "latest", Text: "再看看小屏幕"}
-	if !v.Valid() {
-		t.Fatal("valid prediction")
-	}
-	for _, text := range []string{"/run", "／delete", "abc\ndef", " text", "x\u2028b", strings.Repeat("x", 513)} {
-		v.Text = text
-		if v.Valid() {
-			t.Fatal(text)
 		}
 	}
 }

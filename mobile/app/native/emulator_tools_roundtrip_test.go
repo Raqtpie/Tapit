@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 
@@ -80,6 +79,9 @@ func TestSessionToolsLabRoundTrip(t *testing.T) {
 			if turn.TurnID == "" || !turn.Final || turn.State != "completed" {
 				t.Fatal("missing completed turn")
 			}
+			if (turn.PromptSuggestion != "") != (host.Name == "codex" || host.Name == "cc") {
+				t.Fatal("unexpected native composer hint")
+			}
 			panel := call(session.PanelRead{SessionID: root.ID, Project: root.Project}).(*session.Panel)
 			count := map[string]int{}
 			for _, row := range panel.Items {
@@ -116,21 +118,8 @@ func TestSessionToolsLabRoundTrip(t *testing.T) {
 					t.Fatal("missing forks or questions")
 				}
 			}
-			if slices.Contains(host.Capabilities, "session.predict") != (host.Name != "agy") {
-				t.Fatal("unexpected prediction capability")
-			}
-			if host.Name != "agy" {
-				q := session.Predict{SessionID: root.ID, Project: root.Project, TurnID: "stale"}
-				if got := call(q).(*session.Result); got.Accepted || got.Code != "not_available" {
-					t.Fatal("stale prediction")
-				}
-				q.TurnID = turn.TurnID
-				if call(q).(*session.Prediction).Text == "" {
-					t.Fatal("missing prediction")
-				}
-			}
 			if call(read).(*message.Delta).TurnID != turn.TurnID {
-				t.Fatal("related input or prediction changed root")
+				t.Fatal("related input changed root")
 			}
 			menu := call(session.CommandsRead{SessionID: root.ID, Project: root.Project}).(*session.Commands)
 			if len(menu.Items) < 2 {

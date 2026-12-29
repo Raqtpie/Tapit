@@ -17,7 +17,7 @@ async function rig(t: TestContext, agent = 'codex', project = 'p') {
     'agent.route', 'session.panel', 'session.list', 'session.read', 'session.history',
     'message.send', 'message.steer', 'message.model', 'session.stop', 'session.stop.all',
     'session.continue', 'approval.decision', 'question.answer', 'session.task', 'attachment.chunks',
-    'model.set', 'permission.set', 'session.predict', 'session.commands', 'session.file.read',
+    'model.set', 'permission.set', 'session.commands', 'session.file.read',
   ] }]
   const sessions = [{ id: 'root', project, title: 'Parent' }, { id: 'listed', project, title: 'Listed' }]
   const panels: Record<string, PanelItem[]> = {}
@@ -150,7 +150,7 @@ test('a read-only panel offer also restricts a normal catalog row for the whole 
   c.store.getState().actions.setDraft(r, 'blocked')
   assert.equal(c.uploads.supported(r), false)
   for (const key of ['session.stop', 'session.continue', 'message.send', 'message.steer', 'permission.set',
-    'approval.decision', 'question.answer', 'session.predict', 'session.commands', 'model.set', 'session.file.read'])
+    'approval.decision', 'question.answer', 'session.commands', 'model.set', 'session.file.read'])
     assert.equal(c.capability(r, key), false, key)
   await c.send(r)
   await c.advance(r)

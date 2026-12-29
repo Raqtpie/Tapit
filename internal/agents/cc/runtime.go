@@ -21,7 +21,7 @@ func (b *bridge) Capabilities() []string {
 	if checkDesktopHost() == nil {
 		caps = append(caps, "session.task")
 	}
-	var panel, commands, predict, trees bool
+	var panel, commands, promptSuggestions, trees bool
 	var modelWrite, startOptions, stopAll, steer, startMode, archive, remove, rename bool
 	b.mu.Lock()
 	for id, e := range b.engines {
@@ -30,7 +30,7 @@ func (b *bridge) Capabilities() []string {
 		}
 		panel = panel || e.canPanel
 		commands = commands || e.canCommands
-		predict = predict || e.canPredict
+		promptSuggestions = promptSuggestions || e.canPromptSuggestion
 		trees = trees || e.selection.FirstGate && e.selection.Worktree
 		modelWrite = modelWrite || e.writableModel()
 		startMode = startMode || e.job == nil && b.offersStartMode(e, "", "")
@@ -57,8 +57,8 @@ func (b *bridge) Capabilities() []string {
 	if commands {
 		caps = append(caps, "session.commands")
 	}
-	if predict {
-		caps = append(caps, "session.predict")
+	if promptSuggestions {
+		caps = append(caps, "session.prompt-suggestion")
 	}
 	if trees && b.cfg.Create && discoveryEnabled(b.cfg) {
 		caps = append(caps, "session.worktree")
@@ -404,11 +404,15 @@ func (b *bridge) Read(_ context.Context, q session.Read) (protocol.Payload, erro
 	if !final {
 		state = "running"
 	}
-	return message.Delta{
+	delta := message.Delta{
 		SessionID: q.SessionID, TurnID: t.TID, Step: step, Offset: to, Text: string(chars[from:to]),
 		State: state, Final: final, Reset: reset,
 		DesktopApprovalPending: q.IncludeDesktopApproval && !final && b.desktopWaiting(e, q.SessionID),
 		ApprovalExpired:        final && state == "completed" && t.ApprovalExpired,
 		ContinuationBlocked:    final && state == "cancelled" && t.ContinuationBlocked,
-	}, nil
+	}
+	if q.IncludePromptSuggestion && delta.CanSuggest() {
+		delta.PromptSuggestion = b.visiblePromptSuggestion(e, q)
+	}
+	return delta, nil
 }

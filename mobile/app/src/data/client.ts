@@ -19,7 +19,7 @@ import { ApprovalQueue } from './approvalQueue.ts'
 import { Telemetry, type ChangeScope } from './telemetry.ts'
 import { PanelSync, type PanelItem } from './panel.ts'
 import { RelatedSessions } from './related.ts'
-import { PredictionSync } from './prediction.ts'
+import { PromptHint } from './promptHint.ts'
 
 // Each client gets a separate set of services. Only Client is exposed to views.
 export class ClientRuntime {
@@ -61,8 +61,7 @@ export class Client {
   private readonly ctx: ClientRuntime
   readonly modelSettings = new ModelSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room))
   readonly permissions = new PermissionSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room))
-  readonly prediction = new PredictionSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room),
-    () => this.ctx.connection.generation)
+  readonly promptHint = new PromptHint(this)
   readonly store: ViewStore
   private systemLocale?: string
   desktops: Desktop[] = []
@@ -156,6 +155,7 @@ export class Client {
     }
   }
   dispose() {
+    this.promptHint.leave()
     this.ctx.push.dispose()
     this.ctx.connection.setPolling(false)
     this.ctx.connection.disconnect()

@@ -2,7 +2,6 @@ package codex
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -17,32 +16,16 @@ import (
 // and a second, unsubscribed connection. No real session or model is used.
 func TestIsolatedCodexComposer(t *testing.T) {
 	model := &historyModel{}
-	pending, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
 	mock := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/responses" {
 			var body struct {
 				Input json.RawMessage
-				Tools []json.RawMessage
 			}
 			if json.NewDecoder(r.Body).Decode(&body) != nil {
 				t.Error("missing model request")
 			}
 			has := func(text string) bool { return bytes.Contains(body.Input, []byte(text)) }
-			switch model.seq.Load() {
-			case 1:
-				if len(body.Tools) != 0 || !has(predictionPrompt) || !has("Adjust the layout") || !has("R001") {
-					t.Error("sample used tools or lost conversation context")
-				}
-			case 2:
-				if has(predictionPrompt) {
-					pending <- struct{}{}
-					select {
-					case <-r.Context().Done():
-						stopped <- struct{}{}
-					case <-time.After(4 * time.Second):
-					}
-					return
-				}
+			if model.seq.Load() == 1 {
 				if !has("fixture-skill-instruction") || !has("mobile argument") {
 					t.Error("native skill input did not resolve")
 				}
@@ -82,32 +65,6 @@ func TestIsolatedCodexComposer(t *testing.T) {
 		return turn{}
 	}
 	original := await("")
-	q := session.Predict{SessionID: info.ID, Project: p.ID, TurnID: original.ID}
-	suggestion, err := phone.Predict(ctx, q)
-	if err != nil || suggestion.Text != "R002" || suggestion.TurnID != original.ID {
-		t.Fatal("missing prediction", err)
-	}
-	short, cancel := context.WithCancel(ctx)
-	defer cancel()
-	inflight := composerRPC(func() (session.Prediction, error) { return phone.Predict(short, q) })
-	select {
-	case <-pending:
-		cancel()
-	case <-time.After(4 * time.Second):
-		t.Fatal("sample did not reach loopback model")
-	}
-	if res := <-inflight; res.err == nil || res.out.Text != "" {
-		t.Fatal("cancelled prediction returned a candidate")
-	}
-	select {
-	case <-stopped:
-	case <-time.After(4 * time.Second):
-		t.Fatal("sample cancellation did not reach loopback model")
-	}
-	page, err := desktop.turns(ctx, id, 5, "")
-	if err != nil || len(page.Data) != 1 || page.Data[0].ID != original.ID || len(page.Data[0].Items) != len(original.Items) {
-		t.Fatal("sampling changed chat history")
-	}
 	last := original.ID
 	for _, name := range []string{"layout-check", "review", "compact"} {
 		list, err := phone.Commands(ctx, session.CommandsRead{SessionID: info.ID, Project: p.ID})
@@ -131,7 +88,7 @@ func TestIsolatedCodexComposer(t *testing.T) {
 			t.Fatal("accepted an obsolete command handle")
 		}
 	}
-	if _, err := phone.Predict(ctx, q); err == nil || model.seq.Load() != 5 {
-		t.Fatal("stale sample or extra model request")
+	if model.seq.Load() != 4 {
+		t.Fatal("unexpected model request count", model.seq.Load())
 	}
 }

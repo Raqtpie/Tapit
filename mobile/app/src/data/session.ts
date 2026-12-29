@@ -118,6 +118,7 @@ export type Page = {
   body: { session_id: string; entries: Entry[]; more?: boolean }
 }
 type Delta = {
+  prompt_suggestion?: string
   approval_expired?: boolean
   continuation_blocked?: boolean
   desktop_approval_pending?: boolean
@@ -133,7 +134,6 @@ type Delta = {
 export type Reply =
   | { type: 'session.panel'; body: import('./panel.ts').Panel }
   | { type: 'session.workspace'; body: import('./worktree.ts').Workspace }
-  | { type: 'session.prediction'; body: { session_id: string; project: string; turn_id: string; text?: string } }
   | { type: 'session.commands'; body: import('./slashCommands.ts').CommandList }
   | { type: 'session.command.result'; body: import('./slashCommands.ts').CommandResult }
   | { type: 'session.file.block'; body: import('./replyFiles.ts').FileBlock }

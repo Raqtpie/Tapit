@@ -117,11 +117,6 @@ type CommandHandler interface {
 	RunCommand(context.Context, session.RunCommand) (session.CommandResult, error)
 }
 
-// Predictor must match the completed turn without resuming the session.
-type Predictor interface {
-	Predict(context.Context, session.Predict) (session.Prediction, error)
-}
-
 // WorkspaceReader lists allowed bases. Start must independently verify the
 // selected revision and the resulting worktree before submitting a prompt.
 type WorkspaceReader interface {

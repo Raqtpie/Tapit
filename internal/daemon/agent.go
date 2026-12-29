@@ -54,11 +54,6 @@ func fitCatalog[T any](items []T, incomplete *bool) []T {
 	return items
 }
 
-type predictionTarget struct {
-	agent string
-	session.Predict
-}
-
 func (r *deviceRouter) deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostRequest) protocol.Payload {
 	denied := session.Result{Code: "not_available"}
 	if ctx.Err() != nil || f.Body == nil || !f.Body.Valid() {
@@ -160,24 +155,6 @@ func (r *deviceRouter) deviceReply(ctx context.Context, db repo.Store, link repo
 			return res
 		}
 		return failedReceipt(v)
-	case *session.Predict:
-		predictor, ok := a.(agents.Predictor)
-		if !ok || !hasCapability(a, "session.predict") {
-			return denied
-		}
-		if !claim() {
-			return duplicate
-		}
-		// Request IDs are per phone. Also prevent two phones from spending
-		// model calls on the same turn at once, without sharing a reply.
-		key := predictionTarget{name, *v}
-		if _, busy := r.predictions.LoadOrStore(key, struct{}{}); busy {
-			return duplicate
-		}
-		defer r.predictions.Delete(key)
-		if res, err := predictor.Predict(ctx, *v); err == nil && res.SessionID == v.SessionID && res.Project == v.Project && res.TurnID == v.TurnID && res.Valid() {
-			return res
-		}
 	case *session.WorkspaceRead:
 		if reader, ok := workspaceReader(a, liveCapabilities(a)); ok && v.Agent == name {
 			if res, err := reader.Workspace(ctx, *v); err == nil && res.Agent == name && res.Project == v.Project && res.Valid() {
@@ -549,8 +526,6 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 						_, implemented = client.(agents.PanelReader)
 					case "session.commands":
 						_, implemented = client.(agents.CommandHandler)
-					case "session.predict":
-						_, implemented = client.(agents.Predictor)
 					case "session.worktree":
 						implemented = worktrees
 					case "message.steer":

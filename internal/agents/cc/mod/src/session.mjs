@@ -8,8 +8,7 @@ import { poll, startHeartbeat, stopHeartbeat } from './heartbeat.mjs'
 import { commandTurn } from './composer.mjs'
 
 async function onSessionStart($,e,next){
-  turnState.prediction?.abort()
-  turnState.prediction=turnState.hostCommand=sessionState.commandRegistration=undefined
+  turnState.hostCommand=sessionState.commandRegistration=undefined
   modelStore.gatewayCache=modelStore.desktopMenu=creationState.preparing=undefined
   modelStore.gatewayLevels=modelStore.usedGateway=modelStore.gatewayRoute=undefined
   taskState.tree=null;taskState.taskSupport=undefined;taskState.stoppedTasks.clear()
@@ -70,7 +69,7 @@ async function onTurnStart($,e,next){
   const warming=sessionState.spare&&!e.agentId
   if(warming&&!await attachSpare($,sessionState.spare))return next(e)
   if(sessionState.workspace&&!e.agentId){
-    turnState.prediction?.abort()
+    turnState.promptHint=undefined
     // A delayed idle sample must never retire this or any later turn.
     reviewState.nativeIdleSent=true
     if(reviewState.nativeReview)await closeNative($,reviewState.nativeReview)

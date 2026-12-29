@@ -87,10 +87,6 @@ func payload(kind string) Payload {
 		return new(session.RunCommand)
 	case "session.command.result":
 		return new(session.CommandResult)
-	case "session.predict":
-		return new(session.Predict)
-	case "session.prediction":
-		return new(session.Prediction)
 	case "session.workspace.read":
 		return new(session.WorkspaceRead)
 	case "session.workspace":
@@ -198,12 +194,12 @@ func (w wire) routed(p Payload) bool {
 		return w.Agent != "" && w.Agent == v.Agent && w.ReplyTo == ""
 	case *session.Manage, session.Manage, *session.FileStream, session.FileStream,
 		*session.PanelRead, session.PanelRead, *session.CommandsRead, session.CommandsRead,
-		*session.RunCommand, session.RunCommand, *session.Predict, session.Predict,
+		*session.RunCommand, session.RunCommand,
 		*AttachmentBegin, AttachmentBegin, *AttachmentChunk, AttachmentChunk, *AttachmentCancel, AttachmentCancel:
 		return w.Agent != "" && w.ReplyTo == ""
 	case *session.FileStreamHead, session.FileStreamHead, *session.Panel, session.Panel,
 		*session.Commands, session.Commands, *session.CommandResult, session.CommandResult,
-		*session.Prediction, session.Prediction, *session.Workspace, session.Workspace:
+		*session.Workspace, session.Workspace:
 		return w.ReplyTo != "" && w.Agent == ""
 	case *message.Steer:
 		return w.routed(*v)

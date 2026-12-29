@@ -66,7 +66,7 @@ export class RoomSync {
     }
   }
   suspendRoom(r: Room) {
-    this.client.prediction.leave(r)
+    this.client.promptHint.leave(r)
     if (this.client.active === r) this.ctx.connection.cancelStream()
     r.sendingDraft = false
     finishSteer(r, pendingSteer(r), false)
@@ -118,7 +118,7 @@ export class RoomSync {
     this.client.permissions.clear()
     this.client.active = undefined
     if (!r) return
-    this.client.prediction.leave(r)
+    this.client.promptHint.leave(r)
     if (r.phase === 'completed' || r.phase === 'cancelled' || r.phase === 'failed')
       this.idleSince.set(r, Date.now())
     r.expiredApprovalTurn = undefined
@@ -365,6 +365,7 @@ export class RoomSync {
     }
     r.lastSync = Date.now()
     if (frame.type !== 'message.delta' || frame.body.session_id !== r.id) {
+      this.client.promptHint.leave(r)
       r.expiredApprovalTurn = undefined
       r.desktopApprovalTurn = undefined
     }
@@ -489,11 +490,13 @@ export class RoomSync {
           turn !== r.turn || step !== r.step || offset !== r.offset) return
     }
     if (!changed) {
+      const hintChanged = this.client.promptHint.observe(r, b.final && b.state === 'completed' ? b.prompt_suggestion : undefined)
       // A tool can advance without a single character of assistant text.
       r.step = b.step
       r.offset = b.offset
       this.repairHistory(r)
       telemetry()
+      if (hintChanged) this.client.emit()
       return
     }
     if (newlyBlocked) this.ctx.actions.closeContinuation(r, b.turn_id)
@@ -530,8 +533,7 @@ export class RoomSync {
     // After a submitted send, waiting -> running is the expected next turn.
     const completedHere = !force && previous === 'running' && next === 'completed' &&
       !changedTurn && !!turn && turn !== 'idle'
-    const suggest = force || changedTurn || previous !== next
-      ? this.client.prediction.observe(r, force, completedHere) : undefined
+    this.client.promptHint.observe(r, b.final && b.state === 'completed' ? b.prompt_suggestion : undefined)
     if (r.queue.length && ((changedTurn && previous !== 'waiting' && previous !== 'unknown') ||
         (b.final && !completedHere))) r.paused = true
     if (r === this.client.active && !force && (changedTurn || previous !== next) && (b.final || changedTurn)) {
@@ -544,7 +546,6 @@ export class RoomSync {
       if (this.ctx.actions.canPost(r)) await this.ctx.actions.advance(r)
       else r.paused = true
     }
-    if (suggest && this.ctx.connection.foreground && this.readTickets.get(r) === ticket) suggest()
     this.client.emit()
   }
   // Frequent deltas continually move lastSync. A failed head read needs its

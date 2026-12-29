@@ -1,11 +1,12 @@
 import { commandZh } from './commands.ts'
-import { predictionZh } from './prediction.ts'
 import { panelZh } from './panel.ts'
 import { worktreeZh } from './worktree.ts'
 // Canonical keys; English stays complete against this key set.
 export const zh = {
   ...commandZh,
-  ...predictionZh,
+  'chat.hint.fill': '填入',
+  'chat.hint.fillA11y': '填入草稿，稍后手动发送。建议内容为「{text}」',
+  'chat.hint.dismiss': '隐藏建议',
   ...panelZh,
   ...worktreeZh,
   'common.back': '返回',

@@ -100,18 +100,20 @@ GOOS=windows GOARCH=amd64 go build ./protocol/...
 
 ## 会话摘要、输入工具和工作树
 
-这些可选请求需要当前连接在目标 Agent 上协商相应 controls 特性及 agent.route。只有 session.start 继续使用原有的正文路由，其他请求用帧的 agent 确定宿主。普通会话在需要项目绑定时沿用 @general。断线后重新协商，来自旧连接的目标和操作不能沿用。
+当前连接需与目标 Agent 协商 agent.route 及相应特性。输入建议属于 telemetry，通过已有的 session.read 返回。摘要、命令和工作树属于 controls。只有 session.start 继续使用原有的正文路由，其他请求用帧的 agent 确定宿主。普通会话在需要项目绑定时沿用 @general。断线后重新协商，来自旧连接的目标和操作不能沿用。
 
 | 特性 | 请求 | 应答 | 用途 |
 | --- | --- | --- | --- |
 | session.panel | session.panel.read | session.panel | 按 session_id 和 project 读取一次分组信息。incomplete 为真表示还有未核验或超出上限的内容。 |
 | session.commands | session.commands.read | session.commands | 列出允许在当前会话执行的命令。展示名称和来源，保留宿主提供的 id。 |
 | session.commands | session.command | session.command.result | 经用户确认后发送 id、可选 args 和 confirmed。回执 text 仅用于展示。started 表示需跟踪新回合。 |
-| session.predict | session.predict | session.prediction | 按需生成，或在用户开启本次会话的自动建议后触发。以 session_id、project、turn_id 核实上一条完成的回合。空 text 表示没有建议。 |
+| session.prompt-suggestion | session.read | session.read.result | 可选的 delta.prompt_suggestion 只随原生事件到达后的完成回合返回。未提供时立即隐藏。 |
 | session.worktree | session.workspace.read | session.workspace | 帧和正文均绑定 agent，按 project 返回可选本地分支 name 及完整 revision，另需 session.start。 |
 
 面板条目的 id 用于分组内去重。只有带 can_open、session_id、project 的独立目标才可进入。还要满足 session.history，写入需有 can_send、message.send 及目标操作本身的能力。子智能体仅展示信息或历史。打开相关会话后，所有消息、审批和排队均绑定目标自己的会话与回合，返回时恢复来源。PR、工作树与来源链接只提供展示信息。
 
-命令、预测和工作树新建都复用既有的请求认领机制。命令在提交时复核当前轮次与可用项。命令执行不明时保留草稿，不自动重试或降级成消息。生成建议可能产生模型用量，结果只供填入草稿，同一目标与回合不并发生成。
+命令和工作树新建复用既有的请求认领机制。命令在提交时复核当前轮次与可用项。命令执行不明时保留草稿，不自动重试或降级成消息。
+
+客户端和宿主通过 telemetry 的 prompt-suggestion 协商原生提示，依赖 agent.route 和 session.read。Codex 仅接收 thread/prediction/updated 中与已订阅线程及当前回合相符的完成结果。Claude Desktop 仅转交插件收到、来源为宿主且确认已显示的 prompt.suggest。可显示的文本是 512 字节以内的单行普通文字，最多保留 30 秒，缺失、失效和错轮都隐藏。没有主动生成请求。用户点「填入」后仍需手动发送。这与回复中的快捷选项和 Claude 任务卡相互独立。
 
 创建时可在 session.start 中附加 worktree 对象，字段 base 为选定本地分支，revision 为该分支当时的 40 或 64 位小写十六进制提交号。主机核验原仓库、基准和新工作树，再向目标会话交付正文。新会话的 project 仍为原授权项目。创建失败不改用共享目录，不删除已经由宿主创建的对象。不传 worktree 即保持原有行为。

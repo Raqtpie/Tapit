@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"tapit/protocol/session"
 )
 
@@ -93,25 +91,13 @@ func commandMenu(id string, e *engine, list *commandList) (session.Commands, boo
 }
 
 // Called under b.mu. No wake, transcript lookup, CLI resume, or fallback.
-func (b *bridge) composerTarget(id, projectID string, prediction bool) *engine {
+func (b *bridge) composerTarget(id, projectID string) *engine {
 	e := b.live(id)
-	if !managementIdle(e) || e.project != projectID || b.managing[id] != nil || e.startEpoch == "" {
+	if !managementIdle(e) || !e.canCommands || isCLI(id) || e.project != projectID || b.managing[id] != nil || e.startEpoch == "" {
 		return nil
-	}
-	if isCLI(id) {
-		if !prediction || b.cli.running[id].first {
-			return nil
-		}
 	}
 	root, ok := b.observedRoot(id, e)
 	if !ok || e.observations.rootID == "" || hintIdentity(project{Path: root}) != e.observations.rootID {
-		return nil
-	}
-	if prediction {
-		if !e.canPredict || e.current.State != "completed" || e.current.ApprovalExpired || e.current.TID == "" || e.current.TID == "idle" {
-			return nil
-		}
-	} else if !e.canCommands {
 		return nil
 	}
 	return e
@@ -122,7 +108,7 @@ func (b *bridge) Commands(ctx context.Context, q session.CommandsRead) (session.
 		return session.Commands{}, errInactive
 	}
 	b.mu.Lock()
-	e := b.composerTarget(q.SessionID, q.Project, false)
+	e := b.composerTarget(q.SessionID, q.Project)
 	if e == nil || e.job != nil {
 		b.mu.Unlock()
 		return session.Commands{}, errInactive
@@ -135,7 +121,7 @@ func (b *bridge) Commands(ctx context.Context, q session.CommandsRead) (session.
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ctx.Err() != nil || b.composerTarget(q.SessionID, q.Project, false) != e || e.job != nil || e.startEpoch != epoch || e.current.TID != tid {
+	if ctx.Err() != nil || b.composerTarget(q.SessionID, q.Project) != e || e.job != nil || e.startEpoch != epoch || e.current.TID != tid {
 		return session.Commands{}, errInactive
 	}
 	menu, ok := commandMenu(q.SessionID, e, v.CommandList)
@@ -175,7 +161,7 @@ func (b *bridge) RunCommand(ctx context.Context, q session.RunCommand) (session.
 
 func (b *bridge) currentComposer(e *engine, c *command) bool {
 	s := c.composer
-	return e != nil && s != nil && s.ctx.Err() == nil && b.composerTarget(c.ID, c.Project, c.Op == "predict") == e &&
+	return e != nil && s != nil && s.ctx.Err() == nil && b.composerTarget(c.ID, c.Project) == e &&
 		s.epoch == e.startEpoch && c.SID == e.sid && c.TID == e.current.TID && (e.job == nil || e.job == c)
 }
 
@@ -183,15 +169,8 @@ func (b *bridge) currentComposer(e *engine, c *command) bool {
 // commands only the matching record in the fresh menu can be dispatched.
 func (b *bridge) armComposer(e *engine, v event) any {
 	c := e.job
-	if e.prediction != nil && e.prediction.Key == v.Key {
-		c = e.prediction
-	}
-	if c == nil || !c.taken || c.Key != v.Key || !b.currentComposer(e, c) || c.composer.armed {
+	if c == nil || c.Op != "runCommand" || !c.taken || c.Key != v.Key || !b.currentComposer(e, c) || c.composer.armed {
 		return nil
-	}
-	if c.Op == "predict" {
-		c.composer.armed = true
-		return map[string]bool{"armed": true}
 	}
 	menu, ok := commandMenu(c.ID, e, v.CommandList)
 	if !ok {
@@ -216,42 +195,4 @@ func (b *bridge) commandAccepted(e *engine, c *command, r *commandReceipt) bool 
 		return r.Text == "" && r.Name != "context" && r.Name != "compact" && r.TID != c.TID && r.TID == e.current.TID && r.TID != "idle"
 	}
 	return r.Text != "" && b.currentComposer(e, c)
-}
-
-// A fork can run for seconds. It owns neither the ordinary send/stop slot
-// nor the history reader. A new turn invalidates its result on both sides.
-func (b *bridge) Predict(ctx context.Context, q session.Predict) (session.Prediction, error) {
-	if !q.Valid() {
-		return session.Prediction{}, errInactive
-	}
-	ctx, cancel := context.WithTimeout(ctx, composerTimeout)
-	defer cancel()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	e := b.composerTarget(q.SessionID, q.Project, true)
-	if e == nil || e.job != nil || e.prediction != nil || e.current.TID != q.TurnID || ctx.Err() != nil {
-		return session.Prediction{}, errInactive
-	}
-	if worker := b.cli.running[q.SessionID]; worker != nil {
-		worker.used = time.Now()
-	}
-	c := &command{Op: "predict", ID: q.SessionID, SID: e.sid, Project: q.Project, TID: q.TurnID,
-		Key: uuid.NewString(), reply: make(chan event, 1), composer: &composerDispatch{ctx: ctx, epoch: e.startEpoch}}
-	e.prediction = c
-	b.mu.Unlock()
-	var v event
-	select {
-	case <-ctx.Done():
-	case v = <-c.reply:
-	}
-	b.mu.Lock()
-	if e.prediction == c {
-		e.prediction = nil
-	}
-	p := v.Prediction
-	if !v.OK || v.Key != c.Key || p == nil || !p.Valid() || strings.HasPrefix(p.Text, "!") || p.SessionID != c.ID || p.Project != c.Project ||
-		p.TurnID != c.TID || !b.currentComposer(e, c) {
-		return session.Prediction{}, errInactive
-	}
-	return *p, nil
 }

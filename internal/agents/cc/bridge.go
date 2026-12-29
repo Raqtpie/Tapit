@@ -29,7 +29,8 @@ type event struct {
 	Panel                                                 *panelReport
 	CommandList                                           *commandList
 	CommandResult                                         *commandReceipt
-	Prediction                                            *session.Prediction
+	PromptSuggestion                                      *nativePrompt
+	CanPromptSuggestion                                   bool
 	TurnEffort, FirstStage                                string
 	Delivered                                             map[int][]string
 	Widgets                                               map[int][]string
@@ -43,7 +44,6 @@ type event struct {
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
 	CanPanel                                              bool                `json:"canPanel,omitempty"`
 	CanCommands                                           bool                `json:"canCommands,omitempty"`
-	CanPredict                                            bool                `json:"canPredict,omitempty"`
 	DesktopWait                                           bool                `json:"desktopWait,omitempty"`
 	CLIInput                                              json.RawMessage
 	Launch                                                string
@@ -123,13 +123,11 @@ type command struct {
 func (c *command) modeCall() bool { return c.Op == "enterPlan" || c.Op == "desktopMode" }
 
 type engine struct {
-	prediction    *command
 	taskOffers    map[string]taskOffer
 	management    map[string]managementOffer
 	canSteer      bool
 	canPanel      bool
 	canCommands   bool
-	canPredict    bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
 	sid, project  string
@@ -156,6 +154,10 @@ type engine struct {
 	reviewGeneration uint64
 	question         *pendingQuestion
 	stopAll          bool
+
+	canPromptSuggestion bool
+	promptSuggestion    nativePrompt
+	promptShown         time.Time
 }
 type bridge struct {
 	taskClaims      map[string]int64
@@ -189,10 +191,7 @@ type bridge struct {
 }
 
 func (e *engine) clear() {
-	if e.prediction != nil {
-		e.prediction.reply <- event{}
-		e.prediction = nil
-	}
+	e.promptSuggestion = nativePrompt{}
 	e.invalidateHistory()
 	e.desktopWait = desktopWaitState{}
 	e.clearPlanExit()
@@ -300,7 +299,6 @@ func (b *bridge) handle(op string, v event) any {
 		e.canSteer = !isCLI(v.ID) && v.CanSteer
 		e.canCommands = !isCLI(v.ID) && v.CanCommands
 		e.canPanel = v.CanPanel
-		e.canPredict = v.CanPredict
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {
@@ -360,6 +358,7 @@ func (b *bridge) handle(op string, v event) any {
 			r.first = false
 		}
 		e.observeQuestion(v)
+		e.observePromptSuggestion(v)
 		b.observeDesktopWait(e, v)
 		if exit := b.pollPlanExit(e, v); exit != nil {
 			return exit
@@ -368,6 +367,9 @@ func (b *bridge) handle(op string, v event) any {
 			return out
 		}
 		out := map[string]any{"refresh": time.Since(b.indexed) > 12*time.Second}
+		if e.canPromptSuggestion {
+			out["promptEpoch"] = e.startEpoch
+		}
 		if len(gatewayLevels) > 0 {
 			out["gatewayLevels"] = gatewayLevels
 		}
@@ -438,6 +440,7 @@ func (b *bridge) handle(op string, v event) any {
 			return nil
 		}
 		if op == "/turn" {
+			e.promptSuggestion = nativePrompt{}
 			if v.peerPID != e.desktopWait.pid {
 				e.desktopWait = desktopWaitState{}
 			}

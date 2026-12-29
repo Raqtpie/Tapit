@@ -1,4 +1,4 @@
-import { cfg, creationState, planState, questionState, reviewState, sessionState, turnState } from './state.mjs'
+import { bridgeState, cfg, creationState, planState, questionState, reviewState, sessionState, turnState } from './state.mjs'
 import { bound, identify } from './binding.mjs'
 import { emit, rpc } from './transport.mjs'
 
@@ -49,38 +49,49 @@ function composerIdle(cmd,last) {
     !turnState.active&&!turnState.pending&&!turnState.steering&&!planState.modeFlight&&
     !creationState.child&&!creationState.preparing&&!reviewState.review&&!reviewState.nativeReview&&!questionState.question
 }
+// Only observe what the host has already shown. A suggestion carries no
+// turn ID of its own. Pin the exact completed main turn across next(e)
+// and the next verified heartbeat. Never look at the prompt box or history.
+function nativeHintCurrent(hint) {
+  return !cfg.launch&&!!hint.epoch&&hint.epoch===bridgeState.promptEpoch&&hint.owner===sessionState.workspace&&
+    hint.last?.state==='completed'&&!hint.last.approvalExpired&&!!hint.tid&&hint.tid!=='idle'&&
+    composerIdle(hint,hint.last)&&!turnState.hostCommand
+}
+async function observePromptSuggestion($,e,next) {
+  turnState.promptHint=undefined
+  if(e.origin?.kind!=='suggestion'||e.agentId||typeof e.text!=='string'||!e.text||e.text!==e.text.trim()||
+     e.text.length>512||unsafeLabel.test(e.text)||/^[!／/]/u.test(e.text))return next(e)
+  const last=turnState.last,owner=sessionState.workspace
+  const hint={id:sessionState.me?.id,sid:sessionState.sid,project:owner?.id,owner,last,tid:last?.tid,epoch:bridgeState.promptEpoch}
+  if(!nativeHintCurrent(hint)||e.turnId!==undefined&&e.turnId!==hint.tid)return next(e)
+  turnState.promptHint=hint
+  const result=await next(e)
+  if(turnState.promptHint===hint){
+    if(result?.isShown===true&&nativeHintCurrent(hint)&&new TextEncoder().encode(e.text).length<=512){
+      hint.text=e.text
+      hint.until=performance.now()+30000
+    }else turnState.promptHint=undefined
+  }
+  return result
+}
+function clearPromptSuggestion($,e,next) {
+  turnState.promptHint=undefined
+  return next(e)
+}
+function promptSuggestionReport(verified) {
+  const hint=turnState.promptHint
+  if(!hint?.text)return
+  if(!verified||!nativeHintCurrent(hint)||performance.now()>=hint.until){
+    turnState.promptHint=undefined
+    return
+  }
+  return {tid:hint.tid,epoch:hint.epoch,text:hint.text}
+}
 async function composerReady($,cmd,last,row) {
   if(!composerIdle(cmd,last)||row.sessionId!==cmd.id||row.isRunning||row.cliSessionId&&row.cliSessionId!==cmd.sid)return false
   const status=(await $.session.info()).state?.status
   return (!status||status==='idle')&&await bound($)&&composerIdle(cmd,last)
 }
-function predictionText(answer) {
-  if(!answer?.isAnswered||typeof answer.text!=='string')return ''
-  const text=answer.text.trim()
-  if(!text||text==='NONE'||/^[!／/]/u.test(text)||unsafeLabel.test(text)||
-     text.length>512||new TextEncoder().encode(text).length>512)return ''
-  return text
-}
-async function generatePrediction($,cmd,last) {
-  if(!last||last.state!=='completed'||last.approvalExpired||!cmd.tid||cmd.tid==='idle'||turnState.prediction)
-    throw Error('No completed turn')
-  const stop=turnState.prediction=new AbortController()
-  const timer=$.clock.after(8000,()=>stop.abort())
-  try{
-    const grant=await rpc($,'composer/arm',{key:cmd.key})
-    if(grant?.armed!==true||!composerIdle(cmd,last)||stop.signal.aborted)throw Error('Turn changed')
-    // Preserve the main request's cache prefix. Do not submit a message,
-    // inspect history, change effort, or enable Claude's automatic suggestions.
-    const answer=await $.model.fork({prompt:'Suggest the next short message the user is likely to type, in their own language and style. Reply immediately with just that one line, without quotes, commands, tools or explanation. Do not grant approvals or include private details. If there is no clear next request, return NONE.'},{signal:stop.signal})
-    if(stop.signal.aborted||!composerIdle(cmd,last)||!await composerReady($,cmd,last,await identify($)))
-      throw Error('Stale suggestion')
-    return {prediction:{session_id:cmd.id,project:cmd.project,turn_id:cmd.tid,text:predictionText(answer)}}
-  }finally{
-    timer.cancel()
-    if(turnState.prediction===stop)turnState.prediction=null
-  }
-}
-
 function commandText(text) {
   if(typeof text!=='string')return ''
   // A terminal host may style even /context. Keep plain, visible output
@@ -135,6 +146,7 @@ async function runHostCommand($,cmd,last) {
   const fresh=(await readCommands($,cmd)).items.find(c=>c.name===item.name)
   if(!fresh||fresh.source!==item.source||fresh.plugin!==item.plugin||fresh.description!==item.description||
      sessionState.commandRegistration!==commandList.registration||!composerIdle(cmd,last))throw Error('Menu changed')
+  turnState.promptHint=undefined
   const run=turnState.hostCommand={cmd,last,name:item.name,args:cmd.text||''}
   try{
     const answer=await $.command.run({command:run.name,args:run.args})
@@ -159,14 +171,14 @@ async function composerCommand($,cmd,row) {
     if(!composerIdle(cmd,last))throw Error('Session changed')
     return {commandList}
   }
-  if(cmd.op==='runCommand'&&cfg.launch)throw Error('No CLI commands')
+  if(cmd.op!=='runCommand'||cfg.launch)throw Error('Command unavailable')
   // Keep heartbeats, approval delivery and stop available while the host
   // resolves the action. Each operation receives one keyed acknowledgement.
   $.clock.after(1,async()=>{
     let result={ok:false}
     try{
       if(!await composerReady($,cmd,last,await identify($)))throw Error('Session changed')
-      const response=cmd.op==='predict'?await generatePrediction($,cmd,last):await runHostCommand($,cmd,last)
+      const response=await runHostCommand($,cmd,last)
       result={ok:true,...response}
     }catch{}
     if(sameComposer(cmd))await emit($,'ack',{key:cmd.key,...result})
@@ -174,4 +186,4 @@ async function composerCommand($,cmd,row) {
   return {deferred:true}
 }
 
-export { commandPrompt, commandTurn, composerCommand, observeCompact }
+export { clearPromptSuggestion, commandPrompt, commandTurn, composerCommand, observeCompact, observePromptSuggestion, promptSuggestionReport }

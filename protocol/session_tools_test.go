@@ -13,7 +13,7 @@ import (
 )
 
 func TestSessionToolsNegotiatePerAgent(t *testing.T) {
-	tools := []string{"session.panel", "session.commands", "session.predict", "session.worktree"}
+	tools := []string{"session.panel", "session.commands", "session.worktree"}
 	full := append(slices.Clone(tools), "agent.route", "session.start")
 	host := device.Snapshot{Agents: []device.Agent{
 		{Name: "codex", Available: true, Capabilities: full},
@@ -54,8 +54,6 @@ func TestSessionToolFramesAndBindings(t *testing.T) {
 			session.Commands{SessionID: "s", Project: "p", Items: []session.Command{{ID: "cmd", Name: "compact", Source: "builtin", Args: true}}}},
 		{"session.commands", session.RunCommand{SessionID: "s", Project: "p", ID: "cmd", Args: "focus", Confirmed: true},
 			session.CommandResult{SessionID: "s", Project: "p", ID: "cmd", Started: true}},
-		{"session.predict", session.Predict{SessionID: "s", Project: "p", TurnID: "turn"},
-			session.Prediction{SessionID: "s", Project: "p", TurnID: "turn", Text: "Show the tests"}},
 		{"session.worktree", session.WorkspaceRead{Agent: "cc", Project: "p"},
 			session.Workspace{Agent: "cc", Project: "p", Current: "main", Branches: []session.Branch{{Name: "main", Revision: rev}}}},
 		{"session.worktree", session.Start{Agent: "cc", Project: "p", Text: "go", Worktree: &session.Worktree{Base: "main", Revision: rev}},
@@ -130,7 +128,7 @@ func TestSessionToolFramesAndBindings(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &fields) != nil {
 				t.Fatal("invalid request fixture")
 			}
-			for _, key := range []string{"project", "session_id", "agent", "id", "turn_id"} {
+			for _, key := range []string{"project", "session_id", "agent", "id"} {
 				original, exists := fields[key]
 				if !exists {
 					continue
@@ -162,8 +160,6 @@ func TestSessionToolsRejectMalformedEnvelope(t *testing.T) {
 		`{"v":1,"id":"q","agent":"cc","type":"session.commands.read","body":{"session_id":"s","project":"p","wake":true}}`,
 		`{"v":1,"id":"q","agent":"cc","type":"session.command","body":{"session_id":"s","project":"p","id":"cmd","confirmed":true,"command":"extra"}}`,
 		`{"v":1,"id":"q","agent":"cc","type":"session.command","body":{"session_id":"s","project":"p","id":"cmd","confirmed":false}}`,
-		`{"v":1,"id":"q","agent":"cc","type":"session.predict","body":{"session_id":"s","project":"p","turn_id":"t","turn_id":"u"}}`,
-		`{"v":1,"id":"r","type":"session.prediction","body":{"session_id":"s","project":"p","turn_id":"t","text":"next"}}`,
 		`{"v":1,"id":"q","type":"session.start","body":{"agent":"cc","project":"p","text":"begin","worktree":null}}`,
 		`{"v":1,"id":"q","type":"session.start","body":{"agent":"cc","project":"p","text":"begin","worktree":{"base":"main","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"elsewhere"}}}`,
 	} {

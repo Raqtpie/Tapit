@@ -27,13 +27,9 @@ func offlineComposer(t *testing.T, ctx context.Context, b *bridge, read session.
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		e := b.live(read.SessionID)
-		return e != nil && e.canCommands && e.canPredict
+		return e != nil && e.canCommands
 	})
-	q := session.Predict{SessionID: read.SessionID, Project: project, TurnID: original}
-	if p, err := b.Predict(ctx, q); err != nil || p.Text != "Ready" || current().TurnID != original {
-		t.Fatalf("prediction %+v %v", p, err)
-	}
-	menu, err := b.Commands(ctx, session.CommandsRead{SessionID: q.SessionID, Project: project})
+	menu, err := b.Commands(ctx, session.CommandsRead{SessionID: read.SessionID, Project: project})
 	if err != nil {
 		t.Fatal("menu", err)
 	}
@@ -46,7 +42,7 @@ func offlineComposer(t *testing.T, ctx context.Context, b *bridge, read session.
 	}
 	invoke := func(name, args string) session.CommandResult {
 		t.Helper()
-		r, err := b.RunCommand(ctx, session.RunCommand{SessionID: q.SessionID, Project: project, ID: rows[name].ID, Args: args, Confirmed: true})
+		r, err := b.RunCommand(ctx, session.RunCommand{SessionID: read.SessionID, Project: project, ID: rows[name].ID, Args: args, Confirmed: true})
 		if err != nil {
 			t.Fatalf("%s failed, turn changed %v: %v", name, current().TurnID != original, err)
 		}
@@ -62,10 +58,7 @@ func offlineComposer(t *testing.T, ctx context.Context, b *bridge, read session.
 		d := current()
 		return d.TurnID != original && d.Final && d.Text == "Ready"
 	})
-	if _, err := b.Predict(ctx, q); err == nil {
-		t.Fatal("predicted from stale turn")
-	}
-	menu, err = b.Commands(ctx, session.CommandsRead{SessionID: q.SessionID, Project: project})
+	menu, err = b.Commands(ctx, session.CommandsRead{SessionID: read.SessionID, Project: project})
 	if err != nil {
 		t.Fatal("refresh commands", err)
 	}

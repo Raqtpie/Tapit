@@ -7,9 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"tapit/internal/agents"
 	repo "tapit/internal/storage/repository"
@@ -19,13 +17,12 @@ import (
 
 type toolsRuntime struct {
 	prepareRuntime
-	received   []protocol.Payload
-	panel      session.Panel
-	commands   session.Commands
-	result     session.CommandResult
-	prediction session.Prediction
-	workspace  session.Workspace
-	created    session.Info
+	received  []protocol.Payload
+	panel     session.Panel
+	commands  session.Commands
+	result    session.CommandResult
+	workspace session.Workspace
+	created   session.Info
 }
 
 func (r *toolsRuntime) Panel(_ context.Context, q session.PanelRead) (session.Panel, error) {
@@ -43,11 +40,6 @@ func (r *toolsRuntime) RunCommand(_ context.Context, q session.RunCommand) (sess
 	return r.result, r.err
 }
 
-func (r *toolsRuntime) Predict(_ context.Context, q session.Predict) (session.Prediction, error) {
-	r.received = append(r.received, q)
-	return r.prediction, r.err
-}
-
 func (r *toolsRuntime) Workspace(_ context.Context, q session.WorkspaceRead) (session.Workspace, error) {
 	r.received = append(r.received, q)
 	return r.workspace, r.err
@@ -61,7 +53,7 @@ func (r *toolsRuntime) Start(_ context.Context, q session.Start) (session.Info, 
 func newToolsRuntime() *toolsRuntime {
 	return &toolsRuntime{
 		prepareRuntime: prepareRuntime{capabilities: []string{
-			"session.panel", "session.commands", "session.predict", "session.worktree", "session.start", "session.history", "message.send",
+			"session.panel", "session.commands", "session.worktree", "session.start", "session.history", "message.send",
 		}},
 		panel: session.Panel{SessionID: "s", Project: "p", Items: []session.PanelItem{{
 			Kind: "side", ID: "item", Title: "Related", SessionID: "related", Project: "p", CanOpen: true, CanSend: true,
@@ -69,10 +61,9 @@ func newToolsRuntime() *toolsRuntime {
 		commands: session.Commands{SessionID: "s", Project: "p", Items: []session.Command{{
 			ID: "native", Name: "compact", Source: "builtin", Args: true,
 		}}},
-		result:     session.CommandResult{SessionID: "s", Project: "p", ID: "native", Started: true},
-		prediction: session.Prediction{SessionID: "s", Project: "p", TurnID: "t", Text: "Run tests"},
-		workspace:  session.Workspace{Agent: "codex", Project: "p", Current: "main", Branches: []session.Branch{{Name: "main", Revision: strings.Repeat("a", 40)}}},
-		created:    session.Info{ID: "new", Project: "p"},
+		result:    session.CommandResult{SessionID: "s", Project: "p", ID: "native", Started: true},
+		workspace: session.Workspace{Agent: "codex", Project: "p", Current: "main", Branches: []session.Branch{{Name: "main", Revision: strings.Repeat("a", 40)}}},
+		created:   session.Info{ID: "new", Project: "p"},
 	}
 }
 
@@ -88,7 +79,6 @@ func toolsCases(r *toolsRuntime) []toolCase {
 		{session.CommandsRead{SessionID: "s", Project: "p"}, &r.commands, false, "not_available"},
 		{session.WorkspaceRead{Agent: "codex", Project: "p"}, &r.workspace, false, "not_available"},
 		{session.RunCommand{SessionID: "s", Project: "p", ID: "native", Args: "focus", Confirmed: true}, &r.result, true, "rejected_or_unknown"},
-		{session.Predict{SessionID: "s", Project: "p", TurnID: "t"}, &r.prediction, true, "not_available"},
 		{session.Start{Agent: "codex", Project: "p", Text: "first", Worktree: &session.Worktree{Base: "main", Revision: strings.Repeat("a", 40)}},
 			&session.Snapshot{Agent: "codex", Sessions: []session.Info{r.created}}, true, "creation_not_confirmed"},
 	}
@@ -125,7 +115,7 @@ func TestSessionToolsNegotiatedPerAgentAndClaimedOnce(t *testing.T) {
 		}
 	}
 	state := hello(protocol.ClientOffer())
-	for _, cap := range []string{"session.panel", "session.commands", "session.predict", "session.worktree"} {
+	for _, cap := range []string{"session.panel", "session.commands", "session.worktree"} {
 		if !state.Agents[0].Offer.Has("controls", cap) || state.Agents[1].Offer.Has("controls", cap) {
 			t.Fatal("wrong agent offer", cap)
 		}
@@ -154,7 +144,7 @@ func TestSessionToolsNegotiatedPerAgentAndClaimedOnce(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(live.received, requests) || len(db.seen) != 3 {
+	if !reflect.DeepEqual(live.received, requests) || len(db.seen) != 2 {
 		t.Fatal("changed or repeated a host request", live.received)
 	}
 }
@@ -201,7 +191,7 @@ func TestSessionToolsRecheckLiveCapabilitiesBeforeDispatch(t *testing.T) {
 		case *session.WorkspaceRead:
 			v.Agent = "cc"
 			deny(q, "not_available")
-		case *session.Start, *session.RunCommand, *session.Predict:
+		case *session.Start, *session.RunCommand:
 			db.revoked = true
 			deny(q, "duplicate_or_revoked")
 			db.revoked = false
@@ -217,10 +207,10 @@ func TestSessionToolsRejectStaleAndMalformedReplies(t *testing.T) {
 				switch scenario {
 				case "mismatch":
 					r.panel.Project, r.commands.SessionID, r.workspace.Agent = "other", "other", "cc"
-					r.result.ID, r.prediction.TurnID, r.created.Project = "other", "other", "other"
+					r.result.ID, r.created.Project = "other", "other"
 				case "invalid":
 					r.panel.Items[0].Title, r.commands.Items[0].ID, r.workspace.Branches[0].Revision = "", "", "stale"
-					r.result.Started, r.prediction.Text, r.created.ID = false, "/compact", ""
+					r.result.Started, r.created.ID = false, ""
 				case "timeout":
 					r.err = context.DeadlineExceeded
 				}
@@ -252,53 +242,6 @@ func TestPanelNarrowsLiveActionsWithoutChangingHostState(t *testing.T) {
 			(item.SessionID != "") != open || (item.Project != "") != open || r.panel.Items[0] != original {
 			t.Fatal("incorrect live panel actions", caps, item)
 		}
-	}
-}
-
-type slowPredictor struct {
-	prepareRuntime
-	calls   atomic.Int32
-	entered chan struct{}
-}
-
-func (r *slowPredictor) Predict(ctx context.Context, q session.Predict) (session.Prediction, error) {
-	if r.calls.Add(1) == 1 {
-		close(r.entered)
-		<-ctx.Done()
-		return session.Prediction{}, ctx.Err()
-	}
-	return session.Prediction{SessionID: q.SessionID, Project: q.Project, TurnID: q.TurnID, Text: "Suggestion"}, nil
-}
-
-func TestSimultaneousPredictionsAcrossPhones(t *testing.T) {
-	r := &slowPredictor{prepareRuntime: prepareRuntime{capabilities: []string{"session.predict"}}, entered: make(chan struct{})}
-	router := &deviceRouter{adapters: agents.Registry{prepareAdapter{name: "cc", runtime: r}, prepareAdapter{name: "codex", runtime: r}}}
-	send := func(ctx context.Context, phone, agent, id, turn string, db *stopStore) protocol.Payload {
-		q := hostRequest{ID: id, Agent: agent, Body: &session.Predict{SessionID: "s", Project: "p", TurnID: turn}}
-		return router.deviceReply(ctx, db, repo.Link{DeviceID: phone}, q)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan protocol.Payload, 1)
-	go func() { done <- send(ctx, "a", "cc", "one", "t", &stopStore{seen: map[string]bool{}}) }()
-	select {
-	case <-r.entered:
-	case <-time.After(time.Second):
-		t.Fatal("prediction did not reach the adapter")
-	}
-	db := &stopStore{seen: map[string]bool{}}
-	b := func(agent, id, turn string) protocol.Payload { return send(t.Context(), "b", agent, id, turn, db) }
-	dup := session.Result{Code: "duplicate_or_revoked"}
-	if got := b("cc", "two", "t"); got != dup || r.calls.Load() != 1 {
-		t.Fatal("concurrent generation or shared result", got)
-	}
-	if b("codex", "three", "t").Kind() != "session.prediction" || b("cc", "four", "next").Kind() != "session.prediction" {
-		t.Fatal("distinct agent or turn was blocked")
-	}
-	cancel()
-	if <-done != (session.Result{Code: "not_available"}) || b("cc", "two", "t") != dup ||
-		b("cc", "five", "t").Kind() != "session.prediction" || r.calls.Load() != 4 {
-		t.Fatal("claim replayed or in-flight slot not released on cancellation")
 	}
 }
 

@@ -11,19 +11,14 @@ const skill={name:'test:run',source:'plugin',plugin:'test',description:'Run test
 async function fixture(){
   const settings={socket:'synthetic',projects:[{id:project,path:cwd}]}
   const body=source.replace('__TAPIT_SETTINGS__',JSON.stringify(settings))+
-    '\nexport { cfg, execute, turnState, sessionState, commandPrompt, questionState, observeCompact, onTurnStart }\n// '+Math.random()
+    '\nexport { cfg, execute, turnState, sessionState, commandPrompt, observeCompact, onTurnStart }\n// '+Math.random()
   const mod=await import('data:text/javascript;base64,'+Buffer.from(body).toString('base64'))
   Object.assign(mod.sessionState,{sid,workspace:mod.cfg.projects[0],me:{id,project},identified:true})
   mod.turnState.last={tid,state:'completed'}
   const env={calls:[],armed:true,name:'context',rows:[context,compact,skill],status:'idle',timers:[],
-    owner:{sessionId:id,cwd,cliSessionId:sid,isRunning:false},reply:{text:'Window size',context:['hidden']},acks:[],
-    suggestion:{text:'Add tests',isAnswered:true}}
+    owner:{sessionId:id,cwd,cliSessionId:sid,isRunning:false},reply:{text:'Window size',context:['hidden']},acks:[]}
   const api={
-    clock:{sleep:async()=>env.onWait?.(),after:(ms,fn)=>{
-      const t={fn,ms,cancelled:false}
-      env.timers.push(t)
-      return {cancel(){t.cancelled=true}}
-    }},
+    clock:{sleep:async()=>env.onWait?.(),after:(ms,fn)=>env.timers.push({ms,fn})},
     session:{id:async()=>sid,root:async()=>cwd,info:async()=>({state:{status:env.status}})},
     tool:{list:async()=>[{name:'mcp__ccd_session_mgmt__get_session',mcp:true}],check:async()=>({decision:'allow'})},
     mcp:{call:async()=>({structuredContent:env.owner})},
@@ -37,11 +32,6 @@ async function fixture(){
       env.calls.push(input)
       await env.onRun?.()
       return env.reply
-    }},
-    model:{fork:async(input,options)=>{
-      env.calls.push({input,signal:options.signal})
-      await env.onFork?.()
-      return env.suggestion
     }},
   }
   const exec=(op,extra)=>mod.execute(api,{op,id,sid,key,project,tid,...extra})
@@ -142,30 +132,4 @@ test('only a matching native command turn is reported as started',async()=>{
   const ack=await run('runCommand',{text:'file'})
   assert(ack.ok)
   assert.deepEqual(ack.commandResult,{name:skill.name,tid:'new'})
-})
-
-test('fork runs on demand, respects the native turn and filters unsafe suggestions',async()=>{
-  const {env,mod,run,exec,start}=await fixture()
-  await assert.rejects(exec('predict',{tid:'other'}))
-  mod.questionState.question={}
-  await assert.rejects(exec('predict'))
-  mod.questionState.question=null
-  env.armed=false
-  assert.equal((await run('predict')).ok,false)
-  assert.equal(env.calls.length,0)
-  env.armed=true
-  const ack=await run('predict')
-  assert.deepEqual(ack.prediction,{session_id:id,project,turn_id:tid,text:'Add tests'})
-  assert.equal(env.calls.length,1)
-  assert.deepEqual(Object.keys(env.calls[0].input),['prompt'])
-  assert(env.timers.findLast(t=>t.ms===8000).cancelled)
-  for(const text of ['\n /compact','／cmd','!rm','a\nb','a\u2067b','NONE','多'.repeat(200)]){
-    env.suggestion={text,isAnswered:true}
-    assert.equal((await run('predict')).prediction.text,'')
-  }
-  env.suggestion={isAnswered:false,reason:'nothing-to-fork'}
-  assert.equal((await run('predict')).prediction.text,'')
-  env.onFork=()=>start({text:'New turn',turnId:'new'})
-  const stale=await run('predict')
-  assert(!stale.ok&&!stale.prediction&&env.calls.at(-1).signal.aborted)
 })

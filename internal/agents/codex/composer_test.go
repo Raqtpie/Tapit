@@ -2,11 +2,9 @@ package codex
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -263,58 +261,8 @@ func TestCodexCommandNamesAndMetadata(t *testing.T) {
 	}
 }
 
-func (f *composerFixture) predict(ctx context.Context) <-chan composerResult[session.Prediction] {
-	q := session.Predict{SessionID: prefix + tid, Project: f.project.ID, TurnID: "latest"}
-	return composerRPC(func() (session.Prediction, error) { return f.client.Predict(ctx, q) })
-}
-
-func TestCodexPredictionIsBoundToCompletedTurn(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		text any
-		want string
-	}{
-		{"plain", "Add a test", "Add a test"}, {"no-text", nil, ""}, {"multiple-lines", "one\ntwo", ""},
-		{"long", strings.Repeat("a", 513), ""}, {"slash", "/compact", ""}, {"fullwidth", "／review", ""},
-		{"no-candidate", "NONE", ""}, {"shell", "!pwd", ""}, {"unsafe", "access_token=synthetic", ""},
-		{"wrong-source", "discard", ""}, {"new-turn", "discard", ""}, {"revoked", "discard", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newComposerFixture(t)
-			ch := f.predict(t.Context())
-			f.idle()
-			req := f.next("thread/sample")
-			var p object
-			if json.Unmarshal(req.Params, &p) != nil || p["threadId"] != tid || p["expectedTurnId"] != "latest" || p["stream"] != false ||
-				p["allowInProgressTurn"] != false || p["disableMcp"] != true || p["interruptOnCancel"] != true || p["prompt"] != predictionPrompt {
-				t.Fatal("unsafe sample parameters")
-			}
-			reply := object{"sourceTurnId": "latest", "text": tc.text}
-			if tc.name == "wrong-source" {
-				reply["sourceTurnId"] = "wrong"
-			}
-			req.reply(reply)
-			switch tc.name {
-			case "wrong-source":
-			case "revoked":
-				f.next("thread/list").reply(object{"data": []thread{}})
-			case "new-turn":
-				f.last.ID = "new"
-				f.idle()
-			default:
-				f.idle()
-			}
-			ok := tc.name != "wrong-source" && tc.name != "revoked" && tc.name != "new-turn"
-			got := composerDone(f, ch, ok)
-			if got.Text != tc.want || ok && (!got.Valid() || got.SessionID != prefix+tid || got.Project != f.project.ID || got.TurnID != "latest") {
-				t.Fatal("invalid suggestion", got)
-			}
-		})
-	}
-}
-
 func TestCodexComposerRefusesUnsafeTargets(t *testing.T) {
-	for _, reason := range []string{"unsupported", "other-project", "unloaded", "read-only", "unknown", "busy", "queued", "pending", "stale", "interrupted", "failed", "conflicting-status"} {
+	for _, reason := range []string{"unsupported", "other-project", "unloaded", "read-only", "unknown", "busy", "queued", "pending", "stale", "conflicting-status"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newComposerFixture(t)
 			switch reason {
@@ -335,11 +283,11 @@ func TestCodexComposerRefusesUnsafeTargets(t *testing.T) {
 			case "conflicting-status":
 				f.client.bind(f.project, tid).syncTurn(turn{ID: f.last.ID, Status: "failed"})
 			case "stale":
+				f.client.bind(f.project, tid).syncTurn(f.last)
 				f.last.ID = "other"
-			case "interrupted", "failed":
-				f.last.Status = reason
 			}
-			ch := f.predict(t.Context())
+			q := session.CommandsRead{SessionID: prefix + tid, Project: f.project.ID}
+			ch := composerRPC(func() (session.Commands, error) { return f.client.Commands(t.Context(), q) })
 			switch reason {
 			case "unsupported":
 			case "other-project":
@@ -355,35 +303,5 @@ func TestCodexComposerRefusesUnsafeTargets(t *testing.T) {
 			}
 			composerDone(f, ch, false)
 		})
-	}
-}
-
-func TestCodexPredictionCancelDoesNotInterruptTurn(t *testing.T) {
-	f := newComposerFixture(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ch := f.predict(ctx)
-	f.idle()
-	sample := f.next("thread/sample")
-	// A paired sender must be free to take the same session lock.
-	short, done := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer done()
-	unlock, err := f.client.sessions.acquire(short, tid)
-	if err != nil {
-		t.Fatal("prediction stalled the session")
-	}
-	unlock()
-	cancel()
-	stop := f.next("thread/sample/cancel")
-	var p struct{ RequestID json.RawMessage }
-	if json.Unmarshal(stop.Params, &p) != nil || !bytes.Equal(p.RequestID, sample.ID) {
-		t.Fatal("wrong sample cancelled")
-	}
-	stop.reply(object{})
-	composerDone(f, ch, false)
-	f.client.mu.Lock()
-	defer f.client.mu.Unlock()
-	if len(f.client.requests) != 0 || len(f.client.states) != 0 {
-		t.Fatal("leaked call or resumed history")
 	}
 }

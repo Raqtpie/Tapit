@@ -47,6 +47,7 @@ func (v Send) Valid() bool {
 }
 
 type Delta struct {
+	PromptSuggestion       string `json:"prompt_suggestion,omitempty"`
 	DesktopApprovalPending bool   `json:"desktop_approval_pending,omitempty"`
 	ApprovalExpired        bool   `json:"approval_expired,omitempty"`
 	ContinuationBlocked    bool   `json:"continuation_blocked,omitempty"`
@@ -62,7 +63,22 @@ type Delta struct {
 
 func (Delta) Kind() string { return "message.delta" }
 
+// A host's existing single-line composer hint, never a message or a command.
+func ValidPromptSuggestion(s string) bool {
+	return len(s) > 0 && len(s) <= 512 && utf8.ValidString(s) && strings.TrimSpace(s) == s &&
+		!strings.ContainsFunc(s, textsafe.Unsafe) && !strings.ContainsAny(s, "\u2028\u2029") &&
+		!strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "／") && !strings.HasPrefix(s, "!")
+}
+
+func (v Delta) CanSuggest() bool {
+	return v.Final && v.State == "completed" && v.TurnID != "" && v.TurnID != "idle" &&
+		!v.ApprovalExpired && !v.DesktopApprovalPending && !v.ContinuationBlocked
+}
+
 func (v Delta) Valid() bool {
+	if v.PromptSuggestion != "" && (!v.CanSuggest() || !ValidPromptSuggestion(v.PromptSuggestion)) {
+		return false
+	}
 	if v.DesktopApprovalPending && (v.Final || v.State != "running" || v.TurnID == "idle") {
 		return false
 	}

@@ -119,7 +119,7 @@ func (c *client) callMarked(ctx context.Context, method string, params any, out 
 	if c.cfg.Managed {
 		switch method {
 		case "thread/start", "thread/resume", "thread/settings/update", "turn/start", "turn/steer", "thread/name/set", "thread/archive", "thread/delete",
-			"thread/compact/start", "review/start", "thread/sample":
+			"thread/compact/start", "review/start":
 			unlock, err := lockDispatch(c.cfg.Socket)
 			if err != nil {
 				return errUnavailable
@@ -139,24 +139,13 @@ func (c *client) callMarked(ctx context.Context, method string, params any, out 
 	c.requests[id] = pendingCall{reply: reply, mark: mark}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.requests, id); c.mu.Unlock() }()
-	timeout := 4 * time.Second
-	if method == "thread/sample" {
-		// Unlike turn/start, the response waits for model output.
-		timeout = 25 * time.Second
-	}
-	t, cancel := context.WithTimeout(ctx, timeout)
+	t, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	if err := c.write(t, object{"id": id, "method": method, "params": params}); err != nil {
 		return err
 	}
 	select {
 	case <-t.Done():
-		if method == "thread/sample" {
-			// Cancel only this connection's sample, never the chat turn.
-			stop, done := context.WithTimeout(context.WithoutCancel(ctx), 750*time.Millisecond)
-			defer done()
-			_ = c.call(stop, "thread/sample/cancel", object{"requestId": id}, nil)
-		}
 		if catalog && ctx.Err() != nil {
 			return ctx.Err()
 		}

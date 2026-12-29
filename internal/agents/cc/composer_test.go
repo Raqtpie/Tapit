@@ -3,7 +3,6 @@
 package cc
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 func composerFixture(t *testing.T) (*bridge, event, *commandList) {
 	t.Helper()
 	_, b, v := isolated(t)
-	v.CanCommands, v.CanPredict = true, true
+	v.CanCommands = true
 	v.Turn = &turn{TID: "first", State: "completed"}
 	b.dispatch("/poll", v)
 	list := &commandList{Registration: uuid.NewString(), TID: "first", Items: []commandEntry{
@@ -57,8 +56,8 @@ func composerMenuTest(t *testing.T, b *bridge, v event, list *commandList) sessi
 func TestCCComposerCommand(t *testing.T) {
 	b, v, list := composerFixture(t)
 	caps := b.Capabilities()
-	if !slices.Contains(caps, "session.commands") || !slices.Contains(caps, "session.predict") {
-		t.Fatal("missing capabilities", caps)
+	if !slices.Contains(caps, "session.commands") {
+		t.Fatal("missing commands capability", caps)
 	}
 	menu := composerMenuTest(t, b, v, list)
 	for _, tc := range []struct {
@@ -139,60 +138,6 @@ func TestCCComposerSkillReceipt(t *testing.T) {
 	}
 }
 
-func TestCCComposerPrediction(t *testing.T) {
-	for _, tc := range []string{"answer", "no answer", "command", "other turn", "new turn", "cancel"} {
-		t.Run(tc, func(t *testing.T) {
-			b, v, _ := composerFixture(t)
-			q := session.Predict{SessionID: v.ID, Project: v.Project, TurnID: "first"}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			reply := make(chan session.Prediction, 1)
-			go func() {
-				out, _ := b.Predict(ctx, q)
-				reply <- out
-			}()
-			c := takeCommand(t, b, v)
-			if c.Op != "predict" || c.TID != "first" || c.Text != "" {
-				t.Fatal("not a prediction")
-			}
-			b.mu.Lock()
-			e := b.live(v.ID)
-			busy := e.job != nil || e.history != nil
-			b.mu.Unlock()
-			if busy {
-				t.Fatal("prediction took send or history slot")
-			}
-			if _, err := b.Predict(ctx, q); err == nil {
-				t.Fatal("concurrent prediction")
-			}
-			v.Key = c.Key
-			if b.dispatch("/composer/arm", v) == nil || b.dispatch("/composer/arm", v) != nil {
-				t.Fatal("missing arm or replay")
-			}
-			p := session.Prediction{SessionID: q.SessionID, Project: q.Project, TurnID: q.TurnID, Text: "再检查一下"}
-			switch tc {
-			case "command":
-				p.Text = "/compact"
-			case "other turn":
-				p.TurnID = "wrong"
-			case "new turn":
-				v.Turn = &turn{TID: "another", State: "running"}
-				b.dispatch("/turn", v)
-			case "cancel":
-				cancel()
-			case "no answer":
-				p.Text = ""
-			}
-			v.OK, v.Prediction = true, &p
-			b.dispatch("/ack", v)
-			result := <-reply
-			if (tc == "answer" || tc == "no answer") != result.Valid() || result.Valid() && result != p {
-				t.Fatal("invalid prediction accepted or valid one lost", result)
-			}
-		})
-	}
-}
-
 func TestCCComposerRejectsUnauthorized(t *testing.T) {
 	b, v, _ := composerFixture(t)
 	for _, tc := range []string{"project", "session", "unconfirmed", "unavailable", "running"} {
@@ -205,10 +150,10 @@ func TestCCComposerRejectsUnauthorized(t *testing.T) {
 		case "unconfirmed":
 			q.Confirmed = false
 		case "unavailable":
-			v.CanCommands, v.CanPredict = false, false
+			v.CanCommands = false
 			b.dispatch("/poll", v)
 		case "running":
-			v.CanCommands, v.CanPredict = true, true
+			v.CanCommands = true
 			b.dispatch("/poll", v)
 			v.Turn = &turn{TID: "running", State: "running"}
 			b.dispatch("/turn", v)
@@ -221,9 +166,6 @@ func TestCCComposerRejectsUnauthorized(t *testing.T) {
 		}
 		if _, err := b.Commands(t.Context(), session.CommandsRead{SessionID: q.SessionID, Project: q.Project}); err == nil {
 			t.Fatal("listed commands", tc)
-		}
-		if _, err := b.Predict(t.Context(), session.Predict{SessionID: q.SessionID, Project: q.Project, TurnID: v.Turn.TID}); err == nil {
-			t.Fatal("predicted", tc)
 		}
 	}
 	if len(b.opening) != 0 {

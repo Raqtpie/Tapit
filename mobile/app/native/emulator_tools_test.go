@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"tapit/internal/agents"
+	"tapit/protocol"
 	"tapit/protocol/message"
 	"tapit/protocol/session"
 )
@@ -144,10 +145,26 @@ func (a *toolsLabAdapter) Open(context.Context) (agents.Runtime, error) { return
 func (a *toolsLabAdapter) Capabilities() []string {
 	caps := []string{"session.list", "session.history", "session.read", "message.send", "session.start",
 		"session.panel", "session.worktree", "session.commands"}
-	if a.ID != "agy" {
-		caps = append(caps, "session.predict")
+	if a.ID == "codex" || a.ID == "cc" {
+		caps = append(caps, "session.prompt-suggestion")
 	}
 	return caps
+}
+
+// Only the synthetic root has an existing hint. Related chats and the
+// large-file fixture deliberately have no suggestion, even on capable hosts.
+func (a *toolsLabAdapter) Read(ctx context.Context, q session.Read) (protocol.Payload, error) {
+	payload, err := a.labAdapter.Read(ctx, q)
+	if d, ok := payload.(message.Delta); ok && q.IncludePromptSuggestion && q.SessionID == a.root && d.CanSuggest() {
+		switch a.ID {
+		case "codex":
+			d.PromptSuggestion = "把剩下两项整理成测试步骤"
+		case "cc":
+			d.PromptSuggestion = "列出发布前需要核对的版本号"
+		}
+		return d, err
+	}
+	return payload, err
 }
 
 func (a *toolsLabAdapter) List(ctx context.Context, q session.List) (session.Snapshot, error) {
@@ -251,18 +268,6 @@ func (a *toolsLabAdapter) RunCommand(ctx context.Context, q session.RunCommand) 
 		return res, nil
 	}
 	return session.CommandResult{}, errLab
-}
-
-func (a *toolsLabAdapter) Predict(_ context.Context, q session.Predict) (session.Prediction, error) {
-	m := a.data[q.SessionID]
-	if a.ID == "agy" || !a.writable(q.SessionID) || m.project != q.Project || m.turn != q.TurnID {
-		return session.Prediction{}, errLab
-	}
-	text := "请把剩余两项检查整理成可执行的测试步骤。"
-	if a.ID == "cc" {
-		text = "请列出发布前需要核对的版本号。"
-	}
-	return session.Prediction{SessionID: m.id, Project: m.project, TurnID: m.turn, Text: text}, nil
 }
 
 func (a *toolsLabAdapter) Workspace(_ context.Context, q session.WorkspaceRead) (session.Workspace, error) {

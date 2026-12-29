@@ -307,7 +307,7 @@ func (l *link) exchange(frame protocol.Frame) (protocol.Frame, error) {
 				return empty, errNotNegotiated
 			}
 		case *session.Task, *session.FileRead, *session.FileStream, *protocol.StepsRead, *protocol.ContextRead, *protocol.ChangesRead, *message.Steer,
-			*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.Predict, *session.WorkspaceRead:
+			*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
 			if frame.Agent != "" {
 				return empty, errNotNegotiated
 			}

@@ -5,7 +5,7 @@
 - Open the right drawer for a conversation summary. Side chats, child sessions, agents and forks have separate sections. Supported chats open on their own thread, with separate drafts. The title still opens chat details.
 - Review associated worktrees, Git branches, pull requests, sources, tasks and files when the desktop makes them available. You can also save a GitHub pull request link on this phone.
 - Type / or ／ to search shortcuts and supported host commands above the keyboard. Review arguments before running a command or choose to keep a path as plain text.
-- Request an editable next-message suggestion in supported Codex and Claude chats. Automatic suggestions are off by default. Enabling them for the open chat can use an extra model request per completed turn. Sending always requires a separate action.
+- Show a draft hint only when Codex or Claude delivers an existing suggestion for the current turn. Tapit does not ask a model to generate one.
 - Start an isolated worktree from a local branch in supported Git projects. Tapit checks the starting commit and target directory before sending your first message.
 - Refresh the Antigravity project list when the drawer opens. Project discovery includes authorized folders with no conversation history.
 - On Mac, updating the managed Codex worker no longer restarts Codex Desktop in the background. Choose when to quit Desktop and run the manual restart.
@@ -17,7 +17,7 @@
 - 从右侧抽屉查看摘要，侧边会话、子会话、子智能体和聊天分支分别展示。可对话的目标有独立的消息和草稿。点标题仍可打开详情。
 - 查看桌面提供的工作树、Git 分支、PR、来源、任务和交付文件。可单独在本机保存 GitHub PR 关联。
 - 输入 / 或 ／ 在键盘上方搜索快捷操作和受支持的宿主命令。支持填写参数、确认执行，也能把路径作为普通文字保留。
-- Codex 和 Claude 支持请求下一句建议，填入后可以编辑，发送仍需手动确认。自动建议默认关闭，开启后仅本次打开会话有效，每次完成任务后可能额外消耗一次模型请求。
+- 仅在收到 Codex 或 Claude 当前回合的原生输入建议时显示灰字，点「填入」可编辑。Tapit 不主动请求模型生成建议。
 - 支持在符合条件的本地 Git 项目里选择起始分支并创建独立工作树。发送首条消息前核对提交与目录。
 - 打开侧栏时更新 Antigravity 项目。在自动发现模式下，没有历史会话的授权项目也可显示。
 - Mac 不再为更新托管的 Codex Worker 自动重启桌面应用。用户自行选择退出桌面和执行手动重启的时机。

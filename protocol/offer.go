@@ -100,8 +100,6 @@ func (o Offer) SupportsExtension(p Payload) bool {
 		return o.routedControl("session.panel")
 	case *session.CommandsRead, *session.Commands, *session.RunCommand, *session.CommandResult:
 		return o.routedControl("session.commands")
-	case *session.Predict, *session.Prediction:
-		return o.routedControl("session.predict")
 	case *session.WorkspaceRead, *session.Workspace:
 		return o.routedControl("session.worktree")
 	case *AttachmentBegin, *AttachmentChunk, *AttachmentCancel:
@@ -155,9 +153,9 @@ func Negotiate(local, peer Offer) Offer {
 var hostFeatures = []struct{ domain, prefix, names string }{
 	{"attachments", "attachment.", "chunks steer"},
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
-	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.predict session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
+	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start approval.expiry"},
-	{"telemetry", "session.", "timing activity step context changes replies process"},
+	{"telemetry", "session.", "timing activity step context changes replies process prompt-suggestion"},
 }
 
 // ClientOffer describes the features understood by the mobile client.
@@ -213,13 +211,21 @@ func (o Offer) ForAgent(name string) Offer {
 		switch feature {
 		case "session.task":
 			return name != "cc" || !o.routedControl(feature)
-		case "session.panel", "session.commands", "session.predict", "session.worktree":
+		case "session.panel", "session.commands", "session.worktree":
 			return !o.routedControl(feature)
 		}
 		return false
 	})
 	if len(o.Controls.Features) == 0 {
 		o.Controls = Group{}
+	}
+	if o.Has("telemetry", "prompt-suggestion") && (name != "codex" && name != "cc" || !o.routedControl("session.read")) {
+		o.Telemetry.Features = slices.DeleteFunc(slices.Clone(o.Telemetry.Features), func(feature string) bool {
+			return feature == "prompt-suggestion"
+		})
+		if len(o.Telemetry.Features) == 0 {
+			o.Telemetry = Group{}
+		}
 	}
 	return o
 }

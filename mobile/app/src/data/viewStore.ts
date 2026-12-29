@@ -97,6 +97,7 @@ function actions(c: Client, update: (patch: Partial<Views>) => void) {
     },
     setDraft(r: Room, text: string) {
       if (!c.canEdit(r) || text === r.draft) return
+      c.promptHint.editing(r)
       r.heldDraft = false
       // Continuing the same literal path/sentence is safe. Replacing its
       // first word or starting a new draft requires another explicit choice.

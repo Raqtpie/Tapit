@@ -76,7 +76,7 @@ async function execute($,cmd) {
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
-  if(['commands','runCommand','predict'].includes(cmd.op))return composerCommand($,cmd,row)
+  if(cmd.op==='commands'||cmd.op==='runCommand')return composerCommand($,cmd,row)
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))
   if(cmd.op==='manage'&&!cfg.launch)return manageDesktop($,cmd)
   if(cmd.op==='create'&&!cfg.launch)return spawn($,cmd)

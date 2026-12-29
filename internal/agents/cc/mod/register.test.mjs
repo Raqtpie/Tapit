@@ -3882,3 +3882,81 @@ test('rename uses the native title setter and requires the same target and title
   assert.equal(result.ok,mode==='self'||mode==='other',mode)
  }
 })
+
+test('relay only an engine suggestion the host actually showed for this completed turn',async()=>{
+ const {api,state,posts,hooks}=await fixture()
+ api.session.root=async()=>seed.cwd
+ const epoch='17111111-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+ state.response={promptEpoch:epoch}
+ const pulse=async()=>{await state.poll();return posts.findLast(p=>p.op==='poll')}
+ assert.equal((await pulse()).canPromptSuggestion,true)
+ const native={origin:{kind:'suggestion'},text:'再运行一次测试'}
+ const observe=async(event=native,shown=true)=>{
+   const answer={isShown:shown}
+   let calls=0
+   const result=await hooks['prompt.suggest'](api,event,received=>{
+     assert.equal(received,event)
+     calls++
+     return answer
+   })
+   assert.equal(result,answer)
+   assert.equal(calls,1)
+   return (await pulse()).promptSuggestion
+ }
+ assert.equal(await observe(),undefined)
+ const turnId='completed-turn'
+ await hooks['turn.start'](api,{turnId,text:'run tests'},identity)
+ assert.equal(await observe(),undefined)
+ await hooks['turn.complete'](api,{turnId,answer:'complete'},identity)
+ let reads=0
+ api.session.messages=async()=>{reads++;return []}
+ assert.equal(await observe(native,false),undefined)
+ for(const event of [{...native,origin:{kind:'plugin',name:'another'}},{...native,turnId:'stale'},
+   {...native,agentId:'other'},{...native,text:'／compact'},{...native,text:'a\nb'},{...native,text:'河'.repeat(200)}]){
+   assert.equal(await observe(event),undefined)
+ }
+ const expected={epoch,tid:turnId,text:native.text}
+ assert.deepEqual(await observe(),expected)
+ assert.deepEqual((await pulse()).promptSuggestion,expected)
+ for(const name of ['prompt.edit','prompt.change','prompt.submit']){
+   assert.deepEqual(await observe(),expected)
+   const draft={text:'local draft',origin:{kind:'composer'}}
+   assert.equal(await hooks[name](api,draft,identity),draft)
+   assert.equal((await pulse()).promptSuggestion,undefined)
+ }
+ assert.equal(reads,0)
+ assert.equal(state.args,null)
+ assert(!JSON.stringify(posts).includes('local draft'))
+ assert.deepEqual(await observe(),expected)
+ state.response={promptEpoch:'new-binding'}
+ await pulse()
+ assert.equal((await pulse()).promptSuggestion,undefined)
+})
+
+test('late native hints do not survive edits, binding changes, or the next main turn',async()=>{
+ const {api,state,posts,hooks}=await fixture()
+ api.session.root=async()=>seed.cwd
+ state.response={promptEpoch:'bound'}
+ await state.poll()
+ const turnId='finished'
+ await hooks['turn.start'](api,{turnId,text:'request'},identity)
+ await hooks['turn.complete'](api,{turnId,answer:'answer'},identity)
+ const observe=async change=>{
+   const event={origin:{kind:'suggestion'},text:'Check again'}
+   const answer={isShown:true}
+   const received=await hooks['prompt.suggest'](api,event,async e=>{
+     assert.equal(e,event)
+     await change()
+     return answer
+   })
+   assert.equal(received,answer)
+   await state.poll()
+   assert.equal(posts.findLast(p=>p.op==='poll').promptSuggestion,undefined)
+ }
+ await observe(()=>hooks['prompt.change'](api,{text:'edited'},identity))
+ await observe(()=>{api.session.root=async()=>'/elsewhere'})
+ api.session.root=async()=>seed.cwd
+ await state.poll()
+ await observe(()=>hooks['turn.start'](api,{turnId:'next',text:'next request'},identity))
+ assert.equal(state.args,null)
+})

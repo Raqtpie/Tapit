@@ -1,12 +1,11 @@
-import { type ComponentRef, type Ref, useEffect } from 'react'
-import { Keyboard, StyleSheet, TextInput, View } from 'react-native'
+import type { ComponentRef, Ref } from 'react'
+import { Keyboard, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useStore } from 'zustand'
 import { useCopy } from '../i18n'
 import type { Client, Room } from '../data/client'
 import { draftText } from '../data/uploads'
 import { pendingQueueAction } from '../data/approvalQueue'
 import { Icon, Press, u, usePalette } from './design'
-import { PredictionControl, StopAutomatic } from './PredictionControl'
 
 type Props = { c: Client; r: Room }
 
@@ -18,29 +17,20 @@ export function DraftInput({ c, r, input }: Props & { input: Ref<ComponentRef<ty
   const setDraft = useStore(c.store, (s) => s.actions.setDraft)
   const running = r.phase === 'running'
   const immediate = useStore(c.store, s => s.preferences.midTurn === 'steer') && c.canSteer(r)
-  const prediction = useStore(c.store, () => c.prediction.view(r))
-  const automatic = useStore(c.store, () => c.prediction.automatic(r))
-  useEffect(() => () => c.prediction.leave(r), [c, r])
-  // Some keyboards report a key before committing any composing text.
-  const dismiss = automatic || (prediction && prediction.state !== 'offer') ? () => c.prediction.dismiss(r) : undefined
-  const hint = prediction?.state === 'ready' ? prediction.text
-    : prediction?.state === 'loading' ? t('prediction.loading')
-    : prediction?.state === 'empty' ? t('prediction.empty')
-    : prediction?.state === 'unavailable' ? t('prediction.unavailable')
-    : undefined
+  const hint = useStore(c.store, () => c.promptHint.view(r))
   const placeholder = !c.online ? t('chat.input.placeholderOffline')
     : r.question ? t('chat.input.placeholderQuestion')
     : r.pending || c.desktopApprovalPending(r) ? t('chat.input.placeholderApproval')
     : running ? immediate ? t('chat.input.steer') : t('chat.input.placeholderNext')
     : t('chat.input.placeholderDefault')
   return (
-    <View style={{ ...u.line, gap: 4 }}>
+    <View style={u.line}>
       <TextInput
         ref={input}
         multiline
         autoFocus={!r.id && !r.action && !r.uncertain}
         value={text}
-        placeholder={hint ?? placeholder}
+        placeholder={hint?.text ?? placeholder}
         style={{
           ...u.fill,
           color: p.text,
@@ -54,16 +44,21 @@ export function DraftInput({ c, r, input }: Props & { input: Ref<ComponentRef<ty
         accessibilityLabel={t('chat.input.label')}
         placeholderTextColor={hint ? p.sub : p.muted}
         editable={!r.action && !r.sendingDraft && (!!r.id || !r.outgoing)}
-        onKeyPress={dismiss}
-        onChangeText={(value) => {
-          setDraft(r, value)
-          dismiss?.()
-        }}
+        onKeyPress={hint ? () => c.promptHint.dismiss(r, hint) : undefined}
+        onChangeText={value => setDraft(r, value)}
       />
-      {prediction && <PredictionControl c={c} r={r} view={prediction} focus={() => {
-        if (input && typeof input !== 'function') input.current?.focus()
-      }} />}
-      {automatic && <StopAutomatic c={c} r={r} />}
+      {hint && <>
+        <Press compact label={t('chat.hint.fillA11y', { text: hint.text })}
+          style={{ ...u.center, minHeight: 32, paddingHorizontal: 10, borderRadius: 16, backgroundColor: p.infoBg }}
+          onPress={() => {
+            if (c.promptHint.fill(r, hint) && input && typeof input !== 'function') input.current?.focus()
+          }}>
+          <Text style={[u.small, { fontWeight: '600', color: p.info }]}>{t('chat.hint.fill')}</Text>
+        </Press>
+        <Press compact style={u.ic} label={t('chat.hint.dismiss')} onPress={() => c.promptHint.dismiss(r, hint)}>
+          <Icon icon="close" color={p.sub} size={14} />
+        </Press>
+      </>}
     </View>
   )
 }
