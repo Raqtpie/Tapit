@@ -172,6 +172,7 @@ export function Dashboard(props: Props & { tab: Tab; filter: (f: Filter) => void
   const [refreshing, setRefreshing] = useState(false)
   useEffect(() => {
     if (!props.covered && tab === 'sessions' && c.online) return c.management.watchSessions()
+    if (!props.covered && tab === 'devices' && c.online) void c.refreshDevices()
   }, [c, props.covered, tab, c.online, c.current?.device])
   return (
     <View style={u.fill}>

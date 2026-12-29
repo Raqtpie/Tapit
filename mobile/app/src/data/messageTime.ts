@@ -47,6 +47,31 @@ export function clockLabel(ms: number | undefined, locale: Locale, now = Date.no
   return day + ' ' + time
 }
 
+function usagePeriod(minutes: number, lang: Lang) {
+  if (!minutes) return ''
+  if (minutes === 10080) return formatCopy(lang, 'device.usageWeekly')
+  if (minutes % 1440 === 0) return formatCopy(lang, 'device.usageDays', { count: minutes / 1440 })
+  if (minutes % 60 === 0) return formatCopy(lang, 'device.usageHours', { count: minutes / 60 })
+  return formatCopy(lang, 'device.usageMinutes', { count: minutes })
+}
+
+export function usageLabels(minutes: number, percent: number, resetsAt: number, locale = uiLocale(), now = Date.now()) {
+  const lang = langOf(locale)
+  const period = usagePeriod(minutes, lang)
+  const remaining = formatCopy(lang, 'device.usageRemaining', { percent })
+  if (!resetsAt) return { period, remaining, reset: '' }
+  const local = formats(locale)
+  const date = new Date(resetsAt)
+  // Android can fall back to the system language for month names even
+  // when the app language is set explicitly.
+  const day = date.toDateString() === new Date(now).toDateString() ? ''
+    : formatCopy(lang, 'device.usageDate', { month: date.getMonth() + 1, day: date.getDate() }) + ' '
+  return {
+    period, remaining,
+    reset: formatCopy(lang, 'device.usageReset', { time: day + local.clock.format(date) }),
+  }
+}
+
 // Keep the prototype's compact units on screen. Screen readers get a full
 // localized relative time instead of having to pronounce "3m" or "1h".
 export function ageLabel(last: number, now = Date.now(), locale = uiLocale(), spoken = false) {

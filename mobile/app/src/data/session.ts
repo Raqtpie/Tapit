@@ -36,6 +36,11 @@ export interface Agent {
   available: boolean
   capabilities: string[]
 }
+type UsageWindow = { model?: string; window_minutes: number; remaining: number; resets_at: number }
+export type DeviceSnapshot = {
+  agents: (Agent & { usage?: { windows: UsageWindow[] } })[]
+  push?: string[]
+}
 export interface Model {
   id: string
   name: string
@@ -144,7 +149,7 @@ export type Reply =
   | { type: 'session.changes'; body: ChangePage }
   | { type: 'permission.snapshot'; body: PermissionSnapshot }
   | { type: 'model.snapshot'; body: Json }
-  | { type: 'device.snapshot'; body: { agents: Agent[]; push?: string[] } }
+  | { type: 'device.snapshot'; body: DeviceSnapshot }
   | { type: 'device.push.target'; body: { agent: string; session_id: string } }
   | { type: 'session.result'; body: { code: string; accepted: boolean } }
   | {

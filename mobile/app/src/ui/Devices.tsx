@@ -2,8 +2,59 @@ import { useState } from 'react'
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useCopy } from '../i18n.ts'
 import { errorText, pairingSuffix, type Client, type Desktop } from '../data/client'
+import type { UsageRow } from '../data/deviceUsage'
+import { usageLabels } from '../data/messageTime'
 import { confirmForget } from './confirmForget'
 import { Action, AgentIcon, Card, Divider, Dot, Hint, Icon, Press, Sheet, titleOf, u, usePalette } from './design'
+
+function Quota({ row, heading }: { row: UsageRow; heading: boolean }) {
+  const t = useCopy()
+  const p = usePalette()
+  const { period, remaining, reset } = usageLabels(row.minutes, row.remaining, row.resetsAt)
+  const label = [t('device.usageA11y', { agent: titleOf(row.agent) }), row.model, period, remaining, reset]
+    .filter(Boolean).join(', ')
+  const title = period || (heading && row.model)
+  const low = row.remaining <= 20
+  return (
+    <View accessible accessibilityLabel={label} style={{ marginLeft: 23, marginTop: 8, gap: 4 }}>
+      {heading && !!period && !!row.model && (
+        <Text style={[u.small, { color: p.text, fontWeight: '600' }]}>{row.model}</Text>
+      )}
+      <View style={[u.line, { justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }]}>
+        <Text style={[u.small, { color: p.sub, fontVariant: ['tabular-nums'] }]}>
+          {title ? title + ' · ' : ''}<Text style={{ color: low ? p.caution : p.text, fontWeight: '600' }}>{remaining}</Text>
+        </Text>
+        {!!reset && <Text style={[u.small, { color: p.sub, fontVariant: ['tabular-nums'] }]}>{reset}</Text>}
+      </View>
+      <View style={{ height: 4, borderRadius: 4, backgroundColor: p.dark ? p.sep : p.inset }}>
+        <View style={{
+          height: '100%', borderRadius: 4, width: `${row.remaining}%`, backgroundColor: low ? p.warn : p.purple,
+        }} />
+      </View>
+    </View>
+  )
+}
+
+function Quotas({ rows }: { rows: UsageRow[] }) {
+  const t = useCopy()
+  const p = usePalette()
+  const [expanded, setExpanded] = useState(false)
+  const toggle = t(expanded ? 'device.usageShowLess' : 'device.usageShowAll')
+  return (
+    <>
+      {(expanded ? rows : rows.slice(0, 4)).map((row, index) => (
+        <Quota key={JSON.stringify([row.model, row.minutes])} row={row} heading={row.model !== rows[index - 1]?.model} />
+      ))}
+      {rows.length > 4 && (
+        <Press compact label={toggle} expanded={expanded} onPress={() => setExpanded(!expanded)}
+          style={{ ...u.line, marginLeft: 23, gap: 4, minHeight: 36 }}>
+          <Text style={[u.small, { color: p.info, fontWeight: '500' }]}>{toggle}</Text>
+          <Icon icon="chevD" rotate={expanded ? 180 : 0} color={p.info} size={12} />
+        </Press>
+      )}
+    </>
+  )
+}
 
 export function Devices({ c, onSelected }: { c: Client; onSelected: () => void }) {
   const t = useCopy()
@@ -89,24 +140,23 @@ export function Devices({ c, onSelected }: { c: Client; onSelected: () => void }
             <Divider />
             {active ? (
               <View style={{ paddingVertical: 4 }}>
-                {c.groups.map((g) => (
-                  <View
-                    key={g.name}
-                    style={{ ...u.line, paddingLeft: 43, paddingRight: 14, paddingVertical: 9 }}
-                  >
-                    <AgentIcon agent={g.name} size={15} />
-                    <Text style={[u.fill, u.note, { color: c.online ? p.text : p.muted, fontWeight: '500' }]}>
-                      {titleOf(g.name)}
-                    </Text>
-                    <Text style={[u.small, { color: c.online ? p.sub : p.muted }]}>
-                      {!c.online
-                        ? t('device.offline')
-                        : g.partial
-                          ? t('device.partial')
-                          : t('device.connected')}
-                    </Text>
-                  </View>
-                ))}
+                {c.deviceAgents.map(({ name, available }) => {
+                  const connected = online && available
+                  return (
+                    <View key={name} style={{ paddingLeft: 43, paddingRight: 14, paddingVertical: 9 }}>
+                      <View style={u.line}>
+                        <AgentIcon agent={name} size={15} />
+                        <Text style={[u.fill, u.note, { color: connected ? p.text : p.muted, fontWeight: '500' }]}>
+                          {titleOf(name)}
+                        </Text>
+                        <Text style={[u.small, { color: connected ? p.sub : p.muted }]}>
+                          {!connected ? t('device.offline') : c.group(name)?.partial ? t('device.partial') : t('device.connected')}
+                        </Text>
+                      </View>
+                      {connected && c.usage && <Quotas rows={c.usage.filter(row => row.agent === name)} />}
+                    </View>
+                  )
+                })}
               </View>
             ) : (
               <View style={{ paddingLeft: 43, paddingRight: 14, paddingVertical: 10 }}>
