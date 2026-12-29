@@ -147,6 +147,7 @@ func TestAddObserverDuringUpgrade(t *testing.T) {
 }
 
 func TestAddWorkerModulesDuringUpgrade(t *testing.T) {
+	t.Run("quota reader", func(t *testing.T) { checkModuleUpgrade(t, []string{usagePath}) })
 	t.Run("session tools from 0.1.2", func(t *testing.T) { checkModuleUpgrade(t, sessionModules) })
 	t.Run("worker", func(t *testing.T) { checkModuleUpgrade(t, workerModules) })
 	t.Run("worker and observer", func(t *testing.T) {

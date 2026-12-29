@@ -38,6 +38,7 @@ type client struct {
 	done       chan struct{}
 
 	mu            sync.Mutex
+	usageSource   string
 	requests      map[string]pendingCall
 	states        map[string]*state
 	worktrees     map[string]worktreeBinding
@@ -62,9 +63,12 @@ func (c *client) connected() bool {
 	default:
 	}
 	f, err := socket(c.cfg.Socket)
-	return err == nil && os.SameFile(f, c.file)
+	return err == nil && os.SameFile(f, c.file) && (c.cfg.attached == nil || c.cfg.attached())
 }
 func dial(ctx context.Context, s settings) (*client, error) {
+	return dialSocket(ctx, s, localipc.DialContext)
+}
+func dialSocket(ctx context.Context, s settings, open func(context.Context, string) (net.Conn, error)) (*client, error) {
 	info, err := socket(s.Socket)
 	if err != nil {
 		return nil, err
@@ -72,7 +76,7 @@ func dial(ctx context.Context, s settings) (*client, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return localipc.DialContext(ctx, s.Socket)
+		return open(ctx, s.Socket)
 	}}
 	httpClient := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	conn, _, err := websocket.Dial(ctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: httpClient})
@@ -141,7 +145,16 @@ func (c *client) callMarked(ctx context.Context, method string, params any, out 
 	defer func() { c.mu.Lock(); delete(c.requests, id); c.mu.Unlock() }()
 	t, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	if err := c.write(t, object{"id": id, "method": method, "params": params}); err != nil {
+	writeCtx := t
+	if method == usageMethod {
+		// Canceling a WebSocket write closes the shared connection. Let
+		// an ongoing quota write finish under c.write's own timeout.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		writeCtx = context.WithoutCancel(ctx)
+	}
+	if err := c.write(writeCtx, object{"id": id, "method": method, "params": params}); err != nil {
 		return err
 	}
 	select {

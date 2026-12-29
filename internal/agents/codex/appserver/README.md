@@ -2,19 +2,19 @@
 
 [官方 App Server 协议](https://learn.chatgpt.com/docs/app-server) · [实测版本的协议定义](https://github.com/openai/codex/tree/rust-v0.180.0-alpha.5/codex-rs/app-server-protocol/src/protocol/v2)
 
-Tapit 与桌面应用通过同一个本机 App Server 操作会话，使用 Unix 套接字上的 WebSocket。Tapit 不读取 Codex 登录文件、浏览器、钥匙串或进程参数。桌面已通过私有管道启动时，需要先正常退出再打开，无法直接把该进程改接到新服务。
+**在手机上使用 Codex 时，请让 Mac 保持唤醒并让 Codex Desktop 继续运行。** Desktop 启动应用自带的官方 CLI，Tapit 与桌面应用通过同一个本机 App Server 操作会话。退出应用后，手机上的 Codex 会离线。重新打开原应用即可恢复连接，原有配对保留。
 
 ## macOS 使用方法
 
-使用支持 cgo 的 macOS 版 `tapit`，本仓库可执行 `make build` 构建。没有指定目录时，默认接入 Codex Desktop 已有和随后新增的本地项目。已配对设备能查看历史、继续会话，Agent 可使用已有工具权限。若只希望授权个别项目，请在首次接入时使用下方带 `--project` 的命令。
+使用支持 cgo 的 macOS 版 `tapit`，可在本仓库执行 `make build` 构建。先在 Codex Desktop 登录，结束所有任务、审批、排队消息和后台终端，保存草稿，按 ⌘Q 退出应用。仅关闭窗口时，应用可能仍在运行。
+
+在终端选择一种接入范围。下方命令接入 Codex Desktop 已有及随后新增的本地项目。已配对设备能查看历史、继续会话，Agent 可使用已有工具权限。
 
 ```sh
 tapit connect codex
 ```
 
-- 首次接入前正常退出原应用。如果应用已经打开，在确认没有待处理工作后也可一次运行 `tapit connect codex --reopen`。该选项允许请求正常退出并重开。Tapit 无法判断私有服务里是否有未完成任务，默认保留该实例。
-- 限定项目范围时，将下面的命令作为首次接入命令。项目与选项相同可重复执行。改变范围时先断开。`--native-create` 允许在明确匹配的已有项目中新建会话。
-- 默认资料目录为 `~/.tapit`。也可始终指定相同的绝对 `--home`。首次自动初始化 Tapit 配置与存储。若对应的前台 Daemon 尚未启动，会自动安装独立的[设备登录服务](../../../../docs/architecture.md#中继与电脑后台服务)。手机仍需[配置中继与配对](../../../../docs/pairing.md)。已配对设备无需因正常重启再次配对。
+如需限定项目，请在首次接入时改用下面的命令。将示例目录换成本机实际项目。`--native-create` 允许在明确匹配的已有项目中新建会话。改变范围时先[断开接入](#断开接入)。
 
 ```sh
 tapit connect codex \
@@ -23,23 +23,36 @@ tapit connect codex \
   --native-create
 ```
 
-成功后可关闭终端。日常直接点原 Dock 图标。`tapit status` 中的 `ready` 表示服务已发布，桌面可能还在加载项目。退出应用后共享服务和设备连接仍常驻，手机此时仍能操作已授权会话。
+接入命令会打开原版桌面应用。以后直接从 Dock 打开即可。Tapit 不会自动退出或重开运行中的桌面应用。默认资料目录为 `~/.tapit`，也可始终指定相同的绝对 `--home`。首次接入自动初始化 Tapit 配置与存储。若对应的前台 Daemon 尚未启动，会自动安装独立的[设备登录服务](../../../../docs/architecture.md#中继与电脑后台服务)。手机仍需[配置中继与配对](../../../../docs/pairing.md)。
+
+## 连接状态
+
+用 `tapit status` 查看 `Codex Dock`，对应 JSON 中的 `codex_dock`。升级进度另见 `Codex handoff`，对应 JSON 中的 `codex_handoff`。若提示 `restart-required`，先按下节完成升级。
+
+| 状态 | 含义及处理 |
+| --- | --- |
+| `ready` | Desktop 正在使用共享 App Server。项目列表可能仍在加载 |
+| `waiting-for-desktop` | 登录项已就绪。请从 Dock 打开桌面应用 |
+| `private` | 桌面已在运行，Tapit 尚未核实共享连接。等桌面启动完成后再次检查。仍是此状态时，等工作结束后按 ⌘Q 退出，再从 Dock 打开 |
+| `restart-required` | 旧版服务仍在运行。请按下节步骤启用新版登录项 |
+| `offline` | 无法确认登录项或本机连接在线。请检查 macOS 是否允许 Tapit 登录项在后台运行 |
+| `conflict` | 请检查其他 Tapit 配置和已有的 Codex 启动设置。Tapit 不接管不明服务 |
 
 ## 版本维护
 
-`tapit upgrade` 和 `tapit plugins upgrade codex` 只替换磁盘上的 Worker。运行中的版本保持不变。`restart-required` 表示等待手动切换，Tapit 不会在空闲时退出桌面或安排重启任务。参见[升级说明](../../../../docs/installation.md)。
+`tapit upgrade` 会暂存新版 Codex 登录辅助程序，也可用 `tapit plugins upgrade codex` 单独更新。项目、授权和启动变量保持不变。`tapit plugins list` 中的版本对应登录辅助程序，桌面是否在线请用 `tapit status` 单独核实。参见[升级说明](../../../../docs/installation.md#升级与版本检查)。
 
-1. 用户保存草稿，结束任务并正常退出 Codex Desktop。
-2. 在独立终端中运行 `tapit plugins restart codex`。命令核对注册、构建、服务进程与套接字，对全部已加载会话执行两次空闲检查，包括手机授权范围外的会话。桌面仍在运行、会话集合变化、有活动标记、后台终端或受支持的消息队列非空时，直接返回。检查不读取对话正文。
-3. 仅通知当前受管 Worker 正常结束，由它停止自己的子进程。旧进程退出后启动新副本。核对进程、版本、构建和服务响应后，`tapit status` 显示 `completed`。用户自行重新打开桌面，手动重启命令不会操作窗口。
+从 v0.2.0 迁移或看到 `restart-required` 时，请手动切换。如果只有 `Codex Dock` 提示 `restart-required`，旧服务可能仍在运行，先用新版 CLI 运行 `tapit plugins upgrade codex` 核对并暂存新版本。
 
-`codex-dock/upgrade.json` 保存本次注册、版本、构建、进程、时间及结果，不记录会话 ID、正文或启动变量。下一次 macOS 登录仍按已有的登录恢复机制启动。
+1. 保存草稿，结束所有 Codex 任务、审批、排队消息和后台终端，按 ⌘Q 退出 Codex Desktop。
+2. 在终端用刚升级的 CLI 运行 `tapit plugins restart codex`。旧版后台服务仍在运行时，命令核实归属并连续两次检查全部已加载会话是否空闲，包括手机授权范围外的会话。若检查失败，先处理提示的问题再手动重试。Tapit 不会在后台安排重试。
+3. 登录项注册成功后，从 Dock 手动打开 Desktop，再用 `tapit status` 确认 `ready`。升级结果 `completed` 只表示登录项切换完成。桌面应用启动后才会提供 App Server。
 
-部分桌面版本会额外启动名为 `codex` 的辅助进程。Tapit 在报告共享状态时会核对这些进程的来源，并确认主窗口或其界面进程与托管的 App Server 通过同一 Unix 套接字通信。遇到来源不明的进程或无法核实连接时，仍保留 `private` 状态。此检查不读取命令行、环境变量或通信内容。`ready` 代表共享服务可用，升级还会单独检查活跃会话、待审批请求和后台终端。
+`codex-dock/upgrade.json` 保存本次注册、版本、构建、进程、时间及结果，不记录会话 ID、正文或启动变量。
 
 ## 代理和时区
 
-首次接入时可重复使用 `--env KEY=VALUE`。未提供时不增加这些变量。请按需选择下列项目，示例端口需要替换为本机实际值。如果 Codex 已经打开，先保存工作并正常退出，或在任务完成后加 `--reopen`。
+首次接入时可重复使用 `--env KEY=VALUE`。未提供时不增加这些变量。请按需选择下列项目，示例端口需要替换为本机实际值。如果 Codex 已经打开，先结束所有任务，保存工作并按 ⌘Q 退出。
 
 ```sh
 tapit connect codex \
@@ -51,26 +64,30 @@ tapit connect codex \
 ```
 
 - 仅支持上面五个大写变量。每个键只写一次。代理接受 `http`、`https`、`socks5`、`socks5h` 地址，不接受账号、密码、路径、查询参数或片段。`NO_PROXY` 接受逗号分隔的主机、IP、CIDR 或 `*`。`TZ` 使用 UTC 或有效的 IANA 时区名。不会读取 shell 别名、展开变量或执行命令。请勿在命令行输入凭证。
-- 仅保存到当前用户私有的 `codex-dock/plan.json`，权限 `0600`，值按明文保存。每次启动工作进程时重新检查。`--env` 设置仅传给 Tapit 启动的共享 App Server 和原版桌面，子进程可能继承。不会设置系统代理或将这些变量发布到图形登录环境。独立从 Dock 启动的窗口按 macOS 原有环境运行，仍连接带有这些设置的共享 App Server。若窗口也依赖额外参数，可保留原有启动别名。
+- 这些设置以明文保存在当前用户私有的 `codex-dock/plan.json`，权限为 `0600`。Desktop 每次启动官方 App Server 时，Tapit 都会重新检查并应用这些设置。执行 `connect` 时打开的桌面实例也会收到这些设置，子进程可能继承。Tapit 不修改系统代理，也不将这些变量发布到图形登录环境。以后从 Dock 打开的桌面本身使用 macOS 原有环境，它启动的 App Server 仍应用已保存的设置。
 - 同一项目和授权参数下，重连可省略全部 `--env`，也可按任意顺序传入相同设置。修改或移除变量需要先 `tapit disconnect codex`，再带上希望保留的项目、权限和变量重新接入。断开会删除启动计划。重新接入后手机可能需要从列表重选会话。
 - 仅 macOS 托管的 Codex 支持此选项。`--socket`、`--all`、AGY 和 CC 不支持。当前没有 `--proxy` 或 `--arg`。这些设置作用于共享 App Server。内置浏览器或应用更新可能走自己的网络配置。
 
-## 运行方式和回退
+## 运行方式和兼容性
 
-- 测试对象是 `/Applications/ChatGPT.app` 中捆绑的 Codex CLI。Tapit 保存本次 CLI 副本和计划到 `$TAPIT_HOME/codex-dock/`，注册当前用户的 `~/Library/LaunchAgents/dev.tapit.codex.plist`。macOS 可能提示新增后台项目。[Apple 的用户级后台任务说明](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)介绍了登录时的加载方式。升级保留原有注册、项目、授权和启动变量。
-- 工作进程启动 `app-server --listen unix://…`。Tapit 主动打开原应用时，使用进程局部环境把共享地址和用户选定的启动变量传给新实例。[Apple 启动环境说明](https://developer.apple.com/documentation/appkit/nsworkspace/openconfiguration/environment)
-- **原 Dock 图标的兼容边界**　应用完全退出后，点击原图标会由系统发起另一次启动。为保留退出再打开与登录恢复，[macOS 宿主层](../host_darwin.go)在握手成功后仍用 `launchctl setenv` 发布一个 `CODEX_APP_SERVER_WS_URL`。该用户随后启动的其他 GUI 进程也可能继承此地址。已有冲突设置不会被覆盖，断开时仅移除仍指向本安装的地址。代理和时区不在此处发布。Tapit 保留原应用、签名、图标及 Codex 配置，不需要辅助功能。该地址变量、路径和部分实验协议依赖 Desktop 版本，升级后应复测。
-- macOS 自动恢复窗口可能早于后台任务。Tapit 仅在正常关机前 10 秒内确认所有已加载的会话都在授权范围、空闲且没有后台终端，开机实例早于 Dock、在启动时间窗内、没有置前且无交互时，才请求[正常退出](https://developer.apple.com/documentation/appkit/nsrunningapplication/terminate%28%29)并串行重开。Tapit 比对查询前后的会话集合，遇到非空闲状态、超出授权的项目、无效分页或集合变化即取消本次恢复。若最后一次查询因连接中断或超时未完成，仅在 1.5 秒内同时收到退出信号时保留上一份仍然新鲜的记录。不会把会话 ID 列表写入关机记录。
-- 窗口可能短暂重开。实际恢复由 Desktop 自己完成，当前会话先加载，其他历史会话按需加载。Tapit 只核对应用身份、进程名和父子关系、启动时间与距上次交互的时长，不读取输入内容。无法确认时进入 `private`，保留原应用。等工作结束后正常退出，待 `ready` 再点原图标。也可在同一项目执行带 `--reopen` 的接入命令。
-- 通过 `open --env … -a ChatGPT` 启动原应用可以继续共享本机服务。仅给新应用的时区和代理变量不会自动作用于独立 App Server。Tapit 也不会在自动恢复时执行 shell 别名。
-- 解除接入用 `tapit disconnect codex`。共享服务检测到活动任务、审批、后台终端或无法确认安全时会拒绝断开。空闲时正常退出桌面，卸载自己的后台任务，仅清除仍指向本安装的地址，然后重新打开原先正在运行的桌面。设备 Daemon 独立运行，其他 Agent 连接保留。若还需停止设备服务，可执行 `tapit daemon uninstall`，手机授权单独撤销。旧版本由 Codex 任务内嵌 Daemon 时，需在空闲时断开旧接入，再用新版接入。
-- 有独立共享服务时，使用 `tapit connect codex --socket /absolute/path/to/codex.sock --project /absolute/project`。这个入口只绑定已有服务，不安装启动项或改动桌面。其他平台不提供本次 macOS 启动集成。
+- 测试对象是 `/Applications/ChatGPT.app` 中捆绑的 Codex CLI。Tapit 把自己的启动程序和接入计划保存在 `$TAPIT_HOME/codex-dock/`，登记当前用户的 `~/Library/LaunchAgents/dev.tapit.codex.plist`。macOS 可能提示新增后台项目。[Apple 的用户级后台任务说明](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)介绍了登录时的加载方式。
+- 为支持原 Dock 图标，登录项只在当前用户的图形登录环境中设置 `CODEX_CLI_PATH`，指向私有目录中的 `codex-dock/codex`。随后启动的其他图形应用也可能继承该路径。登录项本身不启动 App Server。Desktop 先于登录项恢复时，可能进入 `private`，请按上表处理。
+- 当官方桌面应用通过标准输入输出启动 `app-server` 时，Tapit 沿用桌面提供的运行环境和启动参数，将监听方式切换为私有 Unix 套接字并应用已保存的代理与时区设置。[本机转发程序](../bridge_relay_darwin.go)在桌面的标准输入输出和套接字上的 WebSocket 之间转换消息帧。桌面应用与 Tapit 的设备服务连接同一个 App Server。默认套接字是 `$TAPIT_HOME/codex.sock`。登录、独立 CLI、其他传输方式和无法识别的调用交给官方 CLI 处理。
+- Tapit 保留原应用、签名、图标及 Codex 配置，不复制登录凭证，不需要辅助功能权限。共享服务依赖 Desktop 版本支持。实测 Browser Use 可操作 Chrome 和应用内浏览器，常规 Git 命令也可用。使用 CLI 路径覆盖时，实测版本的 Desktop 跳过 ChatGPT Sites 专用的 Git 认证助手和部分 MCP 工作目录参数。通过插件授权推送并部署 Sites 站点、保存和导出演示文稿均已验证。如果其他 Git 认证方式或工具遇到兼容问题，可先断开接入，再使用原应用。
+- 使用独立服务时，运行 `tapit connect codex --socket /absolute/path/to/codex.sock --project /absolute/project`。这个入口只绑定已有服务，不安装启动项或改动桌面。服务的启停和升级由你负责。其他平台不提供本次 macOS 启动集成。
+
+## 断开接入
+
+保存草稿，结束所有任务、审批、排队消息和后台终端，按 ⌘Q 退出 Codex Desktop，再运行 `tapit disconnect codex`。命令移除本次接入的登录项和启动计划，只清理仍指向本安装的 CLI 路径。完成后可从 Dock 手动打开原应用。通过 `--socket` 接入的外部服务继续运行。
+
+设备 Daemon 独立运行，其他 Agent 连接保留。若还需停止设备服务，可执行 `tapit daemon uninstall`。手机授权请[单独撤销](../../../../docs/pairing.md)。
 
 ## 授权与限制
 
 - 在本机默认配置、自动发现且未指定普通对话目录时，桌面的日期目录下可以使用包含中文、空格或大写字母的会话目录名。Tapit 仍核对当前账号、原生项目归属、实际工作目录和本地环境。普通对话不会因此取得新的文件审批目录。
 - 模型列表包含宿主公开的无强度选项模型。此时只传模型 ID，不生成强度。会话所属提供商的模型目录可独立于 Fast 状态读取。
-
+- 手机输入 `/` 可查找当前工作目录已启用的技能，插件技能可按简称搜索。主机命令执行前会重新核对会话与技能。会话空闲且宿主支持时，可用 `/plan` 切换计划模式。支持侧聊且已开启 `--native-create` 时，主任务运行中也可用 `/btw 问题` 或 `/side 问题` 在侧边会话中提问。
+- 手机「设备」页使用官方 App Server 的 `account/rateLimits/read` 读取可识别订阅的 Codex 限额，显示各周期剩余百分比和下次重置时间。其他功能或模型的限额、点数余额、已过期或无法核实的读数均不显示。
 - 默认调用 `project/list` 动态获取本地项目。也可显式指定 `--discover-projects`。手机刷新时同步项目、目录和名称。项目为空时保留新建入口。Tapit 不会把磁盘上的其他文件夹注册为 Codex 项目。
 - 多目录项目只列一次，按 App Server 的根目录顺序选择新会话的工作目录。已有会话按原生项目 ID 和实际工作目录匹配。如果共享目录的历史会话缺少项目 ID，优先匹配唯一的单目录项目。仍无法判断归属时不重复展示。重命名保留手机侧的项目标识，删除项目或更换根目录会使旧的新建请求失效。
 - `--project` 可重复，用于限定精确工作目录，要求单根且唯一匹配。已归档、临时和附属会话不进入列表。新建前复核原生项目和工作目录。`--redact-titles` 隐藏列表里的会话标题，不隐藏会话正文。

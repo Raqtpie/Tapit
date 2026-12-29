@@ -86,7 +86,7 @@ func (b *bridge) Panel(ctx context.Context, q session.PanelRead) (session.Panel,
 		out.relations(b, v.Panel.Relations)
 		// Older parents can miss startedBy relationships which a more
 		// recent sibling has already identified in this same catalog.
-		if !e.childCatalog || v.Panel.Incomplete {
+		if !e.sideCatalog || !e.childCatalog || v.Panel.Incomplete {
 			out.catalogChats(b, v.Panel.Relations)
 		}
 	}

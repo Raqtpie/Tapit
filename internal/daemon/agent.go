@@ -504,11 +504,13 @@ func supportsCCContinuation(name string, caps []string) bool {
 	return name == "cc" && slices.Contains(caps, "session.read") && slices.Contains(caps, "session.continue")
 }
 
-func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
+func (r *deviceRouter) snapshot(ctx context.Context, peer protocol.Offer) device.Snapshot {
+	request, cancel := context.WithTimeout(ctx, requestTimeout(device.Hello{}))
+	defer cancel()
 	result := device.Snapshot{Agents: []device.Agent{}}
-	for _, adapter := range adapters {
-		if client, err := adapter.Open(ctx); err == nil && client != nil {
-			defer client.Close()
+	reads := usageReads{}
+	for _, adapter := range r.adapters {
+		if client, err := adapter.Open(request); err == nil && client != nil {
 			if c, ok := client.(agents.CapabilityProvider); ok {
 				caps := slices.Clone(c.Capabilities())
 				_, worktrees := workspaceReader(client, caps)
@@ -517,7 +519,7 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 				caps = slices.DeleteFunc(caps, func(cap string) bool {
 					var implemented bool
 					switch cap {
-					case "session.stream", "attachment.chunks", "attachment.steer":
+					case "session.stream", "attachment.chunks", "attachment.steer", "agent.usage":
 						// The link owns this feature. Derive it from live reads below.
 						return true
 					case "session.step":
@@ -588,13 +590,23 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 				if slices.Contains(caps, "session.history") && !slices.Contains(caps, "session.timing") {
 					caps = append(caps, "session.timing")
 				}
+				provider, supportsUsage := client.(usageRuntime)
+				if supportsUsage {
+					caps = append(caps, "agent.usage")
+				}
 				result.Agents = append(result.Agents, device.Agent{Name: adapter.Name(), Available: true, Capabilities: caps})
+				if supportsUsage && peer.Has("telemetry", "usage") && request.Err() == nil {
+					reads[len(result.Agents)-1] = r.usage.read(ctx, adapter.Name(), provider)
+					continue // The read owns this lease until the provider returns.
+				}
 			}
+			client.Close()
 		} else if installed, ok := adapter.(agents.ConfiguredAdapter); ok && installed.Configured() {
 			// Report an offline installation without exposing a project, a
 			// session, or stale capabilities. A disconnect removes the hint.
 			result.Agents = append(result.Agents, device.Agent{Name: adapter.Name(), Available: false, Capabilities: []string{}})
 		}
 	}
+	reads.apply(request, result.Agents)
 	return result
 }

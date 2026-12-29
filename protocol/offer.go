@@ -5,6 +5,7 @@ package protocol
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"tapit/protocol/device"
 	"tapit/protocol/session"
@@ -162,6 +163,7 @@ var hostFeatures = []struct{ domain, prefix, names string }{
 	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.commands.side session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start session.delete-pending approval.expiry"},
 	{"telemetry", "session.", "timing activity step context changes replies process prompt-suggestion"},
+	{"telemetry", "agent.", "usage"},
 }
 
 // ClientOffer describes the features understood by the mobile client.
@@ -170,9 +172,10 @@ var hostFeatures = []struct{ domain, prefix, names string }{
 func ClientOffer() Offer {
 	o := Offer{Push: Group{Version: 1, Features: []string{"apns", "fcm"}}}
 	for _, row := range hostFeatures {
-		features := strings.Fields(row.names)
-		slices.Sort(features)
-		*o.group(row.domain) = Group{Version: 1, Features: features}
+		g := o.group(row.domain)
+		g.Version = 1
+		g.Features = append(g.Features, strings.Fields(row.names)...)
+		slices.Sort(g.Features)
 	}
 	return o
 }
@@ -249,9 +252,10 @@ func (DeviceHello) Kind() string  { return "device.hello" }
 func (h DeviceHello) Valid() bool { return id(h.DeviceID) && h.After >= 0 && h.Offer.Valid() }
 
 type Agent struct {
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Offer     Offer  `json:"offer"`
+	Name      string        `json:"name"`
+	Available bool          `json:"available"`
+	Offer     Offer         `json:"offer"`
+	Usage     *device.Usage `json:"usage,omitempty"`
 }
 type DeviceSnapshot struct {
 	Offer  Offer   `json:"offer,omitzero"`
@@ -266,6 +270,9 @@ func (s DeviceSnapshot) Valid() bool {
 	seen := map[string]bool{}
 	for _, a := range s.Agents {
 		if !id(a.Name) || seen[a.Name] || !a.Offer.Valid() || !a.Available && !a.Offer.Empty() {
+			return false
+		}
+		if a.Usage != nil && (!a.Offer.Has("telemetry", "usage") || !a.Usage.ValidFor(a.Name)) {
 			return false
 		}
 		seen[a.Name] = true
@@ -288,10 +295,14 @@ func HostSnapshot(s device.Snapshot, peer Offer) (DeviceSnapshot, bool) {
 		supported.Push = Group{Version: 1, Features: s.Push}
 	}
 	out := DeviceSnapshot{Offer: Negotiate(supported, peer), Agents: make([]Agent, len(s.Agents))}
+	now := time.Now().Unix()
 	for i, a := range s.Agents {
 		r := Agent{Name: a.Name, Available: a.Available}
 		if a.Available {
 			r.Offer = Negotiate(HostOffer(a.Capabilities), peer).ForAgent(a.Name)
+			if r.Offer.Has("telemetry", "usage") {
+				r.Usage = a.Usage.Current(now)
+			}
 		}
 		out.Agents[i] = r
 	}

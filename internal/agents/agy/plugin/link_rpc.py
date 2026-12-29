@@ -39,10 +39,10 @@ def failure_code(exc):
     return "internal_error"
 
 
-def native(method, payload):
+def native(method, payload, *, timeout=5):
     # No request-supplied URL, RPC name, headers, or raw host response crosses IPC.
     if method not in {"CancelCascadeInvocation","ForceStopCascadeTree","ReadProjects","GetCascadeModelConfigData",
-                      "GetSlashCommands","SendUserCascadeMessage",
+                      "RetrieveUserQuotaSummary","GetSlashCommands","SendUserCascadeMessage",
                       "StartCascade","GetConversationMetadata",
                       "CreateWorktree", "AddEnvironmentToProject", "GetProjectTrustStatus",
                       "GetPermissionSettings","UpdateConversationAnnotations","DeleteCascadeTrajectory",
@@ -54,7 +54,7 @@ def native(method, payload):
             or endpoint.username or endpoint.password or not endpoint.port):
         return False
     addr = "127.0.0.1" if endpoint.hostname == "localhost" else endpoint.hostname
-    c=http.client.HTTPConnection(addr,endpoint.port,timeout=5)
+    c=http.client.HTTPConnection(addr,endpoint.port,timeout=timeout)
     try:
         c.request("POST","/exa.language_server_pb.LanguageServerService/"+method,
                   json.dumps(payload).encode(),

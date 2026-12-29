@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"time"
 )
 
 func DefaultSocket(home string) string { return filepath.Join(home, "codex.sock") }
@@ -26,91 +25,11 @@ func Worker(ctx context.Context, home string, idle bool) (path, active string, e
 
 var errBusy = errors.New("Codex has active work, a pending approval or an unknown state; finish it before maintenance")
 
-// The one-use handoff is written only at normal shutdown. No conversation
-// identifiers, titles, contents or outstanding approvals are persisted.
-type handoff struct {
-	Boot       int64
-	Generation string
-	Armed      bool
-}
-
-func (h handoff) eligible(boot int64, generation string) bool {
-	return h.Boot > 0 && h.Boot < boot && generation != "" && h.Generation == generation && h.Armed
-}
-
-const (
-	maxSampleAge = 10 * time.Second
-	// macOS can take longer to stop a login session than to close the UI.
-	// During that interval require continuous live checks of the *same* set.
-	maxClosingInterval = 60 * time.Second
-)
-
-// IDs are retained in memory only, to detect changes during logout.
-type sample struct {
-	threads  []string
-	when     time.Time
-	attached time.Time
-}
-
-func (s sample) observe(ids []string, attached bool, now time.Time) sample {
-	if len(ids) == 0 {
-		return sample{}
-	}
-	if attached {
-		return sample{threads: ids, when: now, attached: now}
-	}
-	if !s.fresh(now) || !slices.Equal(ids, s.threads) {
-		return sample{}
-	}
-	s.when = now
-	return s
-}
-
-func (s sample) fresh(now time.Time) bool {
-	return !s.when.IsZero() && !s.attached.IsZero() && !now.Before(s.when) && !s.when.Before(s.attached) &&
-		now.Sub(s.when) <= maxSampleAge && now.Sub(s.attached) <= maxClosingInterval
-}
-
-func (s sample) save(boot int64, generation string, now time.Time) handoff {
-	if boot <= 0 || generation == "" || len(s.threads) == 0 || !s.fresh(now) {
-		return handoff{}
-	}
-	for _, id := range s.threads {
-		if nativeID(prefix+id) == "" {
-			return handoff{}
-		}
-	}
-	return handoff{Boot: boot, Generation: generation, Armed: true}
-}
-
-// Treat only a dropped transport or a timed-out read as a missing response.
-// In particular a valid "active" reply must veto even a simultaneous TERM.
-var errIdleInterrupted = errors.New("idle check lost its transport or timed out")
-
 func (c *client) idleCall(ctx context.Context, method string, params object, result any) error {
 	if err := c.call(ctx, method, params, result); err != nil {
-		if ctx.Err() != nil || !c.connected() {
-			return errors.Join(errBusy, errIdleInterrupted)
-		}
 		return errBusy
 	}
 	return nil
-}
-
-// At shutdown the server may lose its socket just before launchd signals the
-// worker. Only keep the previous sample if both belong to the same shutdown.
-// Neither the evidence timestamp nor the list of threads can be refreshed here.
-func (s sample) afterFailure(ctx context.Context, err error, grace time.Duration) sample {
-	if errors.Is(err, errIdleInterrupted) && s.fresh(time.Now()) {
-		timer := time.NewTimer(grace)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return s
-		case <-timer.C:
-		}
-	}
-	return sample{}
 }
 
 // loadedIDs describes the live set, which can be much smaller than the
@@ -152,9 +71,7 @@ func (c *client) loadedIDs(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// Only a stable, nonempty set of exclusively authorized idle conversations
-// qualifies for automatic reopening. Disconnect and live handoff use nil scope, so Tapit
-// checks for active work across the whole service even outside the grant.
+// Legacy upgrade checks include every active thread, even outside a phone grant.
 func (c *client) idle(ctx context.Context, scope []project) ([]string, error) {
 	ids, err := c.loadedIDs(ctx)
 	if err != nil {

@@ -11,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"tapit/internal/agents"
 	"tapit/internal/localipc"
 	"tapit/protocol"
 	"tapit/protocol/approval"
+	"tapit/protocol/device"
 	"tapit/protocol/message"
 	"tapit/protocol/model"
 	"tapit/protocol/permission"
@@ -66,6 +69,7 @@ type Client struct {
 	ProjectCount                                               int
 	socket                                                     string
 	sessionID                                                  string
+	usageSource                                                string
 	StopEnabled, WriteEnabled, CreateEnabled                   bool
 	CommandsEnabled, StopAllEnabled                            bool
 	NativeCommandEnabled                                       bool
@@ -92,6 +96,8 @@ type reply struct {
 	Error string         `json:"error"`
 	Data  struct {
 		session.Info
+		UsageSource      string                   `json:"usage_source"`
+		Usage            *device.Usage            `json:"usage"`
 		ReadWorktree     bool                     `json:"read_worktree"`
 		WorktreeRoot     *worktreeRoot            `json:"worktree_root"`
 		ArtifactVisible  bool                     `json:"artifact_visible"`
@@ -249,6 +255,9 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 		return nil, ErrUnavailable
 	}
 	c.Version = r.Data.Version
+	if len(r.Data.UsageSource) == 36 && uuid.Validate(r.Data.UsageSource) == nil {
+		c.usageSource = r.Data.UsageSource
+	}
 	c.ProjectCount = r.Data.ProjectCount
 	c.DynamicRead, c.DynamicWrite = r.Data.DynamicRead, r.Data.DynamicWrite
 	c.CreateEnabled = r.Data.Create

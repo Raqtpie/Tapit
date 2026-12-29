@@ -15,6 +15,7 @@ import (
 )
 
 const telemetryPath = "sidecars/link/telemetry.py"
+const usagePath = "sidecars/link/usage.py"
 const workerPath = "sidecars/link/worker.py"
 
 var legacyBundle = []string{
@@ -31,7 +32,7 @@ var workerModules = []string{
 }
 var sessionModules = []string{"sidecars/link/session_commands.py", "sidecars/link/session_worktree.py", "sidecars/link/session_panel.py"}
 var bundle = slices.Concat(legacyBundle, workerModules, sessionModules)
-var fullBundle = append(slices.Clone(bundle), telemetryPath)
+var fullBundle = append(slices.Clone(bundle), telemetryPath, usagePath)
 
 // Older installations may predate telemetry or the worker split. A group can
 // be added only if every file is absent in both copies. Partial installations
@@ -40,7 +41,7 @@ func installedBundle(source, actual, version string) ([]string, error) {
 	names := fullBundle
 	if version != release.AGY {
 		names = slices.Clone(legacyBundle)
-		for _, group := range [][]string{workerModules, sessionModules, {telemetryPath}} {
+		for _, group := range [][]string{workerModules, sessionModules, {telemetryPath}, {usagePath}} {
 			for _, name := range group {
 				_, left := os.Lstat(filepath.Join(source, name))
 				_, right := os.Lstat(filepath.Join(actual, name))

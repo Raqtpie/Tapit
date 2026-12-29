@@ -70,7 +70,10 @@ async function managementPoll($) {
       const offer={id,project}
       if(await permitsManagement($,rename,id,title||'Claude Code'))offer.rename=true
       if(!own&&await permitsManagement($,archive,id))offer.archive=true
-      if(!own&&await permitsManagement($,remove,id))offer.delete=offer.confirmedDelete=true
+      if(!own&&await permitsManagement($,remove,id)){
+        offer.delete=offer.confirmedDelete=true
+        offer.deleteReadback=true
+      }
       offers.push(offer)
     }
     if(sessionState.management!==index||!managementIdle()||!await bound($))return

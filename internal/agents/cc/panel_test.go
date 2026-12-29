@@ -216,7 +216,7 @@ func TestBtwUsesParentPanelWithoutLosingTheAuthorizedTarget(t *testing.T) {
 	f := newHistoryFixture(t)
 	b := f.b
 	b.cfg.Projects[0].Path = "/work/lab"
-	f.v.CanPanel, f.v.CatalogV2 = true, true
+	f.v.CanPanel, f.v.SideCatalog = true, true
 	b.handle("/poll", f.v)
 	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: f.v.Project, Title: "Side"}}
 	f.v.SideChats = []desktopEdge{{ID: otherID, Parent: chatID}}
@@ -249,10 +249,10 @@ func TestBtwUsesParentPanelWithoutLosingTheAuthorizedTarget(t *testing.T) {
 	if len(p.Items) != 1 || !p.Items[0].CanSend || p.Items[0].SessionID != otherID {
 		t.Fatal(p.Items)
 	}
-	f.v.CatalogV2 = false
+	f.v.SideCatalog = false
 	b.handle("/poll", f.v)
 	list(1)
-	f.v.CatalogV2 = true
+	f.v.SideCatalog = true
 	b.handle("/poll", f.v)
 	f.v.SideChats = append(f.v.SideChats, desktopEdge{ID: chatID, Parent: otherID})
 	list(2)
@@ -342,7 +342,7 @@ func TestIndexedChildUsesLiveParentWithoutGrantingInputOrReplacingRejectedRows(t
 	f := newHistoryFixture(t)
 	b := f.b
 	b.cfg.Projects[0].Path = "/work/lab"
-	f.v.CanPanel, f.v.CatalogV2, f.v.ChildCatalog = true, true, true
+	f.v.CanPanel, f.v.SideCatalog, f.v.ChildCatalog = true, true, true
 	b.handle("/poll", f.v)
 	f.v.Rows = []session.Info{*f.v.Self, {ID: otherID, Project: f.v.Project, Title: "Child"}}
 	f.v.ChildChats = []desktopEdge{{ID: otherID, Parent: chatID}}
@@ -369,7 +369,7 @@ func TestClaudeRootListRechecksAmbiguousHeartbeats(t *testing.T) {
 				f := newHistoryFixture(t)
 				b, parent := f.b, f.v
 				child := session.Info{ID: otherID, Project: parent.Project, Title: "btw: sample"}
-				parent.CatalogV2, parent.ChildCatalog = true, true
+				parent.SideCatalog, parent.ChildCatalog = true, true
 				parent.Rows = []session.Info{*parent.Self}
 				parent.SideChats, parent.ChildChats = []desktopEdge{}, []desktopEdge{}
 				b.dispatch("/poll", parent)
@@ -377,7 +377,7 @@ func TestClaudeRootListRechecksAmbiguousHeartbeats(t *testing.T) {
 				full := parent
 				full.Rows = append(full.Rows, child)
 				full.SideChats = []desktopEdge{{ID: otherID, Parent: parent.ID}}
-				self := event{ID: child.ID, SID: "new", Project: child.Project, Self: &child, CatalogV2: true, ChildCatalog: true,
+				self := event{ID: child.ID, SID: "new", Project: child.Project, Self: &child, SideCatalog: true, ChildCatalog: true,
 					Rows: []session.Info{child, *parent.Self}, SideChats: []desktopEdge{}, ChildChats: []desktopEdge{}}
 				if scenario == "incomplete-self" || scenario == "older-list" {
 					b.dispatch("/index", full)

@@ -22,3 +22,5 @@ func StageWorker(string, string, bool) (string, error)    { return "", errDock }
 func HandoffStatus(string, string) string                 { return "" }
 func RestartWorker(context.Context, string, string) error { return errDock }
 func lockDispatch(string) (func(), error)                 { return nil, errDock }
+
+func openManaged(context.Context, string, settings) (*client, error) { return nil, errDock }

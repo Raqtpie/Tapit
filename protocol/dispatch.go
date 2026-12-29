@@ -3,6 +3,7 @@ package protocol
 import (
 	"reflect"
 	"slices"
+	"time"
 
 	"tapit/protocol/device"
 	"tapit/protocol/message"
@@ -311,8 +312,13 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 			return nil, false
 		}
 		out := &device.Snapshot{Push: Negotiate(o, s.Offer).Push.Features, Agents: make([]device.Agent, len(s.Agents))}
+		now := time.Now().Unix()
 		for i, a := range s.Agents {
-			out.Agents[i] = device.Agent{Name: a.Name, Available: a.Available, Capabilities: Negotiate(o, a.Offer).ForAgent(a.Name).Capabilities()}
+			offer := Negotiate(o, a.Offer).ForAgent(a.Name)
+			out.Agents[i] = device.Agent{Name: a.Name, Available: a.Available, Capabilities: offer.Capabilities()}
+			if offer.Has("telemetry", "usage") {
+				out.Agents[i].Usage = a.Usage.Current(now)
+			}
 		}
 		return out, out.Valid()
 	case *session.Read:

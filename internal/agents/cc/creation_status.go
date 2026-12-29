@@ -49,7 +49,7 @@ func (b *bridge) recordStart(err error) {
 // text. Projects follow the registration order. This is a local diagnostic,
 // never a grant. Start must still recheck the exact input on the live host.
 type CreationReport struct {
-	CatalogV2Sessions    int               `json:"catalog_v2_sessions"`
+	SideCatalogSessions  int               `json:"side_catalog_sessions"`
 	GroupedSideChats     int               `json:"grouped_side_chats"`
 	ChildCatalogSessions int               `json:"child_catalog_sessions"`
 	GroupedChildChats    int               `json:"grouped_child_chats"`
@@ -124,8 +124,8 @@ func (b *bridge) creationReport() CreationReport {
 			continue
 		}
 		out.Live++
-		if e.catalogV2 {
-			out.CatalogV2Sessions++
+		if e.sideCatalog {
+			out.SideCatalogSessions++
 		}
 		if e.childCatalog {
 			out.ChildCatalogSessions++

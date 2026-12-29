@@ -15,10 +15,10 @@ type managementReport struct {
 	Offers []managementOffer
 }
 type managementOffer struct {
-	ID, Project             string
-	Archive, Delete, Rename bool
-	ConfirmedDelete         bool
-	seen                    time.Time
+	ID, Project                     string
+	Archive, Delete, Rename         bool
+	ConfirmedDelete, DeleteReadback bool
+	seen                            time.Time
 }
 type managementReceipt struct{ ID, Project, Action, Title string }
 
@@ -94,7 +94,7 @@ func (b *bridge) observeManagement(e *engine, v event) {
 		delete(e.management, o.ID)
 		// During rolling upgrades only a Mod that checks the native
 		// delete schema and verifies the caller separately can delete.
-		o.Delete = o.Delete && o.ConfirmedDelete && v.CatalogV2
+		o.Delete = o.Delete && o.ConfirmedDelete && o.DeleteReadback
 		if o.ID == v.ID {
 			o.Archive, o.Delete = false, false
 		}

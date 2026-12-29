@@ -32,11 +32,13 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true}}}
 			b.dispatch("/poll", v)
 			list(false)
+			// Listing relationships alone must never authorize deletion.
+			v.SideCatalog, v.ChildCatalog = true, true
 			v.Management.Offers[0].ConfirmedDelete = true
 			b.dispatch("/poll", v)
 			list(false)
-			v.CatalogV2 = true
-			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true}}}
+			v.SideCatalog, v.ChildCatalog = false, false
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true, DeleteReadback: true}}}
 			b.dispatch("/poll", v)
 			list(true)
 			q := session.Manage{SessionID: otherID, Project: v.Project, Action: "archive", Confirmed: true}
@@ -134,8 +136,7 @@ func TestDesktopDeleteOutlivesCaller(t *testing.T) {
 			_, b, v := isolated(t)
 			v.Rows = []session.Info{*v.Self, {ID: otherID, Project: v.Project, DeletePending: &session.DeletePending{Source: "untrusted"}}}
 			b.dispatch("/index", v)
-			v.CatalogV2 = true
-			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true, ConfirmedDelete: true}}}
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true, ConfirmedDelete: true, DeleteReadback: true}}}
 			b.dispatch("/poll", v)
 			row := func(include bool) session.Info {
 				t.Helper()
@@ -304,7 +305,7 @@ func TestDesktopCanRenameItsOwnIdleSessionOnly(t *testing.T) {
 	_, b, v := isolated(t)
 	v.Rows = []session.Info{*v.Self}
 	b.dispatch("/index", v)
-	v.Management = &managementReport{Offers: []managementOffer{{ID: v.ID, Project: v.Project, Rename: true, Delete: true, ConfirmedDelete: true, Archive: true}}}
+	v.Management = &managementReport{Offers: []managementOffer{{ID: v.ID, Project: v.Project, Rename: true, Delete: true, ConfirmedDelete: true, DeleteReadback: true, Archive: true}}}
 	b.dispatch("/poll", v)
 	archive, del, rename := b.managementChoices(v.ID, v.Project)
 	if archive || del || !rename {

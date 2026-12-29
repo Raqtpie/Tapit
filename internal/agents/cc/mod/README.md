@@ -33,7 +33,7 @@ tapit connect cc \
 
 Desktop 的会话列表通常不含查询方。Tapit 用 `get_session(self)` 核对查询方，通过 `startedBy` 或 `parentSessionId` 识别直接父会话。父子关系明确且双方属于同一已授权项目时，带 `sideChat` 标记的侧聊和其他子会话分别归入父会话摘要。父会话休眠时也保留分组，点开具体会话后，由该会话的插件核实能否发送。已独立、父会话缺失或关系冲突的会话仍在外层显示。
 
-删除前后都核对包含归档项的完整列表和当前插件身份。列表缺项、目标变化或宿主拒绝时不会自动重试。更新后，旧引擎需要重载插件才能处理删除。用 `tapit doctor --json` 的 `cc_creation` 查看分组情况。`catalog_v2_sessions` 和 `child_catalog_sessions` 分别统计能上报侧聊、子会话的引擎数，`grouped_side_chats` 和 `grouped_child_chats` 分别统计已归入摘要的侧聊和子会话。
+删除前后都核对包含归档项的完整列表和当前插件身份。列表缺项、目标变化或宿主拒绝时不会自动重试。更新后，旧引擎需要重载插件才能处理删除。用 `tapit doctor --json` 的 `cc_creation` 查看分组情况。`side_catalog_sessions` 和 `child_catalog_sessions` 分别统计能上报侧聊、子会话的引擎数，`grouped_side_chats` 和 `grouped_child_chats` 分别统计已归入摘要的侧聊和子会话。
 
 ## 注册范围和冷启动
 
@@ -114,6 +114,12 @@ Claude Desktop 的 [Suggested task](https://code.claude.com/docs/en/desktop#star
 已连接的 Desktop 引擎需要报告 `message.steer`。手机按会话与正在执行的轮次提交补充消息，只把宿主已接受的消息标记为成功。原轮已结束、需要用户决策或不支持时不能改走普通发送。中途补充保留下一轮已选的模型与权限。附带文件时，电脑先核对上传引用，将缓存文件路径随消息交给宿主。文件访问仍取决于宿主。引擎未必将这条补充另存成用户气泡。
 
 [引擎回归](../steering_darwin_test.go)覆盖工具执行期间、流已结束、超时和重复请求。长工具运行可能使本地回执先超时，宿主随后仍有机会在原轮接收。此时先查看对话，不自动补发。
+
+## 订阅额度
+
+已连接的 Desktop 或独立 CLI 引擎会在 Mod 读取上下文时，一并检查宿主[最近一次响应提供的额度窗口](https://github.com/anthropics/claude-code/blob/v2.1.358/mods/types/claude-code.d.ts#L18140-L18169)。手机只显示 5 小时和 7 天窗口的剩余百分比与重置时间。插件将[已用百分比](https://github.com/anthropics/claude-code/blob/v2.1.358/mods/types/claude-code.d.ts#L17680-L17699)四舍五入取整后从 100 扣除。重置时间已过的窗口会隐藏，等待宿主提供新读数。
+
+Tapit 只根据 `$.session.usage().rateLimits` 判断，不读取登录信息、请求账户接口或唤醒引擎。API 密钥模式下通常没有订阅读数，网关的 `spend_limit` 也不会显示。旧插件、宿主没有提供完整读数或多个在线引擎的读数不一致时，手机隐藏额度。其他设备产生的用量要等本机宿主收到更新后才能反映。
 
 ## 模型和思考强度
 

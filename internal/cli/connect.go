@@ -22,18 +22,18 @@ import (
 )
 
 type connectionFlags struct {
-	sessionReadRoot                                          string
-	persistentApprovals, outsideSandbox, webFetchApprovals   bool
-	discoverProjects                                         bool
-	modelOrigin                                              string
-	networkApprovals, nativeCommand                          bool
-	desktopModes, cliCreate, cliTools, userPlugin            bool
-	fullAccess, sessionApprovals                             bool
-	editRoot, commandFileRoot, sessionWriteRoot              string
-	all, native, commands, stopAll, reopen, permissionSwitch bool
-	socket, selector, dir, generalDir, commandRoot           string
-	general, create, redact                                  bool
-	projects, envArgs                                        []string
+	sessionReadRoot                                        string
+	persistentApprovals, outsideSandbox, webFetchApprovals bool
+	discoverProjects                                       bool
+	modelOrigin                                            string
+	networkApprovals, nativeCommand                        bool
+	desktopModes, cliCreate, cliTools, userPlugin          bool
+	fullAccess, sessionApprovals                           bool
+	editRoot, commandFileRoot, sessionWriteRoot            string
+	all, native, commands, stopAll, permissionSwitch       bool
+	socket, selector, dir, generalDir, commandRoot         string
+	general, create, redact                                bool
+	projects, envArgs                                      []string
 }
 
 // Validate the complete combination before touching a profile or starting
@@ -99,8 +99,8 @@ func (f connectionFlags) adapter(home, name string) (agents.Adapter, error) {
 	if len(f.envArgs) != 0 && (name != "codex" || f.socket != "") {
 		return nil, errors.New("--env requires Tapit-managed Codex Desktop and cannot be used with --all or --socket")
 	}
-	if name != "codex" && (f.socket != "" || f.commands || f.reopen) {
-		return nil, errors.New("--socket, --reopen and --command-approval are specific to Codex")
+	if name != "codex" && (f.socket != "" || f.commands) {
+		return nil, errors.New("--socket and --command-approval are specific to Codex")
 	}
 	switch name {
 	case "agy":
@@ -150,7 +150,7 @@ func (f connectionFlags) adapter(home, name string) (agents.Adapter, error) {
 			DynamicDirectories: true,
 			SessionReadRoot:    f.sessionReadRoot, SessionWriteRoot: f.sessionWriteRoot,
 			PersistentApprovals: f.persistentApprovals, OutsideSandbox: f.outsideSandbox,
-			Home: home, GeneralDir: f.generalDir, Env: env, Socket: f.socket, Reopen: f.reopen, Projects: f.projects,
+			Home: home, GeneralDir: f.generalDir, Env: env, Socket: f.socket, Projects: f.projects,
 			NativeCreate: f.create, Redact: f.redact, WriteRoot: f.dir, EditRoot: f.editRoot, Commands: f.commands, CommandFileRoot: f.commandFileRoot,
 			NetworkApprovals: f.networkApprovals, FullAccess: f.fullAccess, SessionApprovals: f.sessionApprovals,
 			StopAll: f.stopAll, PermissionSwitch: f.permissionSwitch,
@@ -192,6 +192,12 @@ func (o *options) connector(remove bool) *cobra.Command {
 			return errors.New("specify one agent: agy, cc or codex")
 		}
 		name := args[0]
+		if c.Flags().Changed("reopen") {
+			return errors.New("--reopen is no longer supported. For managed connections, fully quit Codex Desktop before running tapit connect codex")
+		}
+		if name == "codex" && c.Flags().Changed("socket") && !filepath.IsAbs(f.socket) {
+			return errors.New("--socket requires an absolute path to an external Codex App Server socket")
+		}
 		if name == "agy" && !remove {
 			if c.Flags().Changed("session") && strings.TrimSpace(f.selector) == "" {
 				return errors.New("--session requires a nonempty AGY chat title or ID")
@@ -240,20 +246,22 @@ func (o *options) connector(remove bool) *cobra.Command {
 		}
 		if desktop, ok := a.(*codex.Adapter); ok && !remove {
 			label := "managed Dock"
+			hint := "\nKeep Codex Desktop open for phone access. Next time, open it from the Dock."
 			if f.socket != "" {
 				label = "external socket"
+				hint = ""
 			}
 			named := append([]string{}, desktop.Projects...)
 			res := map[string]any{"agent": name, "state": action, "mode": label, "projects": named}
 			if desktop.DiscoverProjects {
 				res["discover_projects"] = true
-				return o.emit(res, "codex %s (%s), discovering local Desktop projects", action, label)
+				return o.emit(res, "codex %s (%s), discovering local Desktop projects%s", action, label, hint)
 			}
 			if f.generalDir != "" {
 				res["general_dir"] = f.generalDir
-				return o.emit(res, "codex %s (%s) %v, general %s", action, label, named, f.generalDir)
+				return o.emit(res, "codex %s (%s) %v, general %s%s", action, label, named, f.generalDir, hint)
 			}
-			return o.emit(res, "codex %s (%s) %v", action, label, named)
+			return o.emit(res, "codex %s (%s) %v%s", action, label, named, hint)
 		}
 		if f.generalDir != "" {
 			return o.emit(map[string]string{"agent": name, "state": action, "general_dir": f.generalDir}, "%s %s, general %s", name, action, f.generalDir)
@@ -265,6 +273,8 @@ func (o *options) connector(remove bool) *cobra.Command {
 	}}
 	if !remove {
 		f.bindConnect(cmd)
+	} else {
+		cmd.Long = "Disconnect the selected agent. For managed Codex, fully quit Codex Desktop first. Tapit removes its login helper and leaves Desktop closed. External App Servers keep running."
 	}
 	cmd.Flags().BoolVar(&f.all, "all", false, "reserved, connect or disconnect each agent by name")
 	_ = cmd.Flags().MarkHidden("all")
@@ -272,10 +282,15 @@ func (o *options) connector(remove bool) *cobra.Command {
 }
 
 func (f *connectionFlags) bindConnect(cmd *cobra.Command) {
-	cmd.Flags().StringArrayVar(&f.envArgs, "env", nil, "persist KEY=VALUE for Tapit-launched Codex processes (repeatable, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, TZ only, no credentials)")
-	cmd.Flags().StringVar(&f.socket, "socket", "", "attach only to an existing external Codex socket (no Dock integration)")
-	cmd.Flags().BoolVar(&f.reopen, "reopen", false, "normally quit and reopen a running Codex Desktop during setup; finish private work first")
-	cmd.Long = "Connect the selected agent to Tapit. On macOS managed connections start a shared login service when no foreground daemon is running. Codex also registers its own Dock job, publishes CODEX_APP_SERVER_WS_URL in the user GUI session and starts Desktop. Without filters AGY includes local Desktop projects and ordinary conversations. Codex discovers all local Desktop projects unless you specify --project or --general-dir. Use --socket to attach to an existing App Server without changing startup."
+	cmd.Flags().StringArrayVar(&f.envArgs, "env", nil, "persist KEY=VALUE for the Codex App Server and the Desktop instance opened by connect (repeatable, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, TZ only, no credentials)")
+	cmd.Flags().StringVar(&f.socket, "socket", "", "attach to an external Codex App Server using an absolute socket path (no Dock integration)")
+	cmd.Flags().Bool("reopen", false, "")
+	_ = cmd.Flags().MarkHidden("reopen")
+	cmd.Long = `Connect the selected agent to Tapit. On macOS managed connections start a shared login service when no foreground daemon is running.
+
+Fully quit Codex Desktop before connecting on macOS. Tapit registers a login helper that sets CODEX_CLI_PATH in your GUI session for Dock launches, then opens the official app. Desktop runs its App Server only while open. Use --socket to attach to an existing external App Server without changing startup.
+
+Without filters AGY includes local Desktop projects and ordinary conversations. Codex discovers all local Desktop projects unless you specify --project or --general-dir.`
 	cmd.Flags().StringVar(&f.editRoot, "edit-root", "", "allow review of source edits under this authorized directory (Codex also supports atomic multi-file patches)")
 	cmd.Flags().BoolVar(&f.userPlugin, "user-plugin", false, "CC: install one user plugin. Without a project list, include verified local Desktop projects as they open")
 	cmd.Flags().BoolVar(&f.discoverProjects, "discover-projects", false, "AGY and Codex: discover all local Desktop projects (default without filters). CC: include newly verified projects alongside --project (requires --user-plugin)")

@@ -9,6 +9,7 @@ import (
 
 	"tapit/protocol"
 	"tapit/protocol/approval"
+	"tapit/protocol/device"
 	"tapit/protocol/message"
 	"tapit/protocol/model"
 	"tapit/protocol/permission"
@@ -74,6 +75,20 @@ type ConfiguredAdapter interface {
 // setting does not necessarily support writing it for the same conversation.
 type CapabilityProvider interface {
 	Capabilities() []string
+}
+
+// UsageProvider reports observed subscription or model limits for a live runtime.
+// Return nil when unavailable. Calls may overlap ordinary session requests
+// and must respect cancellation without waking a session.
+type UsageProvider interface {
+	Usage(context.Context) *device.Usage
+}
+
+// UsageSource opts a provider into sharing a short-lived observation across
+// Open calls. Use an opaque runtime generation, never an account identifier.
+// An empty or absent key requires a fresh observation on each hello.
+type UsageSource interface {
+	UsageSource() string
 }
 
 // SessionManager implements only the operations explicitly offered by the

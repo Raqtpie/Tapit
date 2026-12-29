@@ -227,15 +227,27 @@ function toolImage(data,terminal) {
   data.dirty=false
   return {steps,...(data.plan?{plan:data.plan}:{}),files:data.files?[...data.files]:undefined}
 }
-async function readContext($,fallback) {
-  try{
-    const c=(await $.session.usage())?.context
-    if(!c)return fallback
-    // A fresh or compacted window has no reading. Missing is not zero.
-    if(!Number.isSafeInteger(c.tokens)||c.tokens<0)return {}
-    const window=Number.isSafeInteger(c.window)&&c.window>0?c.window:undefined
-    return {tokens:c.tokens,window}
-  }catch{return fallback}
+function contextReading(c,fallback) {
+  if(!c)return fallback
+  // A fresh or compacted window has no reading. Missing is not zero.
+  if(!Number.isSafeInteger(c.tokens)||c.tokens<0)return {}
+  const window=Number.isSafeInteger(c.window)&&c.window>0?c.window:undefined
+  return {tokens:c.tokens,window}
+}
+// The host reports no subscription windows off-plan. Reject a gateway's
+// spend_limit, mixed sources and unknown windows without requesting identity.
+function subscriptionWindows(rows) {
+  if(!Array.isArray(rows)||rows.length>2)return []
+  const windows=[]
+  for(const row of rows){
+    const windowMinutes=row?.kind==='five_hour'?300:row?.kind==='seven_day'?10080:0
+    if(!windowMinutes||windows.some(w=>w.windowMinutes===windowMinutes))return []
+    const {percentUsed,resetsAt}=row
+    if(!Number.isFinite(percentUsed)||percentUsed<0||percentUsed>100||!Number.isInteger(percentUsed*10)||
+       typeof resetsAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(resetsAt))return []
+    windows.push({windowMinutes,remaining:100-Math.round(percentUsed),resetsAt})
+  }
+  return windows
 }
 async function sampleTelemetry($,turn,terminal) {
   const trace=reviewState.toolTrace
@@ -243,12 +255,19 @@ async function sampleTelemetry($,turn,terminal) {
   const last=turnState.last
   const full=!!terminal||bridgeState.ticks%8===0
   const reading=data?.usage
-  const context=full||reading!==data?.sampled?await readContext($,reading):undefined
+  let context,rateLimits
+  if(full||reading!==data?.sampled){
+    let usage
+    try{usage=await $.session.usage()}catch{}
+    context=contextReading(usage?.context,reading)
+    // Only verified polls report limits. Never put a snapshot in a replayed /end.
+    if(!terminal)rateLimits=subscriptionWindows(usage?.rateLimits)
+  }
   if(turnState.active!==turn||last!==turnState.last||trace!==reviewState.toolTrace)return
   if(data)data.sampled=reading
   const timeline=turn?(full||data?.dirty?toolImage(data,terminal):undefined):
     full?turnState.lastAnswer?.timeline:undefined
-  return {timeline,context}
+  return {timeline,context,rateLimits}
 }
 
 export { localTarget, beginTool, beginToolStep, finishTool, finishToolStep, maxToolSteps, reconcileTools, sampleTelemetry }

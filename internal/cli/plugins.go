@@ -30,7 +30,7 @@ type component struct {
 func (o *options) plugins() *cobra.Command {
 	list := func(ctx context.Context) error { return o.components(ctx, "") }
 	cmd := simple("plugins", "Inspect installed and bundled Tapit Agent components", list)
-	cmd.AddCommand(simple("list", "Show bundled, installed and active versions", list))
+	cmd.AddCommand(simple("list", "Show bundled, installed and active versions (Codex reports the login helper)", list))
 	var all bool
 	upgrade := &cobra.Command{Use: "upgrade [agy|cc|codex]", Short: "Upgrade an existing component in place without expanding grants", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		if all && len(args) == 0 {
@@ -41,6 +41,7 @@ func (o *options) plugins() *cobra.Command {
 		}
 		return o.components(c.Context(), args[0])
 	}}
+	upgrade.Long = upgrade.Short + ". For managed Codex, this stages the login helper without restarting Desktop. " + codexUpgradeHelp
 	upgrade.Flags().BoolVar(&all, "all", false, "upgrade all connected components")
 	cmd.AddCommand(upgrade, o.restartPlugin())
 	return cmd
@@ -58,7 +59,7 @@ func (o *options) components(ctx context.Context, target string) error {
 		}
 		defer unlock()
 		// A Codex-only update never restarts the shared device daemon or
-		// modifies CC/AGY. Only an explicit restart touches live Codex processes.
+		// modifies CC/AGY. Activation requires an explicit helper restart.
 		if target != "codex" {
 			if e := busyCheck(ctx, home); e != nil {
 				return e
@@ -129,8 +130,11 @@ func (o *options) components(ctx context.Context, target string) error {
 		return err
 	}
 	for _, r := range reports {
-		if r.Name == "codex" && r.State == "restart-required" {
-			fmt.Fprintln(o.out, codexRestartHint)
+		if r.Name == "codex" && r.Installed != "" && r.State != "external" {
+			fmt.Fprintln(o.out, "Codex versions refer to the login helper. Run tapit status to check Desktop access.")
+			if hint := codexStatusHint("", r.Handoff); hint != "" {
+				fmt.Fprintln(o.out, hint)
+			}
 		}
 	}
 	if target == "cc" || target == "all" {

@@ -122,7 +122,7 @@ func (a *Adapter) ProjectCount(ctx context.Context) (int, error) {
 	if !s.DiscoverProjects {
 		return len(s.Projects), nil
 	}
-	c, err := dial(ctx, s)
+	c, err := a.connect(ctx, s)
 	if err != nil {
 		return 0, err
 	}

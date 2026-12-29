@@ -59,7 +59,7 @@ func (b *bridge) recheckRoot(id string) {
 		return
 	}
 	for key, peer := range b.engines {
-		if key == id || !peer.childCatalog || b.live(key) == nil {
+		if key == id || !peer.sideCatalog || !peer.childCatalog || b.live(key) == nil {
 			continue
 		}
 		check := &b.rootCheck

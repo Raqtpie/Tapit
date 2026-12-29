@@ -44,7 +44,7 @@ type event struct {
 	SideChats                                             []desktopEdge       `json:"sideChats,omitempty"`
 	ChildChats                                            []desktopEdge       `json:"childChats,omitempty"`
 	ChildCatalog                                          bool                `json:"childCatalog,omitempty"`
-	CatalogV2                                             bool                `json:"catalogV2,omitempty"`
+	SideCatalog                                           bool                `json:"sideCatalog,omitempty"`
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
 	CanPanel                                              bool                `json:"canPanel,omitempty"`
 	CanCommands                                           bool                `json:"canCommands,omitempty"`
@@ -67,6 +67,7 @@ type event struct {
 	Question                                              *questionReport
 	Timeline                                              *timelineReport
 	Context                                               *contextReport
+	RateLimits                                            []rateLimit
 	Repair                                                []deltaRepair
 	Seq                                                   int
 	Truncated                                             bool
@@ -131,7 +132,7 @@ type engine struct {
 	management    map[string]managementOffer
 	canSteer      bool
 	canPanel      bool
-	catalogV2     bool
+	sideCatalog   bool
 	childCatalog  bool
 	refreshIndex  bool
 	canCommands   bool
@@ -153,6 +154,7 @@ type engine struct {
 	startEpoch    string
 	current       turn
 	observations  engineObservations
+	subscription  subscriptionReading
 	replyText
 	job              *command
 	history          *historySlot
@@ -312,9 +314,9 @@ func (b *bridge) handle(op string, v event) any {
 		e.canSteer = !isCLI(v.ID) && v.CanSteer
 		e.canCommands = !isCLI(v.ID) && v.CanCommands
 		e.canPanel = v.CanPanel
-		e.catalogV2 = v.CatalogV2 && !isCLI(v.ID)
-		e.childCatalog = e.catalogV2 && v.ChildCatalog
-		if unlisted && e.childCatalog && b.created[v.ID] == "" {
+		e.sideCatalog = v.SideCatalog && !isCLI(v.ID)
+		e.childCatalog = v.ChildCatalog && !isCLI(v.ID)
+		if unlisted && e.sideCatalog && e.childCatalog && b.created[v.ID] == "" {
 			b.recheckRoot(v.ID)
 		}
 		if isCLI(v.ID) {
@@ -363,6 +365,9 @@ func (b *bridge) handle(op string, v event) any {
 			e.update(*v.Turn)
 		}
 		b.observeTelemetry(e, v)
+		if v.RateLimits != nil {
+			e.subscription = subscriptionSample(v.RateLimits, e.seen)
+		}
 		if !isCLI(v.ID) && b.nativeReviewsEnabled() {
 			if e.native.pid > 1 && e.native.pid != v.peerPID {
 				e.invalidateHistory()

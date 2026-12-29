@@ -6,11 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -51,10 +49,8 @@ func launchControl(args ...string) (string, error) {
 	return strings.TrimSuffix(string(v), "\n"), err
 }
 
-// NSWorkspace.environment covers just the instance we open. A later
-// click on the original Dock icon bypasses Tapit, so this macOS-only
-// compatibility path publishes the socket URL and no other variable.
-// The proxy, timezone and other launch overrides stay process-local.
+// Legacy endpoint handling is retained only to verify upgrades and remove
+// the exact socket URL previously registered by this profile.
 func (d dock) address() (string, error) {
 	v, err := d.control("getenv", variable)
 	if err != nil || (v != "" && v != d.url) {
@@ -77,28 +73,15 @@ func (d dock) withdraw() error {
 	}
 	return err
 }
-func (d dock) publish() error {
-	current, err := d.address()
-	if err != nil || current == d.url {
-		return err
-	}
-	if _, err := d.control("setenv", variable, d.url); err != nil {
-		return err
-	}
-	if v, err := d.address(); err != nil || v != d.url {
-		return errConflict
-	}
-	return nil
-}
-func desktopEnvironment(url string, env agents.LaunchEnv) (string, error) {
-	// A private relaunch after disconnect or rollback must have no overrides.
-	if url == "" {
+func desktopEnvironment(path string, env agents.LaunchEnv) (string, error) {
+	// Only an explicit connect opens the original app with these settings.
+	if path == "" {
 		return "", nil
 	}
 	if err := env.Validate(); err != nil {
 		return "", err
 	}
-	merged := map[string]string{variable: url}
+	merged := map[string]string{cliVariable: path}
 	for key, v := range env {
 		merged[key] = v
 	}
@@ -106,52 +89,6 @@ func desktopEnvironment(url string, env agents.LaunchEnv) (string, error) {
 	return string(data), err
 }
 
-// Build the child environment without touching launchd, the daemon or
-// os.Environ. User supplied proxy settings belong only to the managed agent.
-func (p dockPlan) serverEnv() []string {
-	values := []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "SHELL=/bin/zsh"}
-	for _, name := range []string{"HOME", "USER", "LOGNAME", "TMPDIR"} {
-		if v := os.Getenv(name); v != "" {
-			values = append(values, name+"="+v)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(p.Env)) {
-		values = append(values, name+"="+p.Env[name])
-	}
-	return values
-}
-
-func (p dockPlan) serverCommand(home string) *exec.Cmd {
-	cmd := exec.Command(filepath.Join(bundle, "Resources", "codex-cli", "bin", "codex"), "app-server", "--listen", "unix://"+p.Socket)
-	cmd.Dir = home
-	cmd.Env = p.serverEnv()
-	return cmd
-}
-
-func requestServerStop(server *exec.Cmd) { _ = server.Process.Signal(syscall.SIGTERM) }
-
 func alive(pid int) bool {
 	return pid > 1 && !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
-}
-
-func quitAndWait(pid int, restored bool) error {
-	old := backends(pid)
-	if len(old) > 1 || len(old) == 1 && old[0] < 0 || restored && len(old) != 1 {
-		return errPrivate
-	}
-	if err := requestQuit(pid, restored); err != nil {
-		return err
-	}
-	if len(old) == 1 {
-		for i := 0; i < 80 && alive(old[0]); i++ {
-			time.Sleep(100 * time.Millisecond)
-		}
-		if alive(old[0]) {
-			return errors.New("the original App Server is still draining")
-		}
-	}
-	if desktopPID() != 0 {
-		return errPrivate
-	}
-	return nil
 }

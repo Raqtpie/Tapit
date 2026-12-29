@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -33,11 +32,6 @@ func TestDockLaunchEnv(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "https://ambient.invalid")
 	t.Setenv("TZ", "UTC")
 	t.Setenv("TAPIT_TEST_ONLY", "fixture")
-	for _, s := range legacy.serverEnv() {
-		if strings.HasPrefix(s, "HTTPS_PROXY=") || strings.HasPrefix(s, "TZ=") || strings.Contains(s, "TAPIT_TEST_ONLY") {
-			t.Fatal("implicit environment inheritance")
-		}
-	}
 	env := agents.LaunchEnv{"TZ": "Asia/Shanghai", "HTTP_PROXY": "http://localhost:8080", "NO_PROXY": "localhost,127.0.0.1"}
 	write(dockPlan{settings: s, Env: env})
 	p, err := d.readPlan()
@@ -54,21 +48,15 @@ func TestDockLaunchEnv(t *testing.T) {
 	if err != nil || strings.Contains(string(raw), env["TZ"]) {
 		t.Error("environment in live registration")
 	}
-	addr := "ws+unix://localhost" + p.Socket + ":/rpc"
+	addr := d.file("codex")
 	data, err := desktopEnvironment(addr, p.Env)
 	var desktop map[string]string
-	if err != nil || json.Unmarshal([]byte(data), &desktop) != nil || desktop[variable] != addr {
-		t.Fatal("Desktop missing socket", err)
+	if err != nil || json.Unmarshal([]byte(data), &desktop) != nil || desktop[cliVariable] != addr {
+		t.Fatal("Desktop missing CLI", err)
 	}
-	delete(desktop, variable)
+	delete(desktop, cliVariable)
 	if !maps.Equal(desktop, env) || !maps.Equal(p.Env, env) {
 		t.Fatal("Desktop environment mismatch")
-	}
-	server := p.serverEnv()
-	for name, val := range env {
-		if !slices.Contains(server, name+"="+val) {
-			t.Errorf("missing %s", name)
-		}
 	}
 	if os.Getenv("TZ") != "UTC" || os.Getenv("HTTPS_PROXY") != "https://ambient.invalid" {
 		t.Fatal("modified parent environment")
@@ -85,7 +73,7 @@ func TestSavedEnvironmentIsNotTrusted(t *testing.T) {
 	}
 	p := dockPlan{settings: settings{Managed: true, Generation: "test", Socket: DefaultSocket(d.home)}}
 	for _, env := range []agents.LaunchEnv{
-		{variable: "overridden"},
+		{variable: "overridden"}, {cliVariable: "another"},
 		{"HTTP_PROXY": "http://unused:invalid@example.invalid"},
 		{"PATH": "/tmp"},
 		{"TZ": "UTC\nHOME=/tmp"},

@@ -576,6 +576,60 @@ test('the permission heartbeat reads only the current engine mode and never swit
  assert.equal(state.args,null)
  assert.ok(!JSON.stringify(posts).includes('private rule'))
 })
+test('only a bound poll projects subscription windows from its existing context measurement',async()=>{
+ const {api,posts,state,hooks}=await fixture()
+ const hour={kind:'five_hour',percentUsed:23.5,resetsAt:'2027-01-01T03:00:00.000Z',other:'private value'}
+ const week={kind:'seven_day',percentUsed:100,resetsAt:'2027-01-07T11:00:00+08:00'}
+ let reads=0
+ api.session.usage=async(...args)=>{
+   reads++
+   assert.deepEqual(args,[])
+   return {context:{tokens:23,window:600},rateLimits:[hour,week],cost:{data:'private value'},account:'private value'}
+ }
+ const sample=async()=>{
+   for(let i=0;i<8;i++)await state.poll()
+   return posts.findLast(x=>x.op==='poll')
+ }
+ assert.equal((await sample()).rateLimits,undefined)
+ assert.equal(reads,0)
+ api.session.root=async()=>seed.cwd
+ const poll=await sample()
+ assert.equal(reads,1)
+ assert.deepEqual(poll.context,{tokens:23,window:600})
+ assert.deepEqual(poll.rateLimits,[
+   {windowMinutes:300,remaining:76,resetsAt:hour.resetsAt},
+   {windowMinutes:10080,remaining:0,resetsAt:week.resetsAt},
+ ])
+ await state.poll()
+ assert.equal(posts.at(-1).rateLimits,undefined)
+ await hooks['turn.start'](api,{turnId:'t',text:'sample'},identity)
+ await hooks['turn.complete'](api,{turnId:'t',answer:'done'},identity)
+ assert.equal(posts.findLast(x=>x.op==='end').rateLimits,undefined)
+ assert.doesNotMatch(JSON.stringify(posts),/private value|percentUsed|five_hour|seven_day/)
+})
+test('off-plan, gateway, ambiguous and malformed limits withdraw the subscription report',async()=>{
+ const {api,posts,state}=await fixture()
+ api.session.root=async()=>seed.cwd
+ const hour={kind:'five_hour',percentUsed:0,resetsAt:'2027-01-01T03:00:00Z'}
+ const spend={...hour,kind:'spend_limit'}
+ async function sample(){
+   for(let i=0;i<8;i++)await state.poll()
+   return posts.findLast(x=>x.op==='poll').rateLimits
+ }
+ api.session.usage=async()=>({rateLimits:[hour]})
+ assert.deepEqual(await sample(),[{windowMinutes:300,remaining:100,resetsAt:hour.resetsAt}])
+ for(const rateLimits of [undefined,[],[spend],[spend,hour],[hour,hour],[null],[{...hour,kind:'other'}],
+   [{...hour,resetsAt:undefined}],[{...hour,resetsAt:'private value'}],[{...hour,resetsAt:123}],
+   ...[undefined,null,NaN,Infinity,-1,100.1,'23',23.45].map(percentUsed=>[{...hour,percentUsed}])]){
+   api.session.usage=async()=>({rateLimits})
+   assert.deepEqual(await sample(),[])
+ }
+ api.session.usage=async()=>{throw Error('private value')}
+ assert.deepEqual(await sample(),[])
+ delete api.session.usage
+ assert.deepEqual(await sample(),[])
+ assert.doesNotMatch(JSON.stringify(posts),/private value|spend_limit/)
+})
 test('unsupported, unbound or unrecognized mode reports never reuse the previous value',async()=>{
  const {api,posts,state}=await fixture()
  const poll=async()=>{await state.poll();return posts.findLast(x=>x.op==='poll')}
@@ -3834,9 +3888,13 @@ test('Desktop delete binds one phone confirmation to the matching plug-in reques
   state.response={refresh:true}
   await state.poll()
   state.response={}
-  const offer=(await f.sample()).management?.offers?.[0]
+  const report=await f.sample()
+  const offer=report.management?.offers?.[0]
   const unavailable=mode==='denied'
+  assert.equal(report.sideCatalog,true)
+  assert.equal(report.childCatalog,true)
   assert.equal(offer?.confirmedDelete===true,!unavailable,mode)
+  assert.equal(offer?.deleteReadback===true,!unavailable,mode)
   const reply=await f.send({op:'manage',management:{action:'delete',confirmed:true,project:'p',session_id:childID}})
   assert.equal(writes,unavailable||mode==='no-arm'||mode==='missing-agent'?0:1,mode)
   const expected=['confirmed','schema','excludes-self','last-other','repeated','partial','not-deleted'].includes(mode)

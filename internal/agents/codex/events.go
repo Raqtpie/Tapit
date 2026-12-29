@@ -47,8 +47,17 @@ type notification struct {
 // Apply lifecycle events in wire order. The caller runs any returned disk work
 // outside the receive loop, after the client mutex has been released.
 func (c *client) event(raw packet) (work func()) {
-	// Ignore account, login, hidden reasoning, and unrelated tool events.
+	// Ignore login, hidden reasoning, and unrelated tool events.
 	switch raw.Method {
+	case "account/updated":
+		// The account can change without reconnecting. Ignore the payload
+		// and leave approval and question references bound to c.instance.
+		if len(raw.ID) == 0 {
+			c.mu.Lock()
+			c.usageSource = uuid.NewString()
+			c.mu.Unlock()
+		}
+		return
 	case "thread/prediction/updated":
 		if len(raw.ID) == 0 {
 			c.observePromptSuggestion(raw.Params)
