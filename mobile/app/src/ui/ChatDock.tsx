@@ -10,7 +10,6 @@ import { Dot, Icon, Press, dockShadow, u, usePalette } from './design'
 import { modelInfo } from './modelPresentation'
 import { PermissionButton } from './Permissions'
 import { CommandMenu } from './CommandMenu'
-import { Worktree } from './Worktree'
 
 export function useSlashQuery(c: Client, r: Room, enabled: boolean) {
   return useStore(c.store, (s) =>
@@ -63,6 +62,7 @@ export function ChatDock({
   const p = usePalette()
   const { canPick, ccNew, canCreate } = model
   const { pauseForEdit } = useStore(c.store, (s) => s.actions)
+  const isolated = c.worktree.snapshot(r)?.enabled
   const activeModelMeta = modelInfo(c, r, p.dark)
   const activeModel = activeModelMeta.label
   return (
@@ -97,7 +97,6 @@ export function ChatDock({
           },
         ]}
       >
-        <Worktree c={c} r={r} />
         <Queue
           c={c}
           r={r}
@@ -113,10 +112,11 @@ export function ChatDock({
             compact
             hitSlop={7}
             label={t('chat.composer.add')}
+            selected={isolated}
             onPress={() => pop('add')}
-            style={{ ...u.center, width: 30, height: 30, borderRadius: 15 }}
+            style={{ ...u.center, width: 30, height: 30, borderRadius: 15, backgroundColor: isolated ? p.infoBg : undefined }}
           >
-            <Icon icon="plus" color={p.sub} size={17} />
+            <Icon icon="plus" color={isolated ? p.info : p.sub} size={17} />
           </Press>
           <Press
             compact

@@ -6,11 +6,10 @@ import type { FileTarget } from '../data/replyFiles'
 import { uiLocale, useCopy } from '../i18n'
 import type { DrawerBack } from './ChatDrawerHost'
 import type { OpenChanges } from './Diff'
-import { changePages, changeTotals, fileCount } from './diffPresentation'
+import { changePages, changeTotals, fileCount, hasChanges } from './diffPresentation'
 import { AgentIcon, Card, Divider, Dot, Icon, Press, stateText, statusColor, titleOf, u, usePalette } from './design'
 import { PanelBrowser, PanelGroup } from './PanelItems'
-import { PhonePulls } from './PhonePulls'
-import { deliveries, panelGroups, sectionLabels, sections, type Section } from './panelPresentation'
+import { deliveries, panelGroups, panelTabs, sectionLabels, sections, type Section } from './panelPresentation'
 import { Plan } from './TurnProgress'
 
 type Props = {
@@ -115,8 +114,8 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
   const plan = r.currentPlan?.turn === r.turn ? r.currentPlan.items : last?.plan
   const brief = last?.recap || r.steps?.findLast(x => x.type === 'summary' && x.turn_id === r.turn)?.summary
   const groups = useMemo(() => panelGroups(panel?.items ?? [], plan), [panel, plan])
-  const tabs = (Object.keys(sections) as Section[]).filter(key =>
-    key === 'overview' || key === 'code' || sections[key].some(kind => groups.has(kind)))
+  const tabs = panelTabs(groups, hasChanges(r))
+  const activeTab = tabs.includes(active) ? active : 'overview'
   const loading = snapshot?.status === 'loading'
   const refresh = () => {
     setFailed(false)
@@ -178,9 +177,9 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
         {tabs.length > 1 && <>
           <View style={s.tabs}>
             {tabs.map(key => (
-              <Press compact hitSlop={0} key={key} selected={active === key} onPress={() => go(key)} style={s.tab}>
+              <Press compact hitSlop={0} key={key} selected={activeTab === key} onPress={() => go(key)} style={s.tab}>
                 <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabName, {
-                  color: active === key ? p.text : p.sub, borderBottomColor: active === key ? p.text : 'transparent',
+                  color: activeTab === key ? p.text : p.sub, borderBottomColor: activeTab === key ? p.text : 'transparent',
                 }]}>{t(sectionLabels[key])}</Text>
               </Press>
             ))}
@@ -222,10 +221,7 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
                 const items = groups.get(kind)
                 return items && <PanelGroup key={kind} agent={r.agent} items={items} choose={choose} browse={show} />
               })}
-              {key === 'code' && <>
-                <Changes r={r} openChanges={openChanges} />
-                <PhonePulls key={r.key} c={c} r={r} />
-              </>}
+              {key === 'code' && <Changes r={r} openChanges={openChanges} />}
             </View>
           ))}
         </ScrollView>

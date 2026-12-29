@@ -1,5 +1,4 @@
 import type { Desktop, Json, Trail } from './client.ts'
-import { localPulls } from './localPulls.ts'
 import { pushPreferences } from './push.ts'
 
 type Store = {
@@ -44,10 +43,8 @@ function publicTrail(source: Json) {
 // Store only presentation data. Keep independent keys for the name and trail
 // so concurrent updates do not overwrite each other or re-encrypt a binding.
 export function localData(store: Store) {
-  const pulls = localPulls(store, device => key(device, 'pulls'))
   async function get(k: string) { return store.getItem(k).catch(() => null) }
   return {
-    pulls: { list: pulls.list, change: pulls.change },
     async load(list: Json) {
       const devices = await Promise.all((list.devices as Desktop[]).map(async (d) => {
         const [name, data, saved] = await Promise.all([get(key(d.device, 'name')), get(key(d.device, 'trail')), get(key(d.device, 'push'))])
@@ -72,8 +69,9 @@ export function localData(store: Store) {
       if (cmd.trail && typeof cmd.trail === 'object')
         await store.setItem(key(cmd.device,'trail'),JSON.stringify(publicTrail(cmd.trail as Json)))
     },
-    forget: (id: string) => pulls.serialize(() => store.multiRemove([
+    // Also clear any links left by development builds when a device is forgotten.
+    forget: (id: string) => store.multiRemove([
       key(id, 'name'), key(id, 'trail'), key(id, 'push'), key(id, 'pulls'),
-    ])),
+    ]),
   }
 }

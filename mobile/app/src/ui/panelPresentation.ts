@@ -13,6 +13,11 @@ export const sectionLabels = {
   overview: 'panel.overview', chats: 'panel.chats', code: 'panel.code', sources: 'panel.sources',
 } as const
 export type Section = keyof typeof sections
+export function panelTabs(groups: ReadonlyMap<PanelKind, PanelItem[]>, hasChanges: boolean) {
+  return (Object.keys(sections) as Section[]).filter(key =>
+    key === 'overview' || (key === 'code' && hasChanges) || sections[key].some(kind => groups.has(kind)))
+}
+
 const names = {
   parent: 'panel.parent', side: 'panel.side', child: 'panel.child', fork: 'panel.fork', agent: 'panel.agent',
   worktree: 'panel.worktree', branch: 'panel.branch', pr: 'panel.pr', source: 'panel.sources',

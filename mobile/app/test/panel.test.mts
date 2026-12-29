@@ -6,7 +6,7 @@ import { parsePanel, type PanelItem, type PanelKind } from '../src/data/panel.ts
 import { GENERAL } from '../src/data/projects.ts'
 import { setLanguage } from '../src/i18n.ts'
 import {
-  deliveries, filterItems, groupTitle, panelGroups, sections, statusCounts, statusName,
+  deliveries, filterItems, groupTitle, panelGroups, panelTabs, sections, statusCounts, statusName,
 } from '../src/ui/panelPresentation.ts'
 
 const source = { id: 'root', project: 'p' }
@@ -214,4 +214,23 @@ test('deliveries use only exact assistant output references in loaded history', 
     { role: 'assistant', text: '', step: 3, process: { kind: 'view' }, files: [file('view')] },
     { role: 'assistant', text: '', step: 4, process: { kind: 'answer' }, files: [b, a] },
   ]), [{ name: 'Panel demo.png', ref: b }, { name: 'Panel demo.png', ref: a }])
+})
+
+test('code is visible only for host items or file changes, with one read-only PR group', ctx => {
+  ctx.after(() => setLanguage('zh'))
+  const prs: PanelItem[] = [
+    { kind: 'pr', id: 'a', title: '#42 One' },
+    { kind: 'pr', id: 'b', title: '#43 Two' },
+  ]
+  const groups = panelGroups(prs)
+  assert.deepEqual(panelTabs(panelGroups([]), false), ['overview'])
+  assert.deepEqual(panelTabs(panelGroups([]), true), ['overview', 'code'])
+  assert.deepEqual(panelTabs(groups, false), ['overview', 'code'])
+  assert.deepEqual(groups.get('pr'), prs)
+  assert.deepEqual([...groups.keys()], ['pr'])
+  for (const language of ['zh', 'en'] as const) {
+    setLanguage(language)
+    for (const host of ['cc', 'agy', 'codex'])
+      assert.equal(groupTitle('pr', host), language === 'zh' ? 'PR' : 'Pull requests')
+  }
 })

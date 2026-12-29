@@ -163,6 +163,7 @@ export function BlankChat({ c, r, height }: { c: Client; r: Room; height: number
   const t = useCopy()
   const p = usePalette()
   const project = c.project(r)
+  const worktree = c.worktree.snapshot(r)
   const compact = height > 0 && height < 242
   const muted = p.dark ? '#767684' : '#8A8A94'
   return (
@@ -202,8 +203,12 @@ export function BlankChat({ c, r, height }: { c: Client; r: Room; height: number
       >
         {c.current?.name} · {titleOf(r.agent)}
       </Text>
-      <Text accessibilityLiveRegion="polite" style={{ color: muted, fontSize: 12.5, lineHeight: 19, marginTop: 2, textAlign: 'center' }}>
+      <Text accessibilityLiveRegion="polite" numberOfLines={2} ellipsizeMode="middle"
+        style={{ color: worktree?.enabled ? p.info : muted, fontSize: 12.5, lineHeight: 19, marginTop: 2, textAlign: 'center' }}>
         {!c.online ? t('chat.blankHintOffline')
+          : worktree?.enabled ? worktree.selected
+            ? t('worktree.active', { branch: worktree.selected.base })
+            : t(worktree.loading ? 'worktree.loading' : 'worktree.reselect')
           : project?.can_create ? t('chat.blankHintOnline')
             : project?.can_prepare ? t('chat.blankPreparingDesktop') : t('chat.blankDesktopUnavailable')}
       </Text>

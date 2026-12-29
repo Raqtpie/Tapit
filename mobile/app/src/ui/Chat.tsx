@@ -7,11 +7,12 @@ import type { Client, Entry, Queued, Room } from '../data/client'
 import type { FileTarget } from '../data/replyFiles'
 import type { ChangeScope } from '../data/telemetry'
 import type { BubbleActions } from './ChatBubble'
+import { AddMenu } from './AddMenu'
 import { ChatDock, useSlashQuery } from './ChatDock'
 import { ChatDrawerHost } from './ChatDrawerHost'
 import { ChatTranscript, useTranscriptScroll } from './ChatTranscript'
 import { Drawer, Float, MessageEditor, type Jump } from './Controls'
-import { Action, AgentIcon, Connection, Divider, Dot, Hint, Icon, Press, Sheet, u, usePalette } from './design'
+import { Action, AgentIcon, Connection, Dot, Hint, Icon, Press, Sheet, u, usePalette } from './design'
 import { ChangesSheet, hasChanges, type OpenChanges } from './Diff'
 import { FileSheet } from './FileSheet'
 import { Models } from './ModelPicker'
@@ -45,8 +46,6 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
   const related = c.relatedItem(r)
   const planExit = !readOnly && c.active === r && transcript?.key === r.key ? transcript.planExit : undefined
   const sheet = planExit ? 'perm' : openSheet
-  const setDraft = useStore(c.store, s => s.actions.setDraft)
-  const hasAddDraft = useStore(c.store, (s) => sheet === 'add' && !!s.draft.text)
   const slashQuery = useSlashQuery(c, r, !sheet && !edit)
   const slashOpen = slashQuery.length > 0
   const [file, setFile] = useState<FileTarget>()
@@ -245,54 +244,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
         )}
         {!readOnly && sheet === 'add' && (
           <Float bottom={dock} close={close}>
-            <View style={u.line}>
-              {(
-                [
-                  ['camera', t('chat.add.camera')],
-                  ['image', t('chat.add.photo')],
-                  ['file', t('chat.add.file')],
-                ] as const
-              ).map(([icon, label]) => (
-                <Press
-                  key={icon}
-                  compact
-                  label={label}
-                  disabled={!c.uploads.supported(r) || !c.canEdit(r) || !!r.picking}
-                  onPress={() => {
-                    close()
-                    void c.uploads.pick(r, icon)
-                  }}
-                  style={{
-                    ...u.fill,
-                    ...u.center,
-                    backgroundColor: p.code,
-                    paddingVertical: 14,
-                    borderRadius: 15,
-                    gap: 6,
-                    opacity: c.uploads.supported(r) && c.canEdit(r) && !r.picking ? 1 : 0.55,
-                  }}
-                >
-                  <Icon icon={icon} size={19} color={p.sub} />
-                  <Text style={{ fontSize: 12.5, fontWeight: '500', color: p.sub }}>{label}</Text>
-                </Press>
-              ))}
-            </View>
-            {!c.uploads.supported(r) && <Text style={[u.small, { color: p.muted, textAlign: 'center' }]}>{t('chat.add.textOnly')}</Text>}
-            <Divider />
-            <Press
-              compact
-              style={{ ...u.line, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10 }}
-              onPress={() => {
-                setDraft(r, '/')
-                close()
-                requestAnimationFrame(() => { if (c.active === r) input.current?.focus() })
-              }}
-              disabled={hasAddDraft || !!r.question || !!r.pending || c.desktopApprovalPending(r) || !c.canEdit(r)}
-            >
-              <Icon icon="slash" size={16} color={p.sub} />
-              <Text style={{ fontSize: 13.5, flex: 1, color: p.text }}>{t('chat.add.slashCommands')}</Text>
-              <Icon icon="chevR" size={13} color={p.muted} />
-            </Press>
+            <AddMenu key={r.key} c={c} r={r} close={close} focus={() => input.current?.focus()} />
           </Float>
         )}
         {!readOnly && sheet === 'stop' && (
