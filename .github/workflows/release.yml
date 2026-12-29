@@ -134,7 +134,8 @@ jobs:
         env:
           EXPO_NO_TELEMETRY: '1'
         run: |
-          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
           npm run release:android -- --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g'
           python3 tool/check-native-config.py --platform android
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
