@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { LayoutAnimation, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useStore } from 'zustand'
 import { t, useCopy } from '../i18n.ts'
@@ -170,6 +170,10 @@ export function Dashboard(props: Props & { tab: Tab; filter: (f: Filter) => void
   const { c, tab, setTab } = props,
     p = usePalette()
   const [refreshing, setRefreshing] = useState(false)
+  useEffect(() => {
+    if (!props.covered && tab === 'sessions' && c.online) return c.management.watchSessions()
+    if (!props.covered && tab === 'devices' && c.online) void c.refreshDevices()
+  }, [c, props.covered, tab, c.online, c.current?.device])
   return (
     <View style={u.fill}>
       <ScrollView

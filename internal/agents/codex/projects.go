@@ -29,6 +29,7 @@ type threadEnvironment struct {
 	RuntimeWorkspaceRoots []string
 }
 type thread struct {
+	HistoryMode                                                           string
 	ID, Name, Preview, Cwd, ProjectID, ParentThreadID, AttachedToThreadID string
 	ForkedFromID, AgentNickname, AgentRole                                string
 	CanAcceptDirectInput                                                  *bool
@@ -40,6 +41,7 @@ type thread struct {
 	Ephemeral, Archived                                                   bool
 }
 type threadResult struct {
+	commandSettings
 	InitialTurnsPage       page[turn]
 	Thread                 thread
 	Model, ReasoningEffort string

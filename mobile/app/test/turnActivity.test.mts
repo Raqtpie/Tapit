@@ -82,6 +82,22 @@ test('steers, questions, stable partials, visuals and file deliveries never ente
   }
 })
 
+test('standalone screenshots before a question stay in one gallery without hiding later replies', () => {
+  const views = [image(2), image(3), image(4), image(5)]
+  const question: Entry = { role: 'assistant', step: 6, text: 'What next?', intermediate: true }
+  const next = image(8)
+  const other = image(9)
+  other.process!.turn = 'different'
+  const raw = [user, note, ...views, question, answer, next, other, { ...user, step: 10 }]
+  const { messages, groups } = projectActivity(raw, 'running', true)
+  assert.deepEqual(messages, [user, note, views[0], question, answer, next, other, raw.at(-1)])
+  assert.equal(groups.size, 1)
+  assert.deepEqual(groups.get(views[0])!.flatMap(viewFiles).map(file => file.original.id),
+    ['large2', 'large3', 'large4', 'large5'])
+  assert.equal(raw.length, 11)
+  assert.deepEqual([...replyFooters(messages, false)], [])
+})
+
 test('merge anonymous commands only when adjacent and successful, preserving real details and chronology', () => {
   const steps = [step(1),step(2),{...step(3),command:'npm test'},step(4),{...step(5),status:'failed' as const},
     {...step(6),status:'cancelled' as const},{...step(7),status:'running' as const}]

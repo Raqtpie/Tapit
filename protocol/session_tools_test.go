@@ -205,3 +205,28 @@ func TestPanelActionsNarrowedWithoutChangingSource(t *testing.T) {
 		}
 	}
 }
+
+func TestSideCommandRequiresNegotiationAndExactReceipt(t *testing.T) {
+	caps := []string{"agent.route", "session.panel", "session.commands", "session.history", "session.start", "message.send"}
+	legacy := HostOffer(caps)
+	current := HostOffer(append(caps, "session.commands.side"))
+	menu := session.CommandsRead{SessionID: "parent", Project: "p", IncludeSideChat: true}
+	run := session.RunCommand{SessionID: "parent", Project: "p", ID: "cmd", Confirmed: true, Args: "question", SideChat: true}
+	receipt := session.CommandResult{SessionID: "parent", Project: "p", ID: "cmd", SideSessionID: "child"}
+	for _, v := range []Payload{menu, run, receipt} {
+		if !current.ForAgent("codex").SupportsExtension(v) || legacy.SupportsExtension(v) || current.ForAgent("cc").SupportsExtension(v) {
+			t.Fatal("bad side negotiation", v.Kind())
+		}
+	}
+	if !matching(&run, &receipt, current) {
+		t.Fatal("side response not recognized")
+	}
+	run.SideChat = false
+	if matching(&run, &receipt, current) {
+		t.Fatal("ordinary command accepted side link")
+	}
+	receipt.SideSessionID = run.SessionID
+	if receipt.Valid() {
+		t.Fatal("parent addressed as a side chat")
+	}
+}

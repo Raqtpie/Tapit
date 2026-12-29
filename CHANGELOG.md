@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.3.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0) · 2026-12-30
+
+**Keep Codex Desktop running to use Codex from your phone.** On Mac, Tapit and Desktop now share the same official App Server. When you quit Desktop, Codex goes offline in Tapit. Tapit no longer runs a separate Codex worker in the background or schedules Desktop restarts.
+
+- Codex can use its native Browser Use tools in Chrome and the in-app browser while you follow the session on your phone.
+- Open **Devices** to see the percentage of your Codex or Claude Code subscription allowance remaining and the next reset time in your phone’s time zone. Antigravity shows separate quotas for each model group, or for each model when the desktop app only provides individual limits. Tapit hides expired or unverified figures.
+- Ask a side question with `/btw` while Codex works. In Claude Code, you can choose an existing side chat and review your draft there if the native command is unavailable.
+- Type `/` in Codex to find enabled skills in the current project, search plugin skills by short name or switch plan mode with `/plan` when supported.
+- The Claude Code chat list refreshes when you return. Find linked side chats and child chats in separate groups under the parent’s **Summary**. Independent chats stay in the main list, even when their titles match.
+- If Claude Desktop asks you to confirm a deletion, Tapit tells you where to look. After responding, refresh the list without submitting the request again.
+- Consecutive screenshots stay in one swipeable gallery even when a question or interruption pauses a task. Thumbnails take up less space.
+
+**If you already share Codex on your Mac**, finish active work, upgrade the CLI and quit Codex Desktop with ⌘Q. Run `tapit plugins restart codex` in Terminal. Once it succeeds, reopen Desktop from the Dock. External App Servers connected with `--socket` are unchanged.
+
+With Tapit’s CLI override, the tested Desktop version skips the **ChatGPT Sites** Git helper and some **MCP** working directory settings. We verified ordinary Git commands, a Sites deployment with plugin authorization and presentation export. Other Git authentication methods may behave differently.
+
+### 中文
+
+**用手机接入 Codex 时，请保持 Mac 上的 Codex Desktop 运行。** Tapit 现在与桌面端共用同一个官方 App Server。退出桌面应用后，手机上的 Codex 随即离线。Tapit 不再在后台单独运行 Codex Worker，也不会安排自动重启桌面应用。
+
+- 通过手机跟进会话时，Codex 可以用原生 Browser Use 工具操作 Chrome 和应用内浏览器。
+- 打开「设备」，可查看 Codex 或 Claude Code 的订阅额度剩余百分比和下次重置时间。Antigravity 按模型组展示额度，桌面端只提供单个模型的数据时按模型列出。重置时间按手机所在时区显示，数据过期或桌面端无法核实时隐藏。
+- Codex 执行任务时，可以用 `/btw` 在侧边会话里提问。若 Claude Code 未提供原生 `/btw` 命令，可以选择已有侧聊，核对草稿后再发送。
+- 在 Codex 输入 `/` 可查找当前项目已启用的技能，也可用简称搜索插件技能。桌面端支持时，可用 `/plan` 切换计划模式。
+- 返回会话列表时会刷新 Claude Code 会话。已关联的侧边会话和子会话在父会话的「摘要」中分组显示。同名的独立会话仍保留在主列表里。
+- Claude Desktop 需要再次确认删除时，手机会提示去哪里确认。处理后刷新会话列表即可，无需重复提交。
+- 即使任务中断或停下来等你回答问题，也能在同一图集中左右滑动查看连续截图。缩略图占用的空间更小。
+
+**如果 Mac 已接入 Codex**，请先结束当前任务，升级 CLI，再用 ⌘Q 退出 Codex Desktop。在终端运行 `tapit plugins restart codex`，成功后从 Dock 手动重新打开桌面应用。使用 `--socket` 接入的外部 App Server 不受影响。
+
+指定 Tapit 的 CLI 路径后，实测版本的 Codex Desktop 会跳过 **ChatGPT Sites** 专用的 Git 认证助手和部分 **MCP** 工作目录设置。常规 Git 命令、通过插件授权部署 Sites 站点和导出演示文稿均已实测通过。其他 Git 认证方式尚未验证。
+
 ## [0.2.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.2.0) · 2026-12-29
 
 - Open the right drawer for a conversation summary. Find side chats, child sessions, agents, forks, worktrees, pull requests and files in one place. Each supported chat keeps its own draft.

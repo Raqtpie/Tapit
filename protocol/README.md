@@ -14,11 +14,20 @@
 | `controls` | 会话、历史、停止、发消息、模型、权限和提问 |
 | `approvals` | 结构化审批、范围、目录层级、网络、变更和电脑端等待状态 |
 | `recovery` | 继续、继续受阻、审批等待超时和新建前准备 |
-| `telemetry` | 会话活动、时间、公开步骤 `step`、只读变更 `changes`、上下文用量 `context`、历史问答 `replies`、过程记录 `process` |
+| `telemetry` | Agent 剩余额度 `usage`、会话活动、时间、公开步骤 `step`、只读变更 `changes`、上下文用量 `context`、历史问答 `replies`、过程记录 `process` |
 | `attachments` | 上传分块 `chunks`、带附件的中途引导 `steer` |
 | `push` | 设备级的 `fcm` 和 `apns`，通过连接的私有握手协商 |
 
 `SessionList.Intent` 默认为普通列表，`start-options` 查询首轮选项，`prepare-start` 只在用户主动准备指定项目时使用。`SessionHistory.Wake` 同样需要明确的用户操作。协商和轮询不会自动请求唤醒。
+
+### 剩余额度
+
+手机在 `device.hello` 中声明 `telemetry.usage`。只有协商成功且可用的 Agent 才能在 `device.snapshot.agents[]` 中附带 `usage.windows`。本地对应能力是 `agent.usage`。旧手机不会收到新字段。没有可靠数据时省略整个 `usage`，保留 Agent 的其他能力。
+
+- Codex 和 Claude Code 返回 1 至 3 个时长不同的订阅窗口。`window_minutes` 为 1 至 525600 分钟，`remaining` 为 0 至 100 的整数百分比，`resets_at` 为下次重置的 Unix 时间戳，单位为秒。剩余 0% 需要显式报告。
+- Antigravity 只按原生模型或共享额度组列出剩余百分比，最多 32 项。每项的 `model` 为 1 至 80 个 Unicode 字符的单行显示名。同一名称和窗口时长的组合只出现一次。未知时长或重置时间分别用 `window_minutes=0` 或 `resets_at=0` 表示。
+
+两端在生成快照时移除已到重置时间的项目。慢查询可以在后续握手中返回结果。电脑按宿主实例在内存中合并 Codex 和 Antigravity 的查询，正常情况下每分钟最多读取一次。Claude Code 取当前有效的插件上报。快照不包含账户标识、套餐名、凭证或原始响应。
 
 ## 读取和审批
 
@@ -27,6 +36,8 @@
 协商 `telemetry.replies` 后，Codex 历史中的用户答复可带 `replies` 数组。每项包含原题 `question` 和回答 `answer`。文本字段保留可读的逐题问答，兼容只显示文本的客户端。历史问答不包含可再次提交的请求标识。
 
 会话管理通过 `session.manage` 指定 `session_id`、`project`、`action` 和 `confirmed`。重命名需协商 `controls.session.rename` 和 `agent.route`，目标行需有 `can_rename`。保存时发送 `action=rename` 和新名称 `title`。归档和删除不接受新名称。三种操作均需在宿主回读确认，结果不明时禁止自动重试。
+
+Claude Desktop 可能在另一条会话中请求删除确认。插件已开始处理、但未在请求期限内给出最终回执时，返回 `session.result`，其中 `accepted=false`、`code=desktop_delete_pending`。协商 `recovery.session.delete-pending` 和 `agent.route` 后，Claude 会话列表的目标行可带 `delete_pending`。可见范围内的确认会话以 `source` 指向其 ID，手机从当前列表解析标题。这个提示不授予审批权限。等待期间不开放该行的管理操作，用户在电脑端处理后可刷新列表。后台仅在内存中保留待核对的请求，收到对应终态回执或等待满 15 分钟后解除限制。超时、断连和列表缺项都不能作为删除成功的回执。
 
 `session.read` 只传 `session_id`、可选的 `turn_id`、`step`、`offset`。偏移按 Unicode 码点计算。`session.read.result` 在 `delta`、`question`、`approval` 中恰选一项，并核对原会话。业务失败另用 `session.result`。
 

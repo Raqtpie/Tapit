@@ -204,7 +204,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
           stop={stop}
           requestStop={requestStop}
         />
-        {!readOnly && r.agent === 'cc' && related?.status === 'attached' && (
+        {!readOnly && r.agent === 'cc' && related?.kind === 'child' && related.status === 'attached' && (
           <Text style={[u.note, { paddingHorizontal: 18, paddingBottom: 4, color: p.sub }]}>
             {t('panel.relayHint')}
           </Text>

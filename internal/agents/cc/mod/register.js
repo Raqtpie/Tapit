@@ -165,6 +165,38 @@ function localRecord(row) {
 function sidebarEntry(row,project) {
   return {id:row.sessionId,project,title:cfg.redact?'':String(row.title||'Claude Code').slice(0,90)}
 }
+// list_sessions uses startedBy, get_session uses parentSessionId.
+// nestedUnder is only a visual grouping and can point to another ancestor.
+function desktopParent(row) {
+  let parent
+  for(const id of [row?.startedBy,row?.parentSessionId,row?.sideChat?.parentSessionId]){
+    if(id==null)continue
+    if(typeof id!=='string'||!localID.test(id)||id===row.sessionId||parent&&parent!==id)return
+    parent=id
+  }
+  return parent
+}
+function attachedSide(row) {
+  return row?.detached!==true&&(row?.sideChat===true||
+    !!row?.sideChat&&typeof row.sideChat==='object'&&!Array.isArray(row.sideChat))
+}
+function sidebarRelations(current,rows,entries) {
+  const listed=new Map(),projects=new Map(entries.map(x=>[x.id,x.project]))
+  for(const row of rows){
+    const id=row?.sessionId
+    if(id!==current.sessionId&&localID.test(id))listed.set(id,listed.has(id)?null:row)
+  }
+  listed.set(current.sessionId,current)
+  const sideChats=[],childChats=[]
+  for(const [id,row] of listed){
+    if(!localRecord(row)||!projects.has(id)||row.detached!=null&&row.detached!==false)continue
+    const parent=desktopParent(row)
+    if(!parent||!localRecord(listed.get(parent))||projects.get(parent)!==projects.get(id))continue
+    if(attachedSide(row))sideChats.push({id,parent})
+    else if(row.sideChat==null||row.sideChat===false)childChats.push({id,parent})
+  }
+  return {sideChats,childChats}
+}
 function descriptor(row) {
   const record=localRecord(row)
   if(!record)return
@@ -304,7 +336,8 @@ async function catalog($) {
   const entries=discovery?await syncProjects($,discovery,rows):rows.map(descriptor).filter(x=>x&&x.id!==self.id)
   if(!Array.isArray(entries)||discovery&&!await bound($)||self!==sessionState.me)throw Error('Stale index')
   managementIndex(rows,entries,current)
-  return [self,...entries]
+  const index=[self,...entries]
+  return {rows:index,...sidebarRelations(current,rows,index)}
 }
 // Desktop can prewarm an engine in .claude/spares before it assigns a
 // project. Never register the spare directory. At the first main turn,
@@ -2035,7 +2068,8 @@ function managementIdle() {
 }
 function manageableRow(row,id,project,own=false) {
   return !!row&&row.sessionId===id&&row.isRunning===false&&!row.worktreePath&&
-    (!row.originCwd||row.originCwd===row.cwd)&&(!row.parentSessionId||row.detached===true)&&
+    (!row.originCwd||row.originCwd===row.cwd)&&!attachedSide(row)&&
+    (!(row.parentSessionId||row.startedBy)||row.detached===true)&&
     descriptor(row)?.project===project&&(own?(!row.cliSessionId||row.cliSessionId===sessionState.sid):row.cliSessionId!==sessionState.sid)
 }
 // Keep only sidebar fields, never the Desktop rows. An ambiguous ID cannot be
@@ -2096,7 +2130,10 @@ async function managementPoll($) {
       const offer={id,project}
       if(await permitsManagement($,rename,id,title||'Claude Code'))offer.rename=true
       if(!own&&await permitsManagement($,archive,id))offer.archive=true
-      if(!own&&await permitsManagement($,remove,id))offer.delete=offer.confirmedDelete=true
+      if(!own&&await permitsManagement($,remove,id)){
+        offer.delete=offer.confirmedDelete=true
+        offer.deleteReadback=true
+      }
       offers.push(offer)
     }
     if(sessionState.management!==index||!managementIdle()||!await bound($))return
@@ -2114,7 +2151,7 @@ async function managementCatalog($,source,target,project,prior) {
   let rows
   for(let limit=2000;;limit=Math.min(limit*2,32768)){
     const result=await host($,'list_sessions',{include_archived:true,limit})
-    const next=Array.isArray(result)?result:result?.sessions
+    const next=Array.isArray(result)?result:result?.text==='No other sessions found.'?[]:result?.sessions
     if(!Array.isArray(next)||rows&&next.length<=rows.length)return false
     rows=next
     if(rows.length<limit&&!result.hasMore&&!result.has_more&&!result.nextCursor&&!result.next_cursor&&
@@ -2122,7 +2159,14 @@ async function managementCatalog($,source,target,project,prior) {
     if(limit>=32768)return false
   }
   const own=rows.filter(x=>x?.sessionId===source.id)
-  if(own.length!==1||descriptor(own[0])?.project!==source.project)return false
+  // Desktop normally omits the caller from list_sessions. Verify the
+  // caller independently, including after the write. Keep rejecting
+  // ambiguous and changed listings on hosts that include the caller.
+  if(own.length>1||own.length===1&&descriptor(own[0])?.project!==source.project)return false
+  const current=await get($,'self')
+  if(current.sessionId!==source.id||descriptor(current)?.project!==source.project||
+     current.isRunning!==false||current.cliSessionId&&current.cliSessionId!==sessionState.sid||
+     !await bound($))return false
   const targets=rows.filter(x=>x?.sessionId===target)
   const ids=new Set(rows.map(x=>x?.sessionId))
   if(ids.size!==rows.length||ids.has(undefined))return false
@@ -2651,14 +2695,6 @@ function panelLabel(s) {
   return s.trim()||undefined
 }
 
-// Resolve only an explicit direct relationship. A title, nested sidebar
-// position, or a sibling with the same cwd does not establish one.
-function panelParent(row) {
-  const a=row?.parentSessionId,b=row?.sideChat?.parentSessionId
-  if(a&&b&&a!==b)return
-  const id=a||b
-  if(typeof id==='string'&&localID.test(id)&&id!==row?.sessionId)return id
-}
 async function panelRelations($,self,report) {
   const response=await host($,'list_sessions',{include_archived:false,limit:2000})
   const rows=Array.isArray(response)?response:response?.sessions
@@ -2669,18 +2705,18 @@ async function panelRelations($,self,report) {
     const id=row?.sessionId
     if(typeof id==='string'&&localID.test(id))byId.set(id,byId.has(id)?null:row)
   }
-  const parent=panelParent(self)
+  const parent=desktopParent(self)
   if(byId.get(self.sessionId)===null)throw Error('Ambiguous owner')
   if(parent&&!byId.get(parent))report.incomplete=true
   for(const [id,row] of byId){
     if(id===self.sessionId||!row)continue
-    const child=panelParent(row)===self.sessionId
+    const child=desktopParent(row)===self.sessionId
     if(child===(id===parent))continue
     if(row.isRemote||row.isArchived||typeof row.cwd!=='string'||!row.cwd.startsWith('/')||
        row.cwd.length>4096||spareRoot(row.cwd)||row.worktreePath&&row.worktreePath!==row.cwd||
        row.originCwd!=null&&(typeof row.originCwd!=='string'||row.originCwd.length>4096)||
        row.cliSessionId!=null&&(typeof row.cliSessionId!=='string'||row.cliSessionId.length>256))continue
-    const side=child&&(row.sideChat===true||!!row.sideChat&&typeof row.sideChat==='object'&&!Array.isArray(row.sideChat))
+    const side=child&&attachedSide(row)
     if(report.relations.length>=128){report.incomplete=true;break}
     report.relations.push({id,cwd:row.cwd,originCwd:row.originCwd,worktreePath:row.worktreePath,
       sid:row.cliSessionId,kind:child?(side?'side':'child'):'parent',
@@ -2855,10 +2891,10 @@ function commandChoice(row) {
   const name=row?.name,source=row?.source,plugin=row?.plugin
   if(typeof name!=='string'||name.length>128||!slashWord.test(name)||/^tapit-cc:/i.test(name))return
   if(source==='builtin'){
-    if(plugin||!['compact','context'].includes(name))return
+    if(plugin||!['compact','context','btw'].includes(name))return
   }else if(source==='plugin'){
     if(typeof plugin!=='string'||!plugin||plugin.includes(':')||!name.startsWith(plugin+':'))return
-  }else if(source!=='user'||plugin||/^(?:compact|context)$/i.test(name))return
+  }else if(source!=='user'||plugin||/^(?:compact|context|btw)$/i.test(name))return
   const description=typeof row.description==='string'?row.description.trim().replace(/\s+/gu,' '):''
   if(unsafeLabel.test(description)||description.length>512||new TextEncoder().encode(description).length>512)return
   return {name,source,description,...(plugin?{plugin}:{})}
@@ -2986,7 +3022,8 @@ async function runHostCommand($,cmd,last) {
   if(!await composerReady($,cmd,last,await identify($)))throw Error('Command unavailable')
   const grant=await rpc($,'composer/arm',{key:cmd.key,commandList})
   const item=commandList.items.find(c=>c.name===grant?.name)
-  if(grant?.armed!==true||!item||!composerIdle(cmd,last)||item.name==='context'&&cmd.text)throw Error('Command refused')
+  if(grant?.armed!==true||!item||!composerIdle(cmd,last)||item.name==='context'&&cmd.text||
+     item.name==='btw'&&!cmd.text?.trim())throw Error('Command refused')
   // Never fall back to prompt.submit or to a command of a different origin.
   const fresh=(await readCommands($,cmd)).items.find(c=>c.name===item.name)
   if(!fresh||fresh.source!==item.source||fresh.plugin!==item.plugin||fresh.description!==item.description||
@@ -3210,7 +3247,7 @@ async function poll($,initialTurn=false) {
     if(self!==sessionState.me||engine!==sessionState.sid||pulse?.nativeIdle&&!freshIdle()||
        pulse?.nativePending&&(witness!==reviewState.nativeReview||witness.restored&&turnState.active))return
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
-      canPanel:verified,canCommands:verified&&!cfg.launch,
+      canPanel:verified,sideCatalog:verified&&!cfg.launch,childCatalog:verified&&!cfg.launch,canCommands:verified&&!cfg.launch,
       canPromptSuggestion:verified&&bridgeState.canPromptSuggestion,promptSuggestion:promptSuggestionReport(verified),
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
@@ -3248,7 +3285,7 @@ async function poll($,initialTurn=false) {
     bridgeState.ticks++
     if(creationState.preparing)return
     if(!cfg.launch&&(!sessionState.me||heartbeat.refresh||bridgeState.ticks%40===0)){
-      try{await rpc($,'index',{rows:await catalog($)})}catch{}
+      try{await rpc($,'index',await catalog($))}catch{}
     }
     if(!sessionState.me)return
     // Do not wake a reconnect during identify(): that lookup deliberately
@@ -3981,15 +4018,27 @@ function toolImage(data,terminal) {
   data.dirty=false
   return {steps,...(data.plan?{plan:data.plan}:{}),files:data.files?[...data.files]:undefined}
 }
-async function readContext($,fallback) {
-  try{
-    const c=(await $.session.usage())?.context
-    if(!c)return fallback
-    // A fresh or compacted window has no reading. Missing is not zero.
-    if(!Number.isSafeInteger(c.tokens)||c.tokens<0)return {}
-    const window=Number.isSafeInteger(c.window)&&c.window>0?c.window:undefined
-    return {tokens:c.tokens,window}
-  }catch{return fallback}
+function contextReading(c,fallback) {
+  if(!c)return fallback
+  // A fresh or compacted window has no reading. Missing is not zero.
+  if(!Number.isSafeInteger(c.tokens)||c.tokens<0)return {}
+  const window=Number.isSafeInteger(c.window)&&c.window>0?c.window:undefined
+  return {tokens:c.tokens,window}
+}
+// The host reports no subscription windows off-plan. Reject a gateway's
+// spend_limit, mixed sources and unknown windows without requesting identity.
+function subscriptionWindows(rows) {
+  if(!Array.isArray(rows)||rows.length>2)return []
+  const windows=[]
+  for(const row of rows){
+    const windowMinutes=row?.kind==='five_hour'?300:row?.kind==='seven_day'?10080:0
+    if(!windowMinutes||windows.some(w=>w.windowMinutes===windowMinutes))return []
+    const {percentUsed,resetsAt}=row
+    if(!Number.isFinite(percentUsed)||percentUsed<0||percentUsed>100||!Number.isInteger(percentUsed*10)||
+       typeof resetsAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(resetsAt))return []
+    windows.push({windowMinutes,remaining:100-Math.round(percentUsed),resetsAt})
+  }
+  return windows
 }
 async function sampleTelemetry($,turn,terminal) {
   const trace=reviewState.toolTrace
@@ -3997,12 +4046,19 @@ async function sampleTelemetry($,turn,terminal) {
   const last=turnState.last
   const full=!!terminal||bridgeState.ticks%8===0
   const reading=data?.usage
-  const context=full||reading!==data?.sampled?await readContext($,reading):undefined
+  let context,rateLimits
+  if(full||reading!==data?.sampled){
+    let usage
+    try{usage=await $.session.usage()}catch{}
+    context=contextReading(usage?.context,reading)
+    // Only verified polls report limits. Never put a snapshot in a replayed /end.
+    if(!terminal)rateLimits=subscriptionWindows(usage?.rateLimits)
+  }
   if(turnState.active!==turn||last!==turnState.last||trace!==reviewState.toolTrace)return
   if(data)data.sampled=reading
   const timeline=turn?(full||data?.dirty?toolImage(data,terminal):undefined):
     full?turnState.lastAnswer?.timeline:undefined
-  return {timeline,context}
+  return {timeline,context,rateLimits}
 }
 
 // src/stream.mjs

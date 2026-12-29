@@ -4,10 +4,12 @@ package cc
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"tapit/internal/agents"
 	"tapit/protocol/session"
 )
 
@@ -30,7 +32,13 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true}}}
 			b.dispatch("/poll", v)
 			list(false)
-			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true}}}
+			// Listing relationships alone must never authorize deletion.
+			v.SideCatalog, v.ChildCatalog = true, true
+			v.Management.Offers[0].ConfirmedDelete = true
+			b.dispatch("/poll", v)
+			list(false)
+			v.SideCatalog, v.ChildCatalog = false, false
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true, DeleteReadback: true}}}
 			b.dispatch("/poll", v)
 			list(true)
 			q := session.Manage{SessionID: otherID, Project: v.Project, Action: "archive", Confirmed: true}
@@ -117,6 +125,92 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 			b.dispatch("/index", v)
 			if _, ok := b.index[otherID]; ok == success {
 				t.Fatal("wrong catalog state")
+			}
+		})
+	}
+}
+
+func TestDesktopDeleteOutlivesCaller(t *testing.T) {
+	for _, scenario := range []string{"confirmed", "refused", "expired", "unarmed", "retired"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, b, v := isolated(t)
+			v.Rows = []session.Info{*v.Self, {ID: otherID, Project: v.Project, DeletePending: &session.DeletePending{Source: "untrusted"}}}
+			b.dispatch("/index", v)
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true, ConfirmedDelete: true, DeleteReadback: true}}}
+			b.dispatch("/poll", v)
+			row := func(include bool) session.Info {
+				t.Helper()
+				page, err := b.List(t.Context(), session.List{Agent: "cc", IncludeDeletePending: include})
+				if err != nil || !page.Valid() || len(page.Sessions) != 2 {
+					t.Fatalf("invalid catalog %+v: %v", page, err)
+				}
+				return page.Sessions[1]
+			}
+			if r := row(true); !r.CanDelete || r.DeletePending != nil {
+				t.Fatal("trusted a catalog hint from the host")
+			}
+			q := session.Manage{SessionID: otherID, Project: v.Project, Action: "delete", Confirmed: true}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- b.Manage(ctx, q) }()
+			job := takeCommand(t, b, v)
+			v.Key, v.Call = job.Key, "toolu_pending_delete"
+			v.Managed = &managementReceipt{ID: otherID, Project: v.Project, Action: "delete"}
+			if scenario != "unarmed" && b.dispatch("/manage/arm", v) == nil {
+				t.Fatal("did not arm")
+			}
+			cancel()
+			err := <-done
+			if scenario == "unarmed" {
+				if !errors.Is(err, context.Canceled) || row(true).DeletePending != nil {
+					t.Fatal("unarmed command left a pending deletion", err)
+				}
+				return
+			}
+			if !errors.Is(err, agents.ErrDeletePending) || b.dispatch("/manage/confirm", v) != nil || b.dispatch("/manage/arm", v) != nil {
+				t.Fatal("the detached receipt authorized another operation", err)
+			}
+			if r := row(true); r.CanDelete || r.DeletePending == nil || r.DeletePending.Source != v.ID || row(false).DeletePending != nil {
+				t.Fatalf("incorrect desktop routing hint %+v", r)
+			}
+			if b.Manage(t.Context(), q) == nil || b.engines[v.ID].job != nil {
+				t.Fatal("duplicate delete or retained dispatch slot")
+			}
+			v.OK = true
+			for _, wrong := range []string{"key", "sid", "target"} {
+				bad := v
+				switch wrong {
+				case "key":
+					bad.Key = "other"
+				case "sid":
+					bad.SID = "other"
+				case "target":
+					bad.Managed = &managementReceipt{ID: v.ID, Project: v.Project, Action: q.Action}
+				}
+				if b.dispatch("/ack", bad) != nil || row(true).DeletePending == nil {
+					t.Fatal("mismatched receipt released pending deletion", wrong)
+				}
+			}
+			switch scenario {
+			case "retired":
+				delete(b.engines, v.ID)
+			case "expired":
+				expired := b.pendingDeletes[otherID]
+				expired.until = time.Now().Add(-time.Second)
+				b.pendingDeletes[otherID] = expired
+				if !row(true).CanDelete || b.dispatch("/ack", v) != nil {
+					t.Fatal("expired hold did not return control to the user")
+				}
+				return
+			case "refused":
+				v.OK, v.Managed = false, nil
+			}
+			if b.dispatch("/ack", v) == nil || b.dispatch("/ack", v) != nil || len(b.pendingDeletes) != 0 {
+				t.Fatal("late ACK did not settle exactly once")
+			}
+			if _, stillListed := b.index[otherID]; stillListed == (scenario == "confirmed") {
+				t.Fatal("removed a row without a matching live readback")
 			}
 		})
 	}
@@ -211,7 +305,7 @@ func TestDesktopCanRenameItsOwnIdleSessionOnly(t *testing.T) {
 	_, b, v := isolated(t)
 	v.Rows = []session.Info{*v.Self}
 	b.dispatch("/index", v)
-	v.Management = &managementReport{Offers: []managementOffer{{ID: v.ID, Project: v.Project, Rename: true, Delete: true, ConfirmedDelete: true, Archive: true}}}
+	v.Management = &managementReport{Offers: []managementOffer{{ID: v.ID, Project: v.Project, Rename: true, Delete: true, ConfirmedDelete: true, DeleteReadback: true, Archive: true}}}
 	b.dispatch("/poll", v)
 	archive, del, rename := b.managementChoices(v.ID, v.Project)
 	if archive || del || !rename {

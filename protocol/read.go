@@ -209,7 +209,8 @@ func (v PermissionSet) Valid() bool {
 
 func (v SessionList) HostRequest(o Offer) (session.List, bool) {
 	q := session.List{Agent: v.Agent, Project: v.Project, Offset: v.Offset, PrepareStart: v.Intent == "prepare-start",
-		IncludeActivity: o.Has("telemetry", "activity"), IncludeOrigins: o.Has("controls", "session.origins"),
+		IncludeDeletePending: v.Agent == "cc" && o.Has("recovery", "session.delete-pending") && o.Has("controls", "agent.route"),
+		IncludeActivity:      o.Has("telemetry", "activity"), IncludeOrigins: o.Has("controls", "session.origins"),
 		IncludeStartDefault:  v.Offset == 0 && o.Has("controls", "message.start-default"),
 		IncludeStartModels:   v.Intent != "" && o.Has("controls", "message.start-options"),
 		IncludeStartRecovery: v.Offset == 0 && o.Has("recovery", "session.prepare-start")}

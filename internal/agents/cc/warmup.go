@@ -46,6 +46,56 @@ type initialIndex struct {
 	deadline time.Time
 }
 
+// A newly bound engine can report itself before list_sessions reports its
+// parent. Share one short read barrier between phones, only when another
+// connected Mod can verify the relationship. Never classify by title.
+type catalogCheck struct {
+	initialIndex
+	ids map[string]bool
+}
+
+func (b *bridge) recheckRoot(id string) {
+	if b.live(id) == nil {
+		return
+	}
+	for key, peer := range b.engines {
+		if key == id || !peer.sideCatalog || !peer.childCatalog || b.live(key) == nil {
+			continue
+		}
+		check := &b.rootCheck
+		if check.ready == nil || time.Until(check.deadline) <= 0 {
+			*check = catalogCheck{
+				initialIndex: initialIndex{ready: make(chan struct{}), deadline: time.Now().Add(900 * time.Millisecond)},
+				ids:          make(map[string]bool),
+			}
+		}
+		check.ids[id] = true
+		peer.refreshIndex = true
+		return
+	}
+}
+
+func (b *bridge) observeRoots(v event) {
+	check := &b.rootCheck
+	if check.ready == nil {
+		return
+	}
+	// A separate listing can confirm either attachment or detachment.
+	// Self can only resolve an ambiguous link with positive evidence.
+	if v.SideChats != nil && v.ChildChats != nil {
+		for _, row := range v.Rows[1:] {
+			delete(check.ids, row.ID)
+		}
+	}
+	if b.nested[v.ID].parent != "" {
+		delete(check.ids, v.ID)
+	}
+	if len(check.ids) == 0 || time.Until(check.deadline) <= 0 {
+		close(check.ready)
+		*check = catalogCheck{}
+	}
+}
+
 func (b *bridge) signalIndex() {
 	if b.initial.ready != nil {
 		close(b.initial.ready)
@@ -53,11 +103,14 @@ func (b *bridge) signalIndex() {
 	}
 }
 
-// A phone can reconnect before any Mod's first poll. Give registered
-// projects one bounded startup window, never a per-refresh delay.
+// A phone can reconnect before any Mod's first poll or catch a newly
+// bound chat between reports. Readers share the original deadline.
 func (b *bridge) awaitIndex(ctx context.Context) {
 	b.mu.Lock()
 	initial := b.initial
+	if initial.ready == nil {
+		initial = b.rootCheck.initialIndex
+	}
 	b.mu.Unlock()
 	remaining := time.Until(initial.deadline)
 	if initial.ready == nil || remaining <= 0 {

@@ -152,28 +152,28 @@ func (p *controlPeer) answer(ctx context.Context, frame controlRequest) error {
 			return nil
 		}
 		started := time.Now()
-		timeout := requestTimeout(frame.Body)
-		if sent > 0 {
-			// A slow speculative read must not monopolize the phone link.
-			timeout = followHeartbeat
-		}
-		request, cancel := context.WithTimeout(ctx, timeout)
 		var body protocol.Payload
 		if _, hello := frame.Body.(*device.Hello); hello {
-			state := snapshot(request, p.adapters)
+			state := p.snapshot(ctx, frame.offer)
 			if p.pushEnabled {
 				state.Push = []string{"fcm", "apns"}
 			}
 			body = state
 		} else if !frame.blocked {
+			timeout := requestTimeout(frame.Body)
+			if sent > 0 {
+				// A slow speculative read must not monopolize the phone link.
+				timeout = followHeartbeat
+			}
+			request, cancel := context.WithTimeout(ctx, timeout)
 			switch frame.Body.(type) {
 			case *protocol.PushRegister, *protocol.PushUnregister, *protocol.PushResolve:
 				body = p.pushReply(request, frame.Body)
 			default:
 				body = p.deviceReply(request, p.db, p.link, frame.hostRequest)
 			}
+			cancel()
 		}
-		cancel()
 		if elapsed := time.Since(started); elapsed > 2*time.Second {
 			slog.Warn("Agent request was slow", "operation", frame.Body.Kind(), "duration_ms", elapsed.Milliseconds())
 		}

@@ -113,7 +113,7 @@ func (b *bridge) storeDesktopHints(rows []session.Info) {
 	b.mu.Lock()
 	for _, v := range rows {
 		identity := projects[v.Project]
-		if !localID.MatchString(v.ID) || seen[v.ID] || identity == "" || b.index[v.ID].Project != v.Project {
+		if !localID.MatchString(v.ID) || seen[v.ID] || identity == "" || b.index[v.ID].Project != v.Project || b.groupedChat(v.ID) {
 			continue
 		}
 		seen[v.ID] = true

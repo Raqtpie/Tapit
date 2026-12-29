@@ -90,6 +90,7 @@ func sessionToolsLab() agents.Registry {
 
 	cc := newToolsLab("cc", "atlas", "local_atlas", "发布前构建检查",
 		"发布前还需要核对哪些内容？", "构建已通过。子会话分别整理了变更日志和回归范围，合并前还需复核版本号。")
+	cc.link("side", "attached", "打包格式", "可以在这个侧聊里继续提问。", true)
 	cc.link("child", "attached", "变更日志", "已把本次修复按键盘、会话和工作树分成三组。", true)
 	cc.link("child", "detached", "回归范围", "已选出 12 个关键用例，建议先检查新建会话。", true)
 	cc.panels[cc.root] = append(cc.panels[cc.root],
@@ -147,6 +148,9 @@ func (a *toolsLabAdapter) Capabilities() []string {
 		"session.panel", "session.worktree", "session.commands"}
 	if a.ID == "codex" || a.ID == "cc" {
 		caps = append(caps, "session.prompt-suggestion")
+	}
+	if a.ID == "codex" {
+		caps = append(caps, "session.commands.side")
 	}
 	return caps
 }
@@ -223,6 +227,9 @@ func (a *toolsLabAdapter) Commands(_ context.Context, q session.CommandsRead) (s
 			{Name: "review", Source: "builtin", Args: true, Description: "审查未提交的改动，可指定检查重点"},
 			{Name: "mobile-check", Source: "skill", Args: true, Description: "检查移动端布局与可访问性"},
 		}
+		if q.IncludeSideChat && q.SessionID == a.root {
+			menu.Items = append(menu.Items, session.Command{Name: "btw", Source: "builtin", Args: true, Description: "在独立侧边会话中提问，保留主会话上下文"})
+		}
 	case "cc":
 		menu.Items = []session.Command{
 			{Name: "context", Source: "builtin", Description: "查看当前上下文用量"},
@@ -245,7 +252,7 @@ func (a *toolsLabAdapter) RunCommand(ctx context.Context, q session.RunCommand) 
 	if !q.Valid() {
 		return session.CommandResult{}, errLab
 	}
-	menu, err := a.Commands(ctx, session.CommandsRead{SessionID: q.SessionID, Project: q.Project})
+	menu, err := a.Commands(ctx, session.CommandsRead{SessionID: q.SessionID, Project: q.Project, IncludeSideChat: q.SideChat})
 	if err != nil {
 		return session.CommandResult{}, err
 	}
@@ -254,7 +261,10 @@ func (a *toolsLabAdapter) RunCommand(ctx context.Context, q session.RunCommand) 
 			continue
 		}
 		res := session.CommandResult{SessionID: q.SessionID, Project: q.Project, ID: q.ID}
-		if cmd.Name == "context" {
+		if cmd.Name == "btw" {
+			a.link("side", "idle", q.Args, "已在独立侧聊收到问题。", true)
+			res.SideSessionID = a.panels[a.root][len(a.panels[a.root])-1].SessionID
+		} else if cmd.Name == "context" {
 			res.Text = "当前上下文已使用 12,800 / 200,000 个 token。"
 		} else {
 			res.Started = true

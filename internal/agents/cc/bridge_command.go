@@ -336,6 +336,10 @@ func (b *bridge) call(ctx context.Context, id string, c command) (event, error) 
 		defer b.mu.Unlock()
 		if e.job == &c {
 			e.job = nil
+			if c.taken && c.Management != nil && c.Management.Action == "delete" && c.management != nil && c.management.armed {
+				b.waitForDelete(&c)
+				return agents.ErrDeletePending
+			}
 		}
 		// Dispatch and withdrawal are serialized by b.mu. Once taken,
 		// even a matching rejection cannot rule out a Desktop side effect.

@@ -26,6 +26,7 @@ type telemetryFixture struct {
 	agents.Scaffold
 	agents.Runtime
 	disabled *atomic.Bool
+	resetAt  int64
 }
 
 func (a telemetryFixture) Open(context.Context) (agents.Runtime, error) { return a, nil }
@@ -35,6 +36,9 @@ func (a telemetryFixture) Capabilities() []string {
 		return []string{}
 	}
 	return []string{"session.step", "session.context", "session.changes", "message.steer"}
+}
+func (a telemetryFixture) Usage(context.Context) *device.Usage {
+	return &device.Usage{Windows: []device.UsageWindow{{WindowMinutes: 300, Remaining: 0, ResetsAt: a.resetAt}}}
 }
 func (telemetryFixture) Steps(_ context.Context, q protocol.StepsRead) (protocol.SessionSteps, error) {
 	return protocol.SessionSteps{SessionID: q.SessionID, TurnID: q.TurnID, Steps: []protocol.TurnStep{{
@@ -91,7 +95,10 @@ func TestNativeTelemetryAndSteerOverLocalRelay(t *testing.T) {
 	if err = <-done; err != nil {
 		t.Fatal(err)
 	}
-	adapter := telemetryFixture{Scaffold: agents.Scaffold{ID: "sample"}, disabled: new(atomic.Bool)}
+	adapter := telemetryFixture{
+		Scaffold: agents.Scaffold{ID: "sample"}, disabled: new(atomic.Bool),
+		resetAt: time.Now().Add(time.Hour).Unix(),
+	}
 	go func() { daemon.Manage(ctx, db, host, relay.Client{}, agents.Registry{adapter}); done <- nil }()
 	defer func() { cancel(); <-done }()
 	opened, err := dispatch(command{Op: "open", Record: paired["record"].(string)})
@@ -101,9 +108,23 @@ func TestNativeTelemetryAndSteerOverLocalRelay(t *testing.T) {
 	handle := opened["handle"].(string)
 	defer drop(handle)
 	snapshot := opened["snapshot"].(*device.Snapshot)
-	if len(snapshot.Agents) != 1 || snapshot.Agents[0].Name != adapter.ID {
-		t.Fatal("wrong agent")
+	checkUsage := func(snapshot *device.Snapshot) {
+		t.Helper()
+		if len(snapshot.Agents) != 1 || snapshot.Agents[0].Name != adapter.ID {
+			t.Fatal("wrong agent")
+		}
+		// Exercise the JSON passed to JS, including an explicit zero balance.
+		var view struct{ Usage map[string][]map[string]int64 }
+		want := map[string][]map[string]int64{"windows": {
+			{"window_minutes": 300, "remaining": 0, "resets_at": adapter.resetAt},
+		}}
+		raw, err := json.Marshal(snapshot.Agents[0])
+		if err != nil || json.Unmarshal(raw, &view) != nil || !reflect.DeepEqual(view.Usage, want) ||
+			!slices.Contains(snapshot.Agents[0].Capabilities, "agent.usage") {
+			t.Fatal("lost negotiated subscription usage in the mobile view", string(raw))
+		}
 	}
+	checkUsage(snapshot)
 	for _, cap := range adapter.Capabilities() {
 		if !slices.Contains(snapshot.Agents[0].Capabilities, cap) {
 			t.Fatal("missing negotiated capability", cap)
@@ -145,6 +166,7 @@ func TestNativeTelemetryAndSteerOverLocalRelay(t *testing.T) {
 		if e != nil || reply["type"] != "device.snapshot" {
 			t.Fatal("could not refresh capabilities on existing link", e)
 		}
+		checkUsage(reply["body"].(*device.Snapshot))
 	}
 	refresh(true)
 	for _, tc := range requests {

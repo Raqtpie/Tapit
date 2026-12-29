@@ -26,7 +26,7 @@ import (
 func (o *options) lifecycle(op string) *cobra.Command {
 	var dir, src, hash string
 	var disconnect, skipWorker, skipDaemon bool
-	desc := map[string]string{"install": "Install this CLI in a user bin directory (no shell edits)", "upgrade": "Update the managed CLI, login service and Codex worker from a local build", "uninstall": "Remove the managed CLI and login service, retaining Tapit data"}
+	desc := map[string]string{"install": "Install this CLI in a user bin directory (no shell edits)", "upgrade": "Update the CLI and login service and stage the Codex login helper", "uninstall": "Remove the managed CLI and login service, retaining Tapit data"}
 	cmd := simple(op, desc[op], func(ctx context.Context) error {
 		home, err := config.Home(o.root)
 		if err != nil {
@@ -139,13 +139,14 @@ func (o *options) lifecycle(op string) *cobra.Command {
 	})
 	cmd.Flags().StringVar(&dir, "bin-dir", "", "managed CLI directory (default ~/.local/bin)")
 	if op == "upgrade" {
-		cmd.Flags().BoolVar(&skipWorker, "skip-codex-worker", false, "leave the managed Codex worker untouched")
+		cmd.Long = "Update the managed CLI and login service from a local build. For managed Codex, this also stages the login helper without restarting Desktop. Run tapit plugins upgrade codex to check the staged build. " + codexUpgradeHelp
+		cmd.Flags().BoolVar(&skipWorker, "skip-codex-worker", false, "leave the Codex login helper untouched")
 		cmd.Flags().BoolVar(&skipDaemon, "skip-daemon", false, "leave the shared device daemon and its installed files untouched")
 		cmd.Flags().StringVar(&src, "from", "", "local Tapit release binary (requires --sha256)")
 		cmd.Flags().StringVar(&hash, "sha256", "", "trusted release SHA-256 for --from")
 	}
 	if op == "uninstall" {
-		cmd.Flags().BoolVar(&disconnect, "disconnect", false, "explicitly disconnect all registered Agents before removal")
+		cmd.Flags().BoolVar(&disconnect, "disconnect", false, "disconnect all registered agents before removal (fully quit managed Codex Desktop first)")
 	}
 	return cmd
 }

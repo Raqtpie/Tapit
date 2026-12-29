@@ -3,6 +3,7 @@ package protocol
 import (
 	"reflect"
 	"slices"
+	"time"
 
 	"tapit/protocol/device"
 	"tapit/protocol/message"
@@ -274,13 +275,17 @@ func projectSessionActions(s *session.Snapshot, o Offer) *session.Snapshot {
 	archive := o.Has("controls", "agent.route") && o.Has("controls", "session.archive")
 	del := o.Has("controls", "agent.route") && o.Has("controls", "session.delete")
 	rename := o.Has("controls", "agent.route") && o.Has("controls", "session.rename")
-	if !archive || !del || !rename {
+	pending := s.Agent == "cc" && o.Has("controls", "agent.route") && o.Has("recovery", "session.delete-pending")
+	if !archive || !del || !rename || !pending {
 		out.Sessions = slices.Clone(s.Sessions)
 		for i := range out.Sessions {
 			row := &out.Sessions[i]
 			row.CanArchive = row.CanArchive && archive
 			row.CanDelete = row.CanDelete && del
 			row.CanRename = row.CanRename && rename
+			if !pending {
+				row.DeletePending = nil
+			}
 		}
 	}
 	return &out
@@ -307,8 +312,13 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 			return nil, false
 		}
 		out := &device.Snapshot{Push: Negotiate(o, s.Offer).Push.Features, Agents: make([]device.Agent, len(s.Agents))}
+		now := time.Now().Unix()
 		for i, a := range s.Agents {
-			out.Agents[i] = device.Agent{Name: a.Name, Available: a.Available, Capabilities: Negotiate(o, a.Offer).ForAgent(a.Name).Capabilities()}
+			offer := Negotiate(o, a.Offer).ForAgent(a.Name)
+			out.Agents[i] = device.Agent{Name: a.Name, Available: a.Available, Capabilities: offer.Capabilities()}
+			if offer.Has("telemetry", "usage") {
+				out.Agents[i].Usage = a.Usage.Current(now)
+			}
 		}
 		return out, out.Valid()
 	case *session.Read:
@@ -362,7 +372,7 @@ func matching(q, p Payload, o Offer) bool {
 		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project
 	case *session.RunCommand:
 		r, ok := p.(*session.CommandResult)
-		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID
+		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID && v.SideChat == (r.SideSessionID != "")
 	case *session.WorkspaceRead:
 		r, ok := p.(*session.Workspace)
 		return ok && o.SupportsExtension(q) && r.Agent == v.Agent && r.Project == v.Project

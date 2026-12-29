@@ -49,11 +49,15 @@ func (b *bridge) recordStart(err error) {
 // text. Projects follow the registration order. This is a local diagnostic,
 // never a grant. Start must still recheck the exact input on the live host.
 type CreationReport struct {
-	Attempts       *CreationAttempts `json:"attempts,omitempty"`
-	SteerSessions  int               `json:"steer_sessions"`
-	EffortSessions int               `json:"effort_sessions"`
-	Indexed        int               `json:"indexed_sessions"`
-	ProjectTotals  []int             `json:"project_totals,omitempty"`
+	SideCatalogSessions  int               `json:"side_catalog_sessions"`
+	GroupedSideChats     int               `json:"grouped_side_chats"`
+	ChildCatalogSessions int               `json:"child_catalog_sessions"`
+	GroupedChildChats    int               `json:"grouped_child_chats"`
+	Attempts             *CreationAttempts `json:"attempts,omitempty"`
+	SteerSessions        int               `json:"steer_sessions"`
+	EffortSessions       int               `json:"effort_sessions"`
+	Indexed              int               `json:"indexed_sessions"`
+	ProjectTotals        []int             `json:"project_totals,omitempty"`
 
 	ModeWritable   int               `json:"mode_writable_sessions,omitempty"`
 	ModelWritable  int               `json:"model_writable_sessions,omitempty"`
@@ -108,11 +112,24 @@ func (b *bridge) creationReport() CreationReport {
 		if isCLI(id) {
 			continue
 		}
+		if b.groupedChat(id) {
+			if b.nested[id].kind == "side" {
+				out.GroupedSideChats++
+			} else {
+				out.GroupedChildChats++
+			}
+		}
 		e := b.live(id)
 		if e == nil {
 			continue
 		}
 		out.Live++
+		if e.sideCatalog {
+			out.SideCatalogSessions++
+		}
+		if e.childCatalog {
+			out.ChildCatalogSessions++
+		}
 		if e.canSteer {
 			out.SteerSessions++
 		}

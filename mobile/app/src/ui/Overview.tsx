@@ -33,7 +33,7 @@ function RecentSessions({ c }: { c: Client }) {
               {i > 0 && <Divider />}
               <Press
                 onPress={() => c.open(r)}
-                onLongPress={c.management.available(r).length ? () => c.management.open(r) : undefined}
+                onLongPress={c.management.canOpen(r) ? () => c.management.open(r) : undefined}
                 label={[titleOf(r.agent), r.title, stateText(r, c),
                   ageLabel(r.seen!, Date.now(), undefined, true)].join(' ')}
                 style={{ ...u.row, minHeight: 57, paddingVertical: 9, paddingHorizontal: 13, gap: 10 }}

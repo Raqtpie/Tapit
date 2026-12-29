@@ -43,7 +43,10 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 62 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
+	if len(caps) != 65 || !local.Has("recovery", "session.delete-pending") || !local.Has("controls", "session.commands.side") ||
+		!local.Has("telemetry", "usage") ||
+		!local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") ||
+		!reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
 		t.Fatalf("host mapping lost capabilities: %d", len(caps))
 	}
 	peer := Offer{Controls: Group{Version: 4, Features: []string{"session.read", "experimental", "session.list"}},
@@ -401,6 +404,35 @@ func TestSessionActionsRequireNegotiatedControlAndRoute(t *testing.T) {
 	got := v.(*session.Snapshot)
 	if got.Sessions[0].CanDelete || !got.Sessions[0].CanArchive || len(got.Projects[0].StartPermissions) != 0 || !snap.Sessions[0].CanDelete || len(snap.Projects[0].StartPermissions) != 2 {
 		t.Fatal("catalog was not projected per connection")
+	}
+}
+
+func TestPendingDeleteOnlyOnNegotiatedClaudeLists(t *testing.T) {
+	page := session.Snapshot{Agent: "cc", Sessions: []session.Info{
+		{ID: "target", Project: "p", DeletePending: &session.DeletePending{Source: "source"}},
+	}}
+	for _, caps := range [][]string{
+		{"agent.route", "session.list", "session.delete-pending"},
+		{"agent.route", "session.list", "session.delete"},
+		{"session.list", "session.delete-pending"},
+	} {
+		o := Negotiate(ClientOffer(), HostOffer(caps)).ForAgent("cc")
+		q, ok := (SessionList{Agent: "cc"}).HostRequest(o)
+		r, valid := HostReply(q, page, o)
+		want := slices.Contains(caps, "session.delete-pending") && slices.Contains(caps, "agent.route")
+		if !ok || !valid || q.IncludeDeletePending != want || (r.(*session.Snapshot).Sessions[0].DeletePending != nil) != want ||
+			page.Sessions[0].DeletePending == nil {
+			t.Fatalf("incorrect pending projection for %v", caps)
+		}
+	}
+	page.Sessions[0].CanDelete = true
+	if page.Valid() {
+		t.Fatal("pending delete offered a second mutation")
+	}
+	page.Sessions[0].CanDelete = false
+	page.Agent = "codex"
+	if page.Valid() {
+		t.Fatal("accepted a Claude-only hint on another provider")
 	}
 }
 

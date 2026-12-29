@@ -46,6 +46,7 @@ type project struct {
 	relation     *threadRelation
 }
 type settings struct {
+	attached func() bool // Runtime-only Desktop liveness guard. Never persisted.
 	// Private Tapit metadata. Never supplied by an App Server or phone.
 	worktreeDir                       string
 	DiscoverProjects                  bool   `json:",omitempty"`
@@ -74,6 +75,17 @@ func (*Adapter) Detect() agents.Detection {
 	path, e := exec.LookPath("codex")
 	return agents.Detection{Name: "codex", Executable: "codex", Integration: "app-server", Implemented: true, Found: e == nil, Path: path}
 }
+
+// Keep the installation visible on paired devices while Desktop is closed.
+// An offline hint never supplies projects, permissions, or a previous quota.
+func (a *Adapter) Configured() bool {
+	if a.Home == "" {
+		return false
+	}
+	_, err := a.config()
+	return err == nil
+}
+
 func (a *Adapter) path() string { return filepath.Join(a.Home, "codex.json") }
 func (a *Adapter) config() (settings, error) {
 	var s settings
@@ -116,8 +128,8 @@ func (a *Adapter) Install(ctx context.Context) error {
 	if !managed && len(a.Env) != 0 {
 		return errors.New("--env cannot be applied to an external --socket")
 	}
-	if !managed && a.Reopen {
-		return errors.New("--reopen cannot be combined with an external --socket")
+	if a.Reopen {
+		return errors.New("quit Codex Desktop yourself before connecting; automatic reopening is no longer supported")
 	}
 	if a.CommandFileRoot != "" && len(a.Projects) == 0 && !a.DiscoverProjects {
 		return errors.New("--command-file-root requires an explicit --project")
@@ -295,8 +307,16 @@ func (p project) creatable() bool {
 	return p.Native != ""
 }
 
+func (a *Adapter) connect(ctx context.Context, s settings) (*client, error) {
+	if s.Managed {
+		return openManaged(ctx, a.Home, s)
+	}
+	return dial(ctx, s)
+}
+
+// A named project needs a native ID. The dedicated general root must have none.
 func (a *Adapter) register(ctx context.Context, s settings) error {
-	c, err := dial(ctx, s)
+	c, err := a.connect(ctx, s)
 	if err != nil {
 		return err
 	}
@@ -386,7 +406,7 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 		return nil, err
 	}
 	if a.live == nil {
-		c, err := dial(ctx, s)
+		c, err := a.connect(ctx, s)
 		if err != nil {
 			return nil, err
 		}
@@ -400,6 +420,9 @@ func (c *client) Capabilities() []string {
 	caps = append(caps, "session.step", "session.context", "session.changes", "session.panel", "session.prompt-suggestion")
 	if c.management {
 		caps = append(caps, "session.commands")
+		if c.cfg.Create {
+			caps = append(caps, "session.commands.side")
+		}
 	}
 	if c.cfg.Create && c.cfg.worktreeDir != "" {
 		caps = append(caps, "session.worktree")

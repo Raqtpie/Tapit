@@ -26,6 +26,7 @@ const refreshInterval = 250 * time.Millisecond
 type deviceRouter struct {
 	adapters    agents.Registry
 	pushEnabled bool
+	usage       usageCache
 }
 
 // Manage holds one relay slot per active phone. It reconciles local changes

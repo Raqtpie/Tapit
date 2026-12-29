@@ -14,6 +14,7 @@ type Agent struct {
 	Name         string   `json:"name"`
 	Available    bool     `json:"available"`
 	Capabilities []string `json:"capabilities"`
+	Usage        *Usage   `json:"usage,omitempty"`
 }
 
 type Snapshot struct {
@@ -33,7 +34,7 @@ func (v Snapshot) Valid() bool {
 		return false
 	}
 	for _, a := range v.Agents {
-		if a.Name == "" || a.Capabilities == nil {
+		if a.Name == "" || a.Capabilities == nil || a.Usage != nil && (!a.Available || !a.Usage.ValidFor(a.Name)) {
 			return false
 		}
 	}

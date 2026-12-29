@@ -9,7 +9,17 @@ export function projectActivity(rows: Entry[], phase: Phase, live: boolean) {
   const groups = new Map<Entry, Entry[]>()
   let pending: Entry[] = []
   const flush = () => {
-    messages.push(...pending)
+    // A question or interruption can leave a run outside a final timeline.
+    // Keep consecutive views in one gallery even there. The first original
+    // entry stays in the list, so neither step keys nor paging cursors change.
+    for (let i = 0; i < pending.length;) {
+      const first = pending[i]
+      messages.push(first)
+      const start = i++
+      if (first.process?.kind !== 'view') continue
+      while (pending[i]?.process?.kind === 'view') i++
+      if (i > start + 1) groups.set(first, pending.slice(start, i))
+    }
     pending = []
   }
   for (let i = 0; i < rows.length; i++) {

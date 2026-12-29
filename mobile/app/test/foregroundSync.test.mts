@@ -313,6 +313,48 @@ test('an open AGY drawer discovers empty projects without disturbing a draft or 
   assert.equal(requests('session.start').length + requests('session.history').length, 0)
 })
 
+test('returning to sessions refreshes Claude roots without inferring relationships from names', async t => {
+  const { c, hooks, open, requests } = rig(t, 'cc')
+  hooks.list = () => page(['parent', 'btw: side', 'btw: independent'], false, projects, 'cc')
+  await c.start()
+  c.management.watchSessions()
+  assert.equal(requests('session.list').length, 1)
+  const side = c.all[1]
+  await open(side)
+  c.backToList()
+  hooks.list = () => page(['parent', 'btw: independent'], false, projects, 'cc')
+  const stop = c.management.watchSessions()!
+  await flush()
+  stop()
+  assert.deepEqual(c.all.map(r => r.title), ['parent', 'btw: independent'])
+  assert.equal(c.recent.includes(side), false)
+  assert.equal(requests('session.list').length, 2)
+  assert.equal(requests('session.history').length, 1)
+})
+
+test('Claude drawer reloads the list even with unchanged capabilities and leaves the active stream alone', async t => {
+  const { c, hooks, open, requests } = rig(t, 'cc')
+  hooks.read = id => delta(id, 'working', 7)
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  const history = r.history
+  hooks.list = () => page(['a'], false, projects, 'cc')
+  const stop = c.management.watchDrawer(r, 'cc')!
+  await flush()
+  stop()
+  assert.deepEqual(c.all.map(row => row.id), ['a'])
+  assert.equal(c.active, r)
+  assert.equal(r.history, history)
+  assert.equal(requests('session.history').length, 1)
+  hooks.list = () => page(['b'], false, projects, 'cc')
+  const close = c.management.watchDrawer(r, 'cc')!
+  await flush()
+  close()
+  assert.equal(c.active, r)
+  assert.equal(c.thread(r)?.id, 'a')
+})
+
 test('selecting AGY in another agent’s drawer refreshes only AGY and keeps the live transcript', async t => {
   const { c, agents, hooks, open, requests } = rig(t)
   agents.push({ ...agents[0], name: 'agy' })

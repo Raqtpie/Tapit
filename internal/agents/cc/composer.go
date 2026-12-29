@@ -48,7 +48,7 @@ func (c commandEntry) allowed() bool {
 		// Do not let a file or plugin present itself as a local shortcut,
 		// native setting, management action or terminal control.
 		switch strings.ToLower(c.Name[strings.LastIndexByte(c.Name, ':')+1:]) {
-		case "model", "effort", "sessions", "details", "context", "compact", "auth", "login", "logout",
+		case "model", "effort", "sessions", "details", "context", "compact", "btw", "auth", "login", "logout",
 			"credentials", "approve", "approval", "approvals", "permissions", "permission", "config", "settings",
 			"plugin", "plugins", "reload-plugins", "mcp", "shell", "terminal", "exec", "bash",
 			"resume", "new", "clear", "rename", "archive", "delete", "exit":
@@ -59,7 +59,7 @@ func (c commandEntry) allowed() bool {
 	// not phone actions. Plugin skills must identify their own namespace.
 	switch c.Source {
 	case "builtin":
-		return c.Plugin == "" && (c.Name == "compact" || c.Name == "context")
+		return c.Plugin == "" && (c.Name == "compact" || c.Name == "context" || c.Name == "btw")
 	case "user":
 		return c.Plugin == "" && !strings.HasPrefix(strings.ToLower(c.Name), "tapit-cc:")
 	case "plugin":
@@ -177,7 +177,7 @@ func (b *bridge) armComposer(e *engine, v event) any {
 		return nil
 	}
 	for _, item := range menu.Items {
-		if item.ID == c.composer.id && (item.Args || c.Text == "") {
+		if item.ID == c.composer.id && (item.Args || c.Text == "") && (item.Name != "btw" || strings.TrimSpace(c.Text) != "") {
 			c.composer.armed = true
 			c.composer.selected = item.Name
 			return map[string]any{"armed": true, "name": item.Name}
@@ -192,7 +192,7 @@ func (b *bridge) commandAccepted(e *engine, c *command, r *commandReceipt) bool 
 		return false
 	}
 	if r.TID != "" {
-		return r.Text == "" && r.Name != "context" && r.Name != "compact" && r.TID != c.TID && r.TID == e.current.TID && r.TID != "idle"
+		return r.Text == "" && r.Name != "context" && r.Name != "compact" && r.Name != "btw" && r.TID != c.TID && r.TID == e.current.TID && r.TID != "idle"
 	}
 	return r.Text != "" && b.currentComposer(e, c)
 }

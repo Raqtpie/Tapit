@@ -24,6 +24,7 @@ const (
 // Desktop sidebar. A live callback, outstanding command or undispatched
 // decision must never be evicted merely to fit a new engine.
 func (b *bridge) pruneEngines(grace time.Duration) {
+	b.pruneDeletes()
 	now := time.Now()
 	for id, e := range b.engines {
 		b.pruneEngine(id, e, now, grace)
@@ -121,8 +122,107 @@ func (b *bridge) insert(v session.Info) {
 	}
 	v.Created = b.created[v.ID] != ""
 	v.CanArchive, v.CanDelete, v.CanRename = false, false, false
+	v.DeletePending = nil
 	b.index[v.ID] = v
 }
+
+type desktopEdge struct{ ID, Parent string }
+type chatLink struct{ parent, kind string }
+
+// Desktop may poll from multiple plugin versions during a rolling reload.
+// A missing array carries no information about that kind of chat. An empty
+// one explicitly clears it. Never carry a link across project changes.
+func (b *bridge) indexChats(rows []session.Info, sides, children []desktopEdge) {
+	previous := b.nested
+	b.nested = nil
+	if len(rows) == 0 || len(sides)+len(children) > len(rows) {
+		return
+	}
+	projects := make(map[string]string, len(rows))
+	for _, r := range rows {
+		if _, seen := projects[r.ID]; seen || !localID.MatchString(r.ID) || b.index[r.ID].Project != r.Project {
+			projects[r.ID] = ""
+			continue
+		}
+		projects[r.ID] = r.Project
+	}
+	links := make(map[string]chatLink)
+	add := func(id, parent, kind string) {
+		if _, duplicate := links[id]; duplicate || parent == id || projects[id] == "" || projects[id] != projects[parent] {
+			links[id] = chatLink{}
+			return
+		}
+		links[id] = chatLink{parent, kind}
+	}
+	for _, edge := range sides {
+		add(edge.ID, edge.Parent, "side")
+	}
+	for _, edge := range children {
+		kind := "child"
+		// get_session(self) may only supply parentSessionId. Prefer the
+		// explicit sideChat flag from list_sessions for that same edge.
+		if edge.ID == rows[0].ID && previous[edge.ID] == (chatLink{edge.Parent, "side"}) {
+			kind = "side"
+		}
+		add(edge.ID, edge.Parent, kind)
+	}
+	for id, old := range previous {
+		if _, seen := links[id]; seen {
+			continue
+		}
+		if old.kind == "child" && children == nil || old.kind == "side" && sides == nil {
+			add(id, old.parent, old.kind)
+		} else if project := b.index[id].Project; project != "" && projects[old.parent] == project {
+			// get_session(self) can omit the link. An earlier list can also
+			// omit a still-live chat retained by replace. Ask another Mod
+			// before publishing it as a root, without reviving the old grant.
+			if _, listed := projects[id]; !listed || id == rows[0].ID {
+				b.recheckRoot(id)
+			}
+		}
+	}
+	if len(links) == 0 {
+		return
+	}
+	// Only follow links reachable from real roots. A cycle (and its
+	// descendants) has no visible ancestor and must stay in the root list.
+	byParent := make(map[string][]string)
+	var queue []string
+	for _, row := range rows {
+		if projects[row.ID] == "" {
+			continue
+		}
+		if parent := links[row.ID].parent; parent != "" {
+			byParent[parent] = append(byParent[parent], row.ID)
+		} else {
+			queue = append(queue, row.ID)
+		}
+	}
+	b.nested = make(map[string]chatLink)
+	for i := 0; i < len(queue); i++ {
+		for _, child := range byParent[queue[i]] {
+			b.nested[child] = links[child]
+			queue = append(queue, child)
+		}
+	}
+}
+
+// Grouping is an index decision, independent of which engine happens to be
+// running. Both IDs must still have their own authorized Desktop locations.
+func (b *bridge) groupedChat(id string) bool {
+	parent := b.nested[id].parent
+	if parent == "" || b.managing[parent] != nil || b.managing[id] != nil {
+		return false
+	}
+	project := b.index[id].Project
+	if project == "" || b.index[parent].Project != project {
+		return false
+	}
+	_, owner := b.desktopRoot(parent, project)
+	_, target := b.desktopRoot(id, project)
+	return owner && target
+}
+
 func (b *bridge) replace(rows []session.Info) {
 	b.pruneEngines(cacheGrace)
 	b.pruneOpenings()

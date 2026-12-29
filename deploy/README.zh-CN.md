@@ -14,7 +14,7 @@ tapit-server --listen 127.0.0.1:7788
 
 ## 电脑公钥准入
 
-也可以直接在 [v0.2.0 发布页](https://github.com/Raqtpie/Tapit/releases/tag/v0.2.0) 下载 Linux AMD64、Linux ARM64 或 macOS ARM64 的中继文件。用 `SHA256SUMS` 核对文件，再用 `chmod +x` 添加执行权限。下方容器方式从源码构建。
+也可以直接在 [v0.3.0 发布页](https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0) 下载 Linux AMD64、Linux ARM64 或 macOS ARM64 的中继文件。用 `SHA256SUMS` 核对文件，再用 `chmod +x` 添加执行权限。下方容器方式从源码构建。
 
 每台允许使用中继的电脑只做一次登记。配对时仍由电脑给手机授权。中继只保存启动配置里的电脑公钥，不需要数据库。先在电脑准备好最终的 WSS 地址，域名和前缀必须与之后使用的一致。生成公钥不需要中继已经上线。
 

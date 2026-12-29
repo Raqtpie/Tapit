@@ -22,6 +22,7 @@ const (
 // Only recognize built-in policies. Keep permission paths, rules and
 // environment data local. Resume and settings events use different field names.
 type nativePermissions struct {
+	commandSettings
 	ApprovalPolicy, Sandbox, SandboxPolicy, ActivePermissionProfile json.RawMessage
 	ServiceTier                                                     json.RawMessage
 	ApprovalsReviewer                                               string
@@ -39,6 +40,7 @@ type permissionKey struct {
 type permissionState struct {
 	permissionKey
 	selection
+	commands commandSettings
 	provider string
 	tier     string
 	revision string
@@ -160,8 +162,9 @@ func (n nativePermissions) selection() selection {
 	return selection{n.Model, n.ReasoningEffort}
 }
 func (p *permissionState) noteSettings(n nativePermissions) {
-	if p.selection != n.selection() || p.provider != n.ModelProvider || p.tier != string(n.ServiceTier) {
+	if p.selection != n.selection() || p.provider != n.ModelProvider || p.tier != string(n.ServiceTier) || !p.commands.same(n.commandSettings) {
 		p.revision = ""
+		p.commands = n.commandSettings
 		p.selection, p.provider, p.tier = n.selection(), n.ModelProvider, string(n.ServiceTier)
 	}
 	p.note(n.key())
@@ -239,6 +242,7 @@ func (s *state) permissionView(id string, allow bool) permission.Snapshot {
 }
 
 type liveSettings struct {
+	collaboration     string
 	permissions       permission.Snapshot
 	model             model.Snapshot
 	key               permissionKey
@@ -254,7 +258,7 @@ func (s *state) settingsView(id string, allow bool) liveSettings {
 		m = model.Snapshot{SessionID: prefix + id}
 	}
 	return liveSettings{permissions: s.permissionView(id, allow), model: m, key: p.permissionKey, restore: p.restoreProfile(), provider: p.provider,
-		restoreLegacy: p.restoreLegacy && p.restore == p.restoreProfile()}
+		collaboration: p.commands.CollaborationMode.Mode, restoreLegacy: p.restoreLegacy && p.restore == p.restoreProfile()}
 }
 
 // Caller holds the session lock. Share one authoritative resume and one revision
@@ -299,7 +303,7 @@ func (c *client) readSettings(ctx context.Context, id string, force bool) (liveS
 	}
 	p := &s.policy
 	// A concurrent change must not be overwritten by an earlier RPC result.
-	if prior.changes != p.changes && (r.key() != p.permissionKey || r.selection() != p.selection || r.ModelProvider != p.provider || string(r.ServiceTier) != p.tier) {
+	if prior.changes != p.changes && (r.key() != p.permissionKey || r.selection() != p.selection || r.ModelProvider != p.provider || string(r.ServiceTier) != p.tier || !p.commands.same(r.commandSettings)) {
 		return zero, errUnavailable
 	}
 	p.noteSettings(r.nativePermissions)

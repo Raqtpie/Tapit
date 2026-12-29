@@ -21,9 +21,6 @@ func TestBackendProcessFixture(t *testing.T) {
 }
 
 func TestChildBackendsAreScoped(t *testing.T) {
-	if got := backends(-1); len(got) != 1 || got[0] != -1 {
-		t.Fatal(got)
-	}
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "codex")
 	testBin, err := os.Executable()
@@ -33,23 +30,20 @@ func TestChildBackendsAreScoped(t *testing.T) {
 	if err := exec.Command("/bin/cp", testBin, fixture).Run(); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("/bin/sh", "-c", `"$1" -test.run=^TestBackendProcessFixture$ & child=$!; trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null; exit 0' TERM; wait "$child"`, "_", fixture)
+	cmd := exec.Command(fixture, "-test.run=^TestBackendProcessFixture$")
 	cmd.Env = []string{"TAPIT_TEST_CHILD_PROCESS=sleep"}
-	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = cmd.Process.Signal(syscall.SIGTERM); _ = cmd.Wait() }()
-	var got []int
 	for i := 0; i < 80; i++ {
-		got = backends(cmd.Process.Pid)
-		if len(got) == 1 && got[0] > 1 {
-			if other := backends(got[0]); len(other) != 0 {
-				t.Fatalf("leaf is not a parent %v", other)
+		if serverChild(os.Getpid(), cmd.Process.Pid) {
+			if serverChild(os.Getppid(), cmd.Process.Pid) || serverChild(cmd.Process.Pid, cmd.Process.Pid) {
+				t.Fatal("unrelated parent matched")
 			}
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	t.Fatalf("missing sandboxed child %v", got)
+	t.Fatal("missing sandboxed child")
 }

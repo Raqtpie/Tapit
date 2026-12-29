@@ -109,8 +109,17 @@ func TestSessionToolsLabRoundTrip(t *testing.T) {
 				if count["pr"] < 3 || count["worktree"] < 3 || count["side"] <= 6 || count["child"] == 0 || count["agent"] == 0 {
 					t.Fatal("missing Codex sections", count)
 				}
+				side := call(session.CommandsRead{SessionID: root.ID, Project: root.Project, IncludeSideChat: true}).(*session.Commands)
+				btw := side.Items[len(side.Items)-1]
+				if btw.Name != "btw" {
+					t.Fatal("missing side chat command")
+				}
+				res := call(session.RunCommand{SessionID: root.ID, Project: root.Project, ID: btw.ID, Args: "side question", SideChat: true, Confirmed: true}).(*session.CommandResult)
+				if res.SideSessionID == "" || res.Started || call(read).(*message.Delta).TurnID != turn.TurnID {
+					t.Fatal("unexpected side receipt or changed parent")
+				}
 			case "cc":
-				if count["child"] < 2 {
+				if count["child"] < 2 || count["side"] != 1 {
 					t.Fatal("missing child conversations")
 				}
 			case "agy":

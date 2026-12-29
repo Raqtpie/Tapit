@@ -3,6 +3,7 @@
 package codex
 
 import (
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,8 @@ import (
 	"tapit/internal/release"
 )
 
-// One login session, one registration, one pair of processes, one build.
+// Only an old, headless worker can have a server child. A registration
+// launched by this version never owns the Desktop App Server.
 // No launch environment, conversation IDs, or RPC payloads in this receipt.
 type upgrade struct {
 	Generation, Version, Build string
@@ -24,28 +26,50 @@ type upgrade struct {
 }
 
 func (u upgrade) original(r progress) bool {
-	return u.Boot > 0 && u.Generation != "" && u.Generation == r.Generation && u.Boot == r.Boot &&
-		u.OldWorker > 1 && u.OldServer > 1 && u.OldWorker == r.Job && u.OldServer == r.Service
+	if u.Boot <= 0 || u.Generation == "" || u.Generation != r.Generation || u.Boot != r.Boot || u.OldWorker != r.Job || u.OldServer != r.Service {
+		return false
+	}
+	if r.Phase == "offline" {
+		return r.Job == 0 && r.Service == 0
+	}
+	return r.Job > 1 && (r.Service == 0 || r.Service > 1)
 }
 func (u upgrade) replaced(r progress) bool {
-	return r.Generation == u.Generation && r.Boot == u.Boot && r.Phase == "ready" &&
-		r.Job > 1 && r.Service > 1 && r.Job != u.OldWorker && r.Service != u.OldServer &&
-		r.Version == u.Version && r.Build == u.Build && u.Build != ""
+	return u.Boot > 0 && u.Generation != "" && r.Generation == u.Generation && r.Boot == u.Boot &&
+		r.Phase == "registered" && r.Service == 0 && r.Job > 1 && r.Job != u.OldWorker && r.Job != u.OldServer &&
+		r.Version == u.Version && u.Version == release.Version && r.Build == u.Build && u.Build != ""
 }
 func (d dock) jobPID(name string) int {
+	pid, _, _ := d.lookupJob(name)
+	return pid
+}
+
+// A failed lookup cannot authorize a bootstrap. A dash means the job is
+// loaded but stopped. Only an absent label means it needs to be loaded.
+func (d dock) lookupJob(name string) (pid int, loaded bool, err error) {
 	// The unfiltered job table has PID, exit code and label only.
 	raw, e := d.control("list")
 	if e != nil {
-		return 0
+		return 0, false, e
 	}
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
-		if len(f) == 3 && f[2] == name {
-			pid, _ := strconv.Atoi(f[0])
-			return pid
+		if len(f) == 0 || f[len(f)-1] != name {
+			continue
+		}
+		if len(f) != 3 || loaded {
+			return 0, false, errConflict
+		}
+		loaded = true
+		if f[0] == "-" {
+			continue
+		}
+		pid, e = strconv.Atoi(f[0])
+		if e != nil || pid <= 1 {
+			return 0, false, errConflict
 		}
 	}
-	return 0
+	return pid, loaded, nil
 }
 func (u *upgrade) save(d dock, phase string) error {
 	u.Phase, u.Updated = phase, time.Now()
@@ -56,24 +80,74 @@ func (u *upgrade) save(d dock, phase string) error {
 // desktop action is registered. The caller holds the profile lock.
 func StageWorker(home, build string, changed bool) (string, error) {
 	d, err := newDock(home)
-	if err != nil || !d.owns() || !privateDir(home) {
+	if err != nil {
 		return "", errConflict
 	}
-	p, err := d.readPlan()
+	return d.stageWorker(build, changed)
+}
+
+func (d dock) upgradePlan() (dockPlan, error) {
+	if !d.owns() || !privateDir(d.home) {
+		return dockPlan{}, errConflict
+	}
+	p, e := d.readPlan()
+	if e != nil {
+		return dockPlan{}, e
+	}
+	cfg, e := (&Adapter{Home: d.home}).config()
+	if e != nil || !cfg.Managed || cfg.Generation != p.Generation || cfg.Socket != p.Socket {
+		return dockPlan{}, errConflict
+	}
+	return p, nil
+}
+
+// An owned plist can be unloaded before the first report or still have
+// a report from the previous boot. Neither case supplies a PID to signal.
+func (d dock) upgradeProgress(generation string) (progress, error) {
+	boot := bootTime()
+	r, err := readRecord[progress](d.file("status.json"))
+	if boot <= 0 || err != nil && !os.IsNotExist(err) {
+		return progress{}, errConflict
+	}
+	if err == nil {
+		if r.Generation != generation || r.Boot <= 0 || r.Boot > boot || r.Job <= 1 || r.Phase == "" {
+			return progress{}, errConflict
+		}
+		if r.Service != 0 && (r.Service <= 1 || r.Service == r.Job) {
+			return progress{}, errConflict
+		}
+		if r.Phase == "registered" && (r.Service != 0 || r.Build == "") {
+			return progress{}, errConflict
+		}
+		if err = release.CheckUpgrade(r.Version, release.Version); err != nil {
+			return progress{}, err
+		}
+		if r.Boot == boot {
+			return r, nil
+		}
+	}
+	return progress{Phase: "offline", Boot: boot, Generation: generation, Version: r.Version, Build: r.Build}, nil
+}
+
+func (d dock) stageWorker(build string, changed bool) (string, error) {
+	p, err := d.upgradePlan()
 	if err != nil {
 		return "", err
 	}
 	if sum, e := lifecycle.Digest(d.binary); e != nil || sum != build {
 		return "", errConflict
 	}
-	r, err := readRecord[progress](d.file("status.json"))
-	if err != nil || r.Generation != p.Generation || r.Boot != bootTime() || !alive(r.Job) {
-		return "next-login", nil
-	}
-	if err = release.CheckUpgrade(r.Version, release.Version); err != nil {
+	r, err := d.upgradeProgress(p.Generation)
+	if err != nil {
 		return "", err
 	}
-	return d.recordStage(r, build, changed)
+	// The legacy job may already have been stopped or unloaded. Its last
+	// report still identifies the staged migration for this login session.
+	state, err := d.recordStage(r, build, changed)
+	if state == "" && err == nil && !alive(r.Job) {
+		return "next-login", nil
+	}
+	return state, err
 }
 
 func (d dock) recordStage(r progress, build string, changed bool) (string, error) {
@@ -101,34 +175,43 @@ func HandoffStatus(home, build string) string {
 	if e != nil {
 		return ""
 	}
+	return d.handoffStatus(build)
+}
+
+func (d dock) handoffStatus(build string) string {
 	u, e := readRecord[upgrade](d.file("upgrade.json"))
-	if e != nil || u.Boot != bootTime() {
+	if e != nil || u.Boot <= 0 || u.Boot != bootTime() || u.Version != release.Version ||
+		u.Build == "" || build != "" && u.Build != build {
 		return ""
 	}
-	if build == "" {
-		build, e = lifecycle.Digest(d.binary)
-	}
-	if e != nil || build == "" || u.Build != build {
+	p, e := d.upgradePlan()
+	if e != nil || p.Generation != u.Generation {
 		return ""
 	}
-	r, e := readRecord[progress](d.file("status.json"))
-	if e != nil || r.Generation != u.Generation || r.Boot != u.Boot {
+	if installed, err := lifecycle.Digest(d.binary); err != nil || installed != u.Build {
+		return ""
+	}
+	r, e := d.upgradeProgress(p.Generation)
+	if e != nil || r.Boot != u.Boot {
 		return ""
 	}
 	if u.Phase == "restarting" && alive(u.Operator) {
 		return "restarting"
 	}
-	if u.Phase == "completed" && u.replaced(r) && u.Worker == r.Job && u.Server == r.Service && serverChild(r.Job, r.Service) {
+	if u.Phase == "completed" && u.replaced(r) && u.Worker == r.Job && u.Server == 0 && d.bridgeActive() {
 		return "completed"
 	}
 	if u.Phase == "restart-failed" || u.Phase == "restarting" {
-		if !u.replaced(r) || !serverChild(r.Job, r.Service) {
+		if !u.replaced(r) || !d.bridgeActive() {
 			return "restart-failed"
 		}
 		return ""
 	}
-	if r.Job == u.OldWorker && alive(r.Job) {
-		return "restart-required"
+	if u.Phase == "restart-required" && u.original(r) {
+		pid, _, err := d.lookupJob(label)
+		if err == nil && (pid == r.Job || pid == 0 && !alive(r.Job) && !alive(r.Service)) {
+			return "restart-required"
+		}
 	}
 	return ""
 }

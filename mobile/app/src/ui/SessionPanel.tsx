@@ -9,7 +9,7 @@ import type { OpenChanges } from './Diff'
 import { changePages, changeTotals, fileCount, hasChanges } from './diffPresentation'
 import { AgentIcon, Card, Divider, Dot, Icon, Press, stateText, statusColor, titleOf, u, usePalette } from './design'
 import { PanelBrowser, PanelGroup } from './PanelItems'
-import { deliveries, panelGroups, panelTabs, sectionLabels, sections, type Section } from './panelPresentation'
+import { deliveries, panelGroups, panelSections, sections } from './panelPresentation'
 import { Plan } from './TurnProgress'
 
 type Props = {
@@ -79,6 +79,30 @@ function Changes({ r, openChanges }: Pick<Props, 'r' | 'openChanges'>) {
   )
 }
 
+function SummaryPlaceholder() {
+  const p = usePalette(), t = useCopy()
+  return (
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={t('panel.loading')}
+      accessibilityState={{ busy: true }} style={{ gap: 10 }}>
+      <View style={{ width: '28%', height: 12, borderRadius: 6, backgroundColor: p.border }} />
+      <Card style={{ borderWidth: 1, borderColor: p.border }}>
+        {[0.72, 0.54, 0.83, 0.63].map((width, index) => (
+          <View key={width}>
+            {index > 0 && <Divider />}
+            <View style={[u.line, { paddingHorizontal: 12, minHeight: 58 }]}>
+              <Dot color={p.border} size={6} />
+              <View style={[u.fill, { gap: 8 }]}>
+                <View style={{ width: `${width * 100}%`, height: 12, borderRadius: 6, backgroundColor: p.code }} />
+                <View style={{ width: '20%', height: 9, borderRadius: 5, backgroundColor: p.code }} />
+              </View>
+            </View>
+          </View>
+        ))}
+      </Card>
+    </View>
+  )
+}
+
 type Browser = { items: PanelItem[]; item?: PanelItem }
 
 // A list and an item page share one modal. Detail and summary stay in the
@@ -89,9 +113,6 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
   const [browser, browse] = useState<Browser>()
   const [failed, setFailed] = useState(false)
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
-  const offsets = useRef<Partial<Record<Section, number>>>({})
-  const [active, select] = useState<Section>('overview')
-  const jumped = useRef(false)
   const snapshot = useSyncExternalStore(c.subscribe, () => c.panel.snapshot(r))
   const summary = !showDetails && c.panel.available(r)
   const details = !summary || inspecting
@@ -114,13 +135,10 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
   const plan = r.currentPlan?.turn === r.turn ? r.currentPlan.items : last?.plan
   const brief = last?.recap || r.steps?.findLast(x => x.type === 'summary' && x.turn_id === r.turn)?.summary
   const groups = useMemo(() => panelGroups(panel?.items ?? [], plan), [panel, plan])
-  const tabs = panelTabs(groups, hasChanges(r))
-  const activeTab = tabs.includes(active) ? active : 'overview'
-  const loading = snapshot?.status === 'loading'
+  const visible = panelSections(groups, hasChanges(r))
+  const loading = !snapshot || snapshot.status === 'loading'
   const refresh = () => {
     setFailed(false)
-    select('overview')
-    jumped.current = false
     void c.panel.read(r)
   }
   const open = (item: PanelItem) => {
@@ -139,13 +157,10 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
     const items = groups.get(kind)
     if (items) browse({ items })
   }
-  const go = (key: Section) => {
-    jumped.current = true
-    select(key)
-    scroll.current?.scrollTo({ y: key === 'overview' ? 0 : offsets.current[key] ?? 0 })
-  }
+  // A partial reply can just mean that an optional metadata page was
+  // unavailable. Keep the flag for route revalidation, not as a global alert.
   const note = failed ? t('panel.unavailable') : snapshot?.status === 'error' ? t('panel.failed')
-    : panel?.incomplete ? t('panel.incomplete') : panel && !panel.items.length ? t('panel.empty') : undefined
+    : panel && !panel.items.length ? t('panel.empty') : undefined
 
   return <>
     <View style={s.head}>
@@ -174,29 +189,9 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
     <View style={u.fill}>
       {summary && <View style={u.fill} pointerEvents={details ? 'none' : 'auto'}
         importantForAccessibility={details ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={details}>
-        {tabs.length > 1 && <>
-          <View style={s.tabs}>
-            {tabs.map(key => (
-              <Press compact hitSlop={0} key={key} selected={activeTab === key} onPress={() => go(key)} style={s.tab}>
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabName, {
-                  color: activeTab === key ? p.text : p.sub, borderBottomColor: activeTab === key ? p.text : 'transparent',
-                }]}>{t(sectionLabels[key])}</Text>
-              </Press>
-            ))}
-          </View>
-          <Divider />
-        </>}
-        <ScrollView ref={scroll} contentContainerStyle={s.content} scrollEventThrottle={50}
-          onScrollBeginDrag={() => { jumped.current = false }}
-          onScroll={({ nativeEvent: e }) => {
-            if (jumped.current) return
-            const y = e.contentOffset.y, bottom = e.contentSize.height - e.layoutMeasurement.height
-            const key = bottom > 0 && y >= bottom - 1 ? tabs.at(-1) :
-              tabs.findLast(k => (offsets.current[k] ?? Infinity) <= y + 2)
-            if (key && key !== active) select(key)
-          }}>
-          {tabs.map(key => (
-            <View key={key} style={s.section} onLayout={e => { offsets.current[key] = e.nativeEvent.layout.y }}>
+        <ScrollView ref={scroll} contentContainerStyle={s.content}>
+          {visible.map(key => (
+            <View key={key} style={s.section}>
               {key === 'overview' && <>
                 <View style={{ gap: 6 }}>
                   <View style={u.line}>
@@ -209,17 +204,21 @@ export function SessionPanel({ c, r, close, back, showDetails, children, openCha
                     {brief || r.title || t('chat.untitled')}
                   </Text>
                   {!!note && <Text accessibilityLiveRegion="polite" style={[u.small, {
-                    color: failed || snapshot?.status === 'error' || panel?.incomplete ? p.caution : p.sub,
+                    color: failed || snapshot?.status === 'error' ? p.caution : p.sub,
                   }]}>{note}</Text>}
                 </View>
                 {!!plan?.length && <Card style={{ paddingHorizontal: 12, paddingVertical: 4, borderWidth: 1, borderColor: p.border }}>
                   <Plan items={plan} />
                 </Card>}
                 <Outputs c={c} r={r} openFile={openFile} />
+                {loading && !panel && <SummaryPlaceholder />}
               </>}
               {sections[key].map(kind => {
                 const items = groups.get(kind)
-                return items && <PanelGroup key={kind} agent={r.agent} items={items} choose={choose} browse={show} />
+                return items && <View key={kind} pointerEvents={loading ? 'none' : 'auto'}
+                  importantForAccessibility={loading ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={loading}>
+                  <PanelGroup agent={r.agent} items={items} choose={choose} browse={show} />
+                </View>
               })}
               {key === 'code' && <Changes r={r} openChanges={openChanges} />}
             </View>
@@ -238,9 +237,6 @@ const s = StyleSheet.create({
   head: { ...u.line, gap: 0, paddingHorizontal: 4, paddingBottom: 4 },
   info: { ...u.center, width: 17, height: 17, borderRadius: 9, borderWidth: 1.4 },
   i: { fontWeight: '700', fontSize: 12, lineHeight: 14, includeFontPadding: false },
-  tabs: { flexDirection: 'row', paddingHorizontal: 6 },
-  tab: { ...u.fill, ...u.center, minHeight: 44 },
-  tabName: { ...u.small, fontWeight: '600', paddingHorizontal: 3, paddingVertical: 10, borderBottomWidth: 2 },
   content: { paddingHorizontal: 14, paddingBottom: 24 },
   section: { gap: 18, paddingTop: 18 },
   heading: { fontSize: 13, fontWeight: '600', marginLeft: 2 },

@@ -6,7 +6,7 @@ import { parsePanel, type PanelItem, type PanelKind } from '../src/data/panel.ts
 import { GENERAL } from '../src/data/projects.ts'
 import { setLanguage } from '../src/i18n.ts'
 import {
-  deliveries, filterItems, groupTitle, panelGroups, panelTabs, sections, statusCounts, statusName,
+  deliveries, filterItems, groupTitle, panelGroups, panelSections, sections, statusCounts, statusName,
 } from '../src/ui/panelPresentation.ts'
 
 const source = { id: 'root', project: 'p' }
@@ -95,6 +95,7 @@ test('revocation, explicit refresh failure and malformed replies remove old dest
     next.value = invalid
     const loading = c.panel.read(r)
     assert.equal(c.panel.allows(r, row), false)
+    if (invalid === unavailable) assert.equal(c.panel.snapshot(r)?.panel?.items[0], row)
     await loading
     assert.deepEqual(c.panel.snapshot(r), { status: 'error' })
   }
@@ -223,9 +224,9 @@ test('code is visible only for host items or file changes, with one read-only PR
     { kind: 'pr', id: 'b', title: '#43 Two' },
   ]
   const groups = panelGroups(prs)
-  assert.deepEqual(panelTabs(panelGroups([]), false), ['overview'])
-  assert.deepEqual(panelTabs(panelGroups([]), true), ['overview', 'code'])
-  assert.deepEqual(panelTabs(groups, false), ['overview', 'code'])
+  assert.deepEqual(panelSections(panelGroups([]), false), ['overview'])
+  assert.deepEqual(panelSections(panelGroups([]), true), ['overview', 'code'])
+  assert.deepEqual(panelSections(groups, false), ['overview', 'code'])
   assert.deepEqual(groups.get('pr'), prs)
   assert.deepEqual([...groups.keys()], ['pr'])
   for (const language of ['zh', 'en'] as const) {

@@ -9,7 +9,7 @@ const row=(n,fields={})=>({sessionId:sid(n),cwd:root,...fields})
 const main=row(0,{cliSessionId:'engine',parentSessionId:sid(1)})
 async function fixture(opts={}){
   const c={local:'p',socket:'unused',projects:[{id:'p',path:root}],...opts}
-  const script=source.replace('__TAPIT_SETTINGS__',JSON.stringify(c))+'\nexport {sessionState,execute,observePanelEvent}\n// '+Math.random()
+  const script=source.replace('__TAPIT_SETTINGS__',JSON.stringify(c))+'\nexport {sessionState,execute,observePanelEvent,catalog}\n// '+Math.random()
   const m=await import('data:text/javascript;base64,'+Buffer.from(script).toString('base64'))
   const state={sid:'engine',rows:[main],messages:[],agents:[],tools:[],usage:[]}
   Object.assign(m.sessionState,{me:{id,project:'p'},workspace:c.projects[0],sid:'engine',identified:true})
@@ -35,7 +35,7 @@ async function fixture(opts={}){
   }
   const panel=async()=> (await m.execute(api,{id,sid:'engine',project:'p',op:'panel'})).panel
   const receive=e=>m.observePanelEvent(api,e,x=>x)
-  return {api,state,panel,receive}
+  return {api,state,panel,receive,catalog:()=>m.catalog(api)}
 }
 test('panel requires direct, unambiguous relationships and never opens a sibling',async()=>{
   const {state,panel}=await fixture()
@@ -111,4 +111,32 @@ test('uses observed targets, retains completed Agent records, and bounds local r
   const out=await panel()
   assert.deepEqual(out.items.filter(x=>x.kind==='file').map(x=>x.title),['actual.txt'])
   assert.deepEqual(out.items.filter(x=>x.kind==='agent').map(x=>x.status),['completed'])
+})
+
+test('Desktop lists other sessions with startedBy and omits the caller',async()=>{
+  const {state,panel,catalog}=await fixture()
+  state.rows=[row(1),row(2,{startedBy:id,sideChat:true}),row(3,{startedBy:id}),
+    row(4,{nestedUnder:id,sideChat:true}),row(5,{startedBy:id,parentSessionId:sid(1),sideChat:true}),
+    row(6,{startedBy:id,sideChat:true,detached:true}),row(7,{startedBy:id,sideChat:true,isRemote:true}),
+    row(8,{startedBy:id,sideChat:true}),row(8,{startedBy:id,sideChat:true})]
+  const index=await catalog()
+  assert.deepEqual(index.sideChats,[{id:sid(2),parent:id}])
+  assert.deepEqual(index.childChats,[{id:sid(3),parent:id},{id,parent:sid(1)}])
+  assert.equal(index.rows[0].id,id)
+  assert.ok(index.rows.some(r=>r.id===sid(2)))
+  assert.deepEqual((await panel()).relations.map(r=>[r.id,r.kind]),
+    [[sid(1),'parent'],[sid(2),'side'],[sid(3),'child'],[sid(6),'child']])
+})
+
+test('index keeps direct children separate from side chats and excludes detached and ambiguous links',async()=>{
+  const {state,catalog}=await fixture()
+  state.rows=[row(2,{startedBy:id}),row(3,{sideChat:{parentSessionId:sid(2)}}),
+    row(4,{parentSessionId:id,detached:true}),row(5,{startedBy:id,sideChat:true,detached:true}),
+    row(6,{startedBy:sid(9)}),row(7,{nestedUnder:id}),row(8,{startedBy:id,isArchived:true})]
+  const result=await catalog()
+  assert.deepEqual(result.childChats,[{id:sid(2),parent:id}])
+  assert.deepEqual(result.sideChats,[{id:sid(3),parent:sid(2)}])
+  assert.ok(result.rows.some(r=>r.id===sid(4)))
+  state.rows[0].detached=true
+  assert.deepEqual((await catalog()).childChats,[])
 })

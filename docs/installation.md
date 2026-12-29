@@ -4,7 +4,7 @@
 
 ## 平台与构建
 
-[v0.2.0 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.2.0)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
+[v0.3.0 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
 
 正式 Android 客户端的应用 ID 为 `io.github.raqtpie.tapit`。旧的 Tapit Preview 单独安装，迁移时请在正式版重新配对。正式版升级请保留原应用及其数据，直接安装后续同签名版本。
 
@@ -45,7 +45,7 @@ CLI 的安装记录为相邻的 `.tapit-install.json`，包含版本、二进制
 
 只用一部开启 USB 调试的 Android 手机或一个 ARM64 模拟器即可。连接手机并在电脑上确认 `adb devices` 能看到它。如果有多台设备，请用 `adb -s 序列号 reverse …` 指定一台。
 
-若使用发布包，在下载目录运行 `chmod +x tapit-server-0.2.0-darwin-arm64` 和 `./tapit-server-0.2.0-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
+若使用发布包，在下载目录运行 `chmod +x tapit-server-0.3.0-darwin-arm64` 和 `./tapit-server-0.3.0-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788
@@ -70,7 +70,7 @@ tapit doctor --relay 127.0.0.1:7788
 
 | Agent | 接入一个项目 | 前置条件 |
 | --- | --- | --- |
-| Codex | `tapit connect codex --project "$PWD"` | 首次接入前正常退出桌面应用。接入后从 Dock 重新打开 |
+| Codex | `tapit connect codex --project "$PWD"` | 结束任务后按 ⌘Q 退出 Codex Desktop。接入命令会打开原应用 |
 | Claude Code | `tapit connect cc --user-plugin --project "$PWD"` | 需要原生 `claude` 命令和支持 Mod 的 Claude Desktop。插件按用户安装，Tapit 仅共享指定项目 |
 | Antigravity | `tapit connect agy --project "Atlas"` | 替换为项目名或 ID。需要桌面应用运行，并能使用 `agy` 和 `/usr/bin/python3` |
 
@@ -79,6 +79,28 @@ macOS 默认安装用户登录服务。若你已运行前台 Daemon，请保留�
 请保护二维码。默认有效期两分钟，电脑端不会再次弹窗确认。需要从相册导入时，用 `tapit pair --qr-file /路径/新文件.png`，正常结束后电脑自动删除生成的文件。详见[配对与撤销](pairing.md)。
 
 需要手机新建会话时，接入时加 `--native-create`。选择「设置 → 任务进行中发送消息 → 立即引导」可在宿主支持时追加图文，也能点队列中的箭头引导当前任务。Codex 可以收到原生图片，Claude Code 和 Antigravity 收到的是文件引用，读取仍受宿主权限约束。
+
+### 在 Mac 上使用 Codex
+
+**在手机上使用 Codex 时，请保持 Codex Desktop 运行。** 退出应用后，手机上的 Codex 会离线。以后直接点原 Dock 图标打开即可，手机无需重新配对。用 `tapit status` 核对[连接状态](../internal/agents/codex/appserver/README.md#连接状态)。
+
+登录项 `dev.tapit.codex` 只在当前用户的图形登录环境中设置 `CODEX_CLI_PATH`，指向 Tapit 私有目录中的启动程序。Desktop 仍用自己的环境启动随应用安装的官方 CLI。Tapit 在本机的标准输入输出和私有 Unix 套接字之间转发消息，与 Desktop 共用同一个 App Server。Tapit 不复制登录凭证，也不修改应用包。首次接入时可用 `--env` 设置[代理和时区](../internal/agents/codex/appserver/README.md#代理和时区)。
+
+实测常规 Git 命令和 Browser Use 可用。指定 CLI 路径时，实测版本的 Desktop 会跳过 ChatGPT Sites 专用的 Git 认证助手和部分 MCP 工作目录参数。通过插件授权推送并部署 Sites 站点、保存和导出演示文稿均已验证。如果其他 Git 认证方式或工具遇到兼容问题，可先[断开 Codex](#断开接入)再使用原应用。
+
+若已有独立的 App Server，可用 `tapit connect codex --socket /绝对路径/codex.sock --project "$PWD"` 接入。服务由你自行维护，此命令不改动桌面或登录环境。
+
+## 查看剩余额度
+
+打开手机的「设备」，在当前在线电脑的 Agent 下方查看剩余百分比和已知的下次重置时间。时间按手机所在时区显示。单个 Agent 超过四项时，点「展开全部额度」。可以下拉刷新，电脑端可能会复用最近的读数。 [查看含示例额度的设备页截图](images/zh-usage-dark.png)
+
+- **Codex** 使用 App Server 返回的订阅额度。免费账号、按量计费的账号、单独购买的点数和特定模型的限额均不显示。
+- **Claude Code** 使用在线插件收到的 5 小时或 7 天[订阅限额](../internal/agents/cc/mod/README.md#订阅额度)。API 密钥模式通常没有订阅读数，网关的消费上限也不会显示。
+- **Antigravity** 优先显示桌面端提供的[模型组额度](../internal/agents/agy/plugin/README.md#模型额度)，无法取得分组时按模型显示。多个模型可能共用额度，不能把百分比相加。宿主没有提供周期或重置时间时，手机会省略相应信息。
+
+缺失、过期或无法核实的读数会隐藏。Tapit 不会用会话的上下文占用量估算订阅用量，也不会把未知值显示成 0%。
+
+升级 CLI 后，用 `tapit plugins list` 检查是否需要升级插件。等任务空闲后，用 `tapit plugins upgrade cc` 升级 Claude 插件，并在已有会话中执行 `/reload-plugins`。升级 Antigravity 插件时保持桌面和 Tapit Link 运行，执行 `tapit plugins upgrade agy`。
 
 ## 升级与版本检查
 
@@ -94,7 +116,7 @@ tapit plugins list
 也可从已安装的版本调用 `tapit upgrade --from /路径/新版/tapit --sha256 可信的二进制SHA256`。这里传可执行文件本身的 64 位十六进制摘要，不能传压缩包摘要。升级仅使用本地文件。直接在已安装的程序上执行不带参数的 `tapit upgrade` 只会按该版本同步本机组件，不会查询网络或自动下载。
 
 - 升级会核对安装归属、文件摘要和版本，拒绝覆盖不明文件及降级。替换 CLI 和需要同步的托管副本，重启原本已加载的 Daemon。设备会短暂断线，重新同步前请勿重发操作。前台自行运行的服务需要手动重开。
-- macOS 上的 Codex 更新只安装新版 Worker 文件。当前桌面和 App Server 会继续运行，空闲后也不会自动重启。可等下次登录加载新版，或按下文的步骤手动切换。外部 App Server 由用户自行管理。
+- macOS 上的 Codex 更新会暂存新版接入程序，保留当前项目范围和授权。已接入 v0.2.0 的用户请按下文步骤[手动启用新版 Codex 接入](#手动启用新版-codex-接入)。更新不会自动退出或重新打开桌面。通过 `--socket` 接入的外部 App Server 不受影响。
 - 新服务健康或版本检查失败时尝试恢复旧文件和原服务。回退只覆盖此次程序文件替换，不回滚 SQLite 迁移或 Agent 执行的工具操作。突然断电、强杀、磁盘故障不能保证整个过程原子完成。若报告残余锁或备份，先确认没有另一个安装进程，并保留备份作排查。
 
 ## Claude Desktop 新建诊断
@@ -176,6 +198,8 @@ Tapit 服务重启后，仍然有效的原生请求需要重新核对，旧卡�
 
 ### Claude Desktop 接入
 
+已关联的侧边会话和子会话位于父会话的「摘要」中。返回会话列表时，手机会自动刷新。删除会话时，若 Claude Desktop 要求再次确认，请打开手机提示的会话，或在桌面侧栏查找标有「Awaiting input」的会话。处理后刷新列表，未确认结果前不要重复提交。
+
 **启用 `--native-create` 前请留意**　桌面端可能先把新会话放在已有会话下。子会话的结果可能自动回传给父会话，触发额外模型调用。首轮结束后尝试分离也无法撤回已回传的内容。需要隔离不同对话内容时，请去掉 `--native-create`，仅接续已有会话。
 
 多个项目可通过一次接入登记。下面的可选用户级插件会在当前系统用户范围内加载。Claude Code 自己处理设置文件，Tapit 插件按需读取已公开的模型和权限选项，网关地址与设置全文留在电脑端。只希望在指定项目里安装时，去掉 `--user-plugin`。
@@ -208,7 +232,7 @@ tapit connect cc --project "$HOME/personal/demo" --native-create --cli-create
 
 CC 的 Desktop 入口中，首轮模型随项目中空闲且已接入的会话更新。只有一个 Opus 入口时也可以选当前目录允许的 Sonnet 或 Haiku。新 Mod 优先使用本项目入口，允许从其他已授权项目的空闲入口新建。第三方模型仍需一个可以核实相同完整 ID 的入口，且需 Desktop 允许实际创建操作。已有会话可按消息切换已列出的模型。Mod 读取宿主的模型选择项和限制，未声明推理能力的第三方型号沿用默认强度。首轮标题、模型与强度按创建回执复核，未知结果不会自动重试。
 
-Codex 默认只读取权限设置。已明确授权完全访问时，允许识别 Desktop 为同一线程创建的专用可视化目录，其他项目或任意可写目录不在此范围。离线 Desktop 仅列出部分权限选项时，桌面下一次发送可能覆盖手机选择。应以最新会话读值为准。
+Codex 默认只读取权限设置。已明确授权完全访问时，允许识别 Desktop 为同一线程创建的专用可视化目录，其他项目或任意可写目录不在此范围。Desktop 仅列出部分权限选项时，桌面下一次发送可能覆盖手机选择。应以最新会话读值为准。
 
 运行中列表的「停止全部」只提交核对过的当前主轮次，不需要 `--stop-all`。确认前后如轮次变更、出现审批或用户问题，该项会跳过。提交成功仍需以宿主实际状态为准。
 
@@ -225,29 +249,35 @@ tapit plugins upgrade cc
 tapit plugins upgrade codex
 ```
 
-也可以用 `tapit plugins upgrade --all` 逐个处理已接入组件。插件来自当前 CLI 内置包，无需重新选择项目或重建手机授权。普通 CLI 升级包含 Codex 托管程序。`tapit upgrade --skip-codex-worker` 跳过该组件。如果设备 Daemon 正在为其他 Agent 服务，可用 `tapit upgrade --skip-daemon` 更新 CLI 和 Codex，保留设备 Daemon 的文件和运行进程。只运行 `tapit plugins upgrade codex` 不影响 CC、AGY 或设备 Daemon。
+也可以用 `tapit plugins upgrade --all` 逐个处理已接入组件。插件来自当前 CLI 内置包，无需重新选择项目或重建手机授权。普通 CLI 升级包含 Codex 登录辅助程序。`tapit upgrade --skip-codex-worker` 跳过该组件。如果设备 Daemon 正在为其他 Agent 服务，可用 `tapit upgrade --skip-daemon` 更新 CLI 和 Codex，保留设备 Daemon 的文件和运行进程。只运行 `tapit plugins upgrade codex` 不影响 CC、AGY 或设备 Daemon。
 
-### 手动启用新版 Codex Worker
+### 手动启用新版 Codex 接入
 
-`tapit plugins list --json` 分别显示磁盘版本 `installed` 和运行版本 `running`。同一版本号也可能有不同构建。看到 `restart-required` 时，可以继续使用当前会话，等方便时再切换。
+`tapit plugins list --json` 的 `installed` 和 `running` 分别表示磁盘上和当前运行的登录辅助程序版本。同一版本号也可能有不同构建。用 `tapit status` 单独核实桌面连接。
 
-1. 结束 Codex 的任务、审批、排队消息和后台终端，保存草稿并用 ⌘Q 退出 Codex Desktop。只关窗口或重新点开应用无法切换独立运行的 Worker。
-2. 在 Mac 的终端中运行 `tapit plugins restart codex`。请使用刚才升级的同一个 CLI。若桌面仍在运行或无法确认空闲，命令直接返回，稍后需要自己重试。
-3. 命令确认 Worker 和 App Server 就绪后，自行从 Dock 打开桌面。可用 `tapit plugins list` 和 `tapit status` 查看状态。无需重启 Mac。
+从 v0.2.0 迁移或看到 `restart-required` 时，请在方便时完成以下步骤。如果升级 CLI 时跳过了 Codex 组件，或不确定新版是否已就位，先用新版 CLI 运行 `tapit plugins upgrade codex`。
+
+1. 保存草稿，结束所有 Codex 任务、审批、排队消息和后台终端，按 ⌘Q 退出 Codex Desktop。只关闭窗口会让应用继续运行。
+2. 在 Mac 终端用刚升级的 CLI 运行 `tapit plugins restart codex`。若旧版后台仍在运行，命令会核对归属和空闲状态。桌面尚未退出、服务仍在忙或无法核实归属时，先解决问题再手动重试。
+3. 注册成功后，从 Dock 重新打开桌面应用。用 `tapit status` 确认 Codex 连接为 `ready`。无需重启 Mac 或重新配对。
 
 | 显示 | 处理方式 |
 |---|---|
 | `update-available` | 查看已安装版本和内置版本。只有受管组件支持升级 |
 | `reload-required` | AGY 插件文件已更新，宿主还没有报告相同版本。任务空闲后重新加载插件，必要时重开 AGY |
 | `restart-required` | 已安装新构建，等待用户手动启用。没有后台倒计时 |
-| `restarting` | 正在按用户的命令重启 Worker 和 App Server，完成后再打开桌面 |
-| `restart-failed` | 未确认后台切换成功。请查看 `tapit status`，确认服务状态后再重试 |
-| `next-login` | 未检测到正在运行的托管 Worker。下次启动该服务时使用已安装的副本 |
+| `restarting` | 正在切换 Codex 登录项，完成后再打开桌面 |
+| `restart-failed` | 未确认登录项切换成功。请查看 `tapit status`，确认服务状态后再重试 |
+| `next-login` | 未检测到正在运行的登录辅助程序。下次启动该服务时使用已安装的副本 |
 | `current` | 已安装包与内置版本一致。CC 没有运行版本回报，正在运行的桌面会话需执行一次 `/reload-plugins` 或重新启动 |
 | `external` | 外部 App Server 由使用者自行管理 |
 | `not-installed` | 没有该接入，不会凭空创建项目授权 |
 
 AGY 会检查所有者标记、来源和实际副本，升级需要原侧车在线。CC 使用本机插件管理器按项目更新并比对缓存。不同 Agent 和各 CC 项目分别生效。部分失败时先看报错，排除原因后再运行同一命令。不会自动复用上次的权限审批。
+
+## 断开接入
+
+要断开 Mac 上托管的 Codex，请保存草稿，结束所有任务、审批、排队消息和后台终端，按 ⌘Q 退出 Codex Desktop，再运行 `tapit disconnect codex`。断开后可从 Dock 手动打开原应用。其他 Agent 连接不受影响。
 
 ## 卸载
 
@@ -255,7 +285,7 @@ AGY 会检查所有者标记、来源和实际副本，升级需要原侧车在�
 tapit uninstall
 ```
 
-如果仍有 Agent 接入，默认会拒绝卸载。可以先逐个执行 `tapit disconnect agy`、`tapit disconnect cc`、`tapit disconnect codex`，也可在确认所有任务已结束后使用 `tapit uninstall --disconnect`。后者会依次解除当前配置的 Agent 接入并移除 Tapit 登录服务、CLI 和安装记录。Codex 可能正常退出并重开。部分解除失败时，已经解除的接入不会自动恢复。
+如果仍有 Agent 接入，默认会拒绝卸载。可以先逐个执行 `tapit disconnect agy`、`tapit disconnect cc`、`tapit disconnect codex`，也可在所有任务结束后使用 `tapit uninstall --disconnect`。已接入托管 Codex 时，同样需要先退出 Codex Desktop。命令会依次解除当前配置的 Agent 接入并移除 Tapit 登录服务、CLI 和安装记录。部分解除失败时，已经解除的接入不会自动恢复。
 
 **卸载保留本地数据和手机授权。** 若希望旧手机永久失去权限，卸载前先执行 `tapit devices` 和 `tapit devices revoke <设备ID>`。重装并使用同一个 Tapit 数据目录后，仍授权的手机可重新连接。已解除的 Agent 接入需重新执行 `connect`。只想暂停后台设备服务，可单独执行 `tapit daemon uninstall`。
 

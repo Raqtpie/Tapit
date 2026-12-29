@@ -41,6 +41,10 @@ type event struct {
 	Management                                            *managementReport
 	Managed                                               *managementReceipt
 	DesktopRows                                           []desktopCatalogRow `json:"desktopRows,omitempty"`
+	SideChats                                             []desktopEdge       `json:"sideChats,omitempty"`
+	ChildChats                                            []desktopEdge       `json:"childChats,omitempty"`
+	ChildCatalog                                          bool                `json:"childCatalog,omitempty"`
+	SideCatalog                                           bool                `json:"sideCatalog,omitempty"`
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
 	CanPanel                                              bool                `json:"canPanel,omitempty"`
 	CanCommands                                           bool                `json:"canCommands,omitempty"`
@@ -63,6 +67,7 @@ type event struct {
 	Question                                              *questionReport
 	Timeline                                              *timelineReport
 	Context                                               *contextReport
+	RateLimits                                            []rateLimit
 	Repair                                                []deltaRepair
 	Seq                                                   int
 	Truncated                                             bool
@@ -127,6 +132,9 @@ type engine struct {
 	management    map[string]managementOffer
 	canSteer      bool
 	canPanel      bool
+	sideCatalog   bool
+	childCatalog  bool
+	refreshIndex  bool
 	canCommands   bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
@@ -146,6 +154,7 @@ type engine struct {
 	startEpoch    string
 	current       turn
 	observations  engineObservations
+	subscription  subscriptionReading
 	replyText
 	job              *command
 	history          *historySlot
@@ -162,6 +171,7 @@ type engine struct {
 type bridge struct {
 	taskClaims      map[string]int64
 	managing        map[string]*command
+	pendingDeletes  map[string]pendingDeletion
 	recentlyManaged map[string]time.Time
 
 	magpie     magpieCatalog
@@ -170,6 +180,7 @@ type bridge struct {
 	dormant    map[string]string
 	lastHints  []byte
 	initial    initialIndex
+	rootCheck  catalogCheck
 	cli        cliPool
 	cfg        settings
 	mu         sync.Mutex
@@ -179,6 +190,7 @@ type bridge struct {
 	engines    map[string]*engine
 	planSeen   map[string]struct{}
 	index      map[string]session.Info
+	nested     map[string]chatLink // verified catalog child -> parent, never an access grant
 	order      []string
 	opening    map[string]time.Time
 	created    map[string]string // Desktop ID to original target, even across index refreshes.
@@ -273,6 +285,8 @@ func (b *bridge) handle(op string, v event) any {
 			return nil
 		}
 		b.replace(v.Rows)
+		b.indexChats(v.Rows, v.SideChats, v.ChildChats)
+		b.observeRoots(v)
 		clear(b.dormant)
 		return struct{}{}
 	}
@@ -280,6 +294,7 @@ func (b *bridge) handle(op string, v event) any {
 		if b.cfg.DiscoverProjects && (v.Path != "" || co.pid != 0) && !b.matchDesktopPoll(v) {
 			return map[string]bool{"refresh": true}
 		}
+		unlisted := b.index[v.ID].ID == "" && !b.indexed.IsZero()
 		e = b.bindEngine(*v.Self, v.SID)
 		if e == nil {
 			return nil
@@ -299,6 +314,11 @@ func (b *bridge) handle(op string, v event) any {
 		e.canSteer = !isCLI(v.ID) && v.CanSteer
 		e.canCommands = !isCLI(v.ID) && v.CanCommands
 		e.canPanel = v.CanPanel
+		e.sideCatalog = v.SideCatalog && !isCLI(v.ID)
+		e.childCatalog = v.ChildCatalog && !isCLI(v.ID)
+		if unlisted && e.sideCatalog && e.childCatalog && b.created[v.ID] == "" {
+			b.recheckRoot(v.ID)
+		}
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {
@@ -345,6 +365,9 @@ func (b *bridge) handle(op string, v event) any {
 			e.update(*v.Turn)
 		}
 		b.observeTelemetry(e, v)
+		if v.RateLimits != nil {
+			e.subscription = subscriptionSample(v.RateLimits, e.seen)
+		}
 		if !isCLI(v.ID) && b.nativeReviewsEnabled() {
 			if e.native.pid > 1 && e.native.pid != v.peerPID {
 				e.invalidateHistory()
@@ -366,7 +389,8 @@ func (b *bridge) handle(op string, v event) any {
 		if out := b.pollCommand(e, v); out != nil {
 			return out
 		}
-		out := map[string]any{"refresh": time.Since(b.indexed) > 12*time.Second}
+		out := map[string]any{"refresh": e.refreshIndex || time.Since(b.indexed) > 12*time.Second}
+		e.refreshIndex = false
 		if e.canPromptSuggestion {
 			out["promptEpoch"] = e.startEpoch
 		}
@@ -401,6 +425,9 @@ func (b *bridge) handle(op string, v event) any {
 			}
 		}
 		return out
+	}
+	if op == "/ack" && b.settlePendingDelete(e, v) {
+		return struct{}{}
 	}
 	if e == nil || e.sid != v.SID || e.project != v.Project {
 		return nil

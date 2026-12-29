@@ -9,6 +9,7 @@ import (
 
 	"tapit/protocol"
 	"tapit/protocol/approval"
+	"tapit/protocol/device"
 	"tapit/protocol/message"
 	"tapit/protocol/model"
 	"tapit/protocol/permission"
@@ -17,6 +18,10 @@ import (
 )
 
 var ErrNotImplemented = errors.New("agent integration is not implemented")
+
+// The host may still be waiting for the user. This is neither a successful
+// deletion nor a refusal, and must never trigger a second dispatch.
+var ErrDeletePending = errors.New("desktop deletion has no final receipt yet")
 
 // Only use these for a preflight refusal or an explicit negative host receipt.
 // I/O errors and ambiguous replies keep their uncertain delivery semantics.
@@ -70,6 +75,20 @@ type ConfiguredAdapter interface {
 // setting does not necessarily support writing it for the same conversation.
 type CapabilityProvider interface {
 	Capabilities() []string
+}
+
+// UsageProvider reports observed subscription or model limits for a live runtime.
+// Return nil when unavailable. Calls may overlap ordinary session requests
+// and must respect cancellation without waking a session.
+type UsageProvider interface {
+	Usage(context.Context) *device.Usage
+}
+
+// UsageSource opts a provider into sharing a short-lived observation across
+// Open calls. Use an opaque runtime generation, never an account identifier.
+// An empty or absent key requires a fresh observation on each hello.
+type UsageSource interface {
+	UsageSource() string
 }
 
 // SessionManager implements only the operations explicitly offered by the

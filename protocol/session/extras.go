@@ -82,10 +82,14 @@ func (v PanelItem) Valid() bool {
 	return v.SessionID == "" && v.Project == ""
 }
 
-type CommandsRead PanelRead
+type CommandsRead struct {
+	SessionID       string `json:"session_id"`
+	Project         string `json:"project"`
+	IncludeSideChat bool   `json:"include_side_chat,omitempty"`
+}
 
 func (CommandsRead) Kind() string  { return "session.commands.read" }
-func (v CommandsRead) Valid() bool { return PanelRead(v).Valid() }
+func (v CommandsRead) Valid() bool { return PanelRead{v.SessionID, v.Project}.Valid() }
 
 type Commands struct {
 	SessionID  string    `json:"session_id"`
@@ -103,7 +107,7 @@ type Command struct {
 
 func (Commands) Kind() string { return "session.commands" }
 func (v Commands) Valid() bool {
-	if !(CommandsRead{v.SessionID, v.Project}).Valid() || v.Items == nil || len(v.Items) > 192 {
+	if !(PanelRead{v.SessionID, v.Project}).Valid() || v.Items == nil || len(v.Items) > 192 {
 		return false
 	}
 	seen := map[string]bool{}
@@ -121,6 +125,7 @@ func (c Command) Valid() bool {
 }
 
 type RunCommand struct {
+	SideChat  bool   `json:"side_chat,omitempty"`
 	SessionID string `json:"session_id"`
 	Project   string `json:"project"`
 	ID        string `json:"id"`
@@ -130,20 +135,27 @@ type RunCommand struct {
 
 func (RunCommand) Kind() string { return "session.command" }
 func (v RunCommand) Valid() bool {
-	return v.Confirmed && (CommandsRead{v.SessionID, v.Project}).Valid() && taskField(v.ID, 256) && (v.Args == "" || displayText(v.Args, 4096))
+	return v.Confirmed && (!v.SideChat || v.Args != "") && (PanelRead{v.SessionID, v.Project}).Valid() && taskField(v.ID, 256) && (v.Args == "" || displayText(v.Args, 4096))
 }
 
 type CommandResult struct {
-	SessionID string `json:"session_id"`
-	Project   string `json:"project"`
-	ID        string `json:"id"`
-	Text      string `json:"text,omitempty"`
-	Started   bool   `json:"started,omitempty"`
+	SideSessionID string `json:"side_session_id,omitempty"`
+	SessionID     string `json:"session_id"`
+	Project       string `json:"project"`
+	ID            string `json:"id"`
+	Text          string `json:"text,omitempty"`
+	Started       bool   `json:"started,omitempty"`
 }
 
 func (CommandResult) Kind() string { return "session.command.result" }
 func (v CommandResult) Valid() bool {
-	return (CommandsRead{v.SessionID, v.Project}).Valid() && taskField(v.ID, 256) && (v.Started && v.Text == "" || displayText(v.Text, 4096))
+	if !(PanelRead{v.SessionID, v.Project}).Valid() || !taskField(v.ID, 256) {
+		return false
+	}
+	if v.SideSessionID != "" {
+		return !v.Started && v.Text == "" && v.SideSessionID != v.SessionID && taskField(v.SideSessionID, 256)
+	}
+	return v.Started && v.Text == "" || displayText(v.Text, 4096)
 }
 
 // A selected branch is pinned to the advertised commit. No paths, arbitrary

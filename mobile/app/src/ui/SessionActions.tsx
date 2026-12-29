@@ -22,7 +22,7 @@ export function SessionActions({ c }: { c: Client }) {
     (renaming && !actions.includes('rename')) || room.title !== menu.title
   const close = () => c.management.close(menu)
   return (
-    <Sheet title={t(expired ? 'session.menu' : deleting ? 'session.deleteTitle' : renaming ? 'session.rename' : 'session.menu')} close={close}>
+    <Sheet title={t(stage === 'desktop' ? 'session.deleteDesktop' : expired ? 'session.menu' : deleting ? 'session.deleteTitle' : renaming ? 'session.rename' : 'session.menu')} close={close}>
       <View style={{ backgroundColor: p.code, borderRadius: 14, padding: 14, gap: 5 }}>
         <Text numberOfLines={3} style={[u.font, { color: p.text, fontWeight: '600' }]}>
           {menu.title || t('chat.untitled')}
@@ -34,13 +34,17 @@ export function SessionActions({ c }: { c: Client }) {
           </Text>
         </View>
       </View>
-      {stage === 'working' ? <ActivityIndicator color={p.info} /> : stage === 'failed' || expired ? (
+      {stage === 'working' ? <ActivityIndicator color={p.info} /> : stage === 'desktop' ? (
+        <DesktopDelete c={c} menu={menu} />
+      ) : stage === 'unconfirmed' ? (
+        <Text accessibilityLiveRegion="polite" style={[u.font, { color: p.sub }]}>{t('session.deleteUnconfirmed')}</Text>
+      ) : stage === 'failed' || expired ? (
         <Text accessibilityLiveRegion="polite" style={[u.font, { color: p.sub }]}>
           {t(stage === 'failed' ? 'notice.manageUnknown' : 'session.changed')}
         </Text>
       ) : renaming ? <Rename c={c} menu={menu} /> : (
         <>
-          {deleting && <Text style={[u.font, { color: p.text }]}>{t('session.deleteHint')}</Text>}
+          {deleting && <Text style={[u.font, { color: p.text }]}>{t(room.agent === 'cc' ? 'session.deleteClaudeHint' : 'session.deleteHint')}</Text>}
           {!!(room.draft || room.queue.length) && (actions.includes('delete') || actions.includes('archive')) && (
             <Text style={[u.small, { color: p.caution }]}>{t('session.unsent')}</Text>
           )}
@@ -64,6 +68,24 @@ export function SessionActions({ c }: { c: Client }) {
       )}
     </Sheet>
   )
+}
+
+function DesktopDelete({ c, menu }: { c: Client; menu: SessionMenu }) {
+  const t = useCopy(), p = usePalette()
+  const [checking, setChecking] = useState(false)
+  const source = c.management.deleteSource(menu.room)
+  const check = async () => {
+    if (checking) return
+    setChecking(true)
+    try { await c.management.checkDelete(menu) } finally { setChecking(false) }
+  }
+  return <>
+    <Text accessibilityLiveRegion="polite" style={[u.font, { color: p.text }]}>
+      {source ? t('session.deleteIn', { source }) : t('session.deleteLocate')}
+    </Text>
+    <Text style={[u.small, { color: p.sub }]}>{t('session.deleteCheck')}</Text>
+    <Action kind="soft" text={t('session.deleteRefresh')} disabled={checking} onPress={() => void check()} />
+  </>
 }
 
 function Rename({ c, menu }: { c: Client; menu: SessionMenu }) {

@@ -113,7 +113,7 @@ export function Bubble({
       ) : (
         <>
           {e.process?.kind === 'view' && activity
-            ? <ActivityImages activity={activity} entry={e} />
+            ? <ActivityImages activity={activity} entries={entries ?? [e]} />
             : (!!steps || !!timeline || !!entries?.length) && <TurnTimeline activity={activity} entries={entries}
                 currentTurn={currentTurn} steps={steps} onInspect={onInspect} phase={timeline} reply={e} />}
           {e.progress?.plan && !(r.phase==='running' && r.currentPlan?.turn===r.turn && e===r.history.at(-1)) && <Plan items={e.progress.plan} inspect={onInspect} />}

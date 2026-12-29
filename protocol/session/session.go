@@ -10,6 +10,7 @@ import (
 )
 
 type List struct {
+	IncludeDeletePending bool `json:"include_delete_pending,omitempty"`
 	// IncludeStartRecovery is read-only. PrepareStart is a separate, explicit
 	// request to make a Desktop draft ready. It never carries a prompt.
 	IncludeStartRecovery bool   `json:"include_start_recovery,omitempty"`
@@ -33,18 +34,25 @@ func (v List) Valid() bool {
 		strings.TrimSpace(v.Project) != "")
 }
 
+// DeletePending is only a routing hint for a Desktop request without a
+// final receipt. Source is omitted if the caller is outside this catalog.
+type DeletePending struct {
+	Source string `json:"source,omitempty"`
+}
+
 type Info struct {
-	CanRename  bool     `json:"can_rename,omitempty"`
-	CanArchive bool     `json:"can_archive,omitempty"`
-	CanDelete  bool     `json:"can_delete,omitempty"`
-	Activity   Activity `json:"activity,omitempty"`
-	Steps      int      `json:"steps,omitempty"`
-	Created    bool     `json:"created,omitempty"`
-	ID         string   `json:"id"`
-	Project    string   `json:"project"`
-	Title      string   `json:"title"`
-	Model      string   `json:"model,omitempty"`
-	Effort     string   `json:"effort,omitempty"`
+	DeletePending *DeletePending `json:"delete_pending,omitempty"`
+	CanRename     bool           `json:"can_rename,omitempty"`
+	CanArchive    bool           `json:"can_archive,omitempty"`
+	CanDelete     bool           `json:"can_delete,omitempty"`
+	Activity      Activity       `json:"activity,omitempty"`
+	Steps         int            `json:"steps,omitempty"`
+	Created       bool           `json:"created,omitempty"`
+	ID            string         `json:"id"`
+	Project       string         `json:"project"`
+	Title         string         `json:"title"`
+	Model         string         `json:"model,omitempty"`
+	Effort        string         `json:"effort,omitempty"`
 }
 
 type Snapshot struct {
@@ -99,6 +107,10 @@ func (v Snapshot) Valid() bool {
 	}
 	var expected Summary
 	for _, s := range v.Sessions {
+		if p := s.DeletePending; p != nil && (v.Agent != "cc" || s.CanArchive || s.CanDelete || s.CanRename ||
+			p.Source == s.ID || p.Source != "" && !validTarget(p.Source)) {
+			return false
+		}
 		if s.ID == "" || s.Activity != "" && s.Activity != Unknown && !s.Activity.known() {
 			return false
 		}

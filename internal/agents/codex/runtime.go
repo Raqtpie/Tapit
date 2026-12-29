@@ -29,6 +29,8 @@ type state struct {
 	replayAnswers              map[string]bool
 	walks                      map[string]historyWalk
 	replaying, reviewing       bool
+	pendingReview              string
+	reviewCandidate            string
 	checked                    time.Time
 	deferred                   []approvalInput
 }
@@ -130,6 +132,9 @@ func (c *client) subscribe(ctx context.Context, id string, p project) (*state, e
 	if err == nil && r.Thread.ID == id && p.matches(r.Thread) {
 		c.mu.Lock()
 		if c.states[id] == s {
+			if s.policy.changes == 0 {
+				s.policy.commands = r.commandSettings
+			}
 			s.restoreActiveReply(r.InitialTurnsPage, mark)
 		}
 		c.mu.Unlock()

@@ -96,13 +96,14 @@ func TestExplicitRestartFailsFastAndNeverClosesDesktop(t *testing.T) {
 
 func TestVerifyReplacement(t *testing.T) {
 	old := progress{Job: 10, Service: 11, Phase: "ready", Generation: "profile", Boot: 3, Version: "0.1.0"}
-	next := progress{Job: 12, Service: 13, Phase: "ready", Generation: "profile", Boot: 3, Version: release.Version, Build: "target"}
+	next := progress{Job: 12, Phase: "registered", Generation: "profile", Boot: 3, Version: release.Version, Build: "target"}
 	ticket := newUpgrade(old, "target")
 	if !ticket.original(old) || !ticket.replaced(next) {
 		t.Fatal("valid replacement rejected")
 	}
 	for _, mutate := range []func(*progress){
 		func(p *progress) { p.Job = old.Job }, func(p *progress) { p.Service = old.Service },
+		func(p *progress) { p.Job = old.Service }, func(p *progress) { p.Phase = "ready"; p.Service = 13 },
 		func(p *progress) { p.Generation = "another" }, func(p *progress) { p.Boot++ },
 		func(p *progress) { p.Phase = "starting" }, func(p *progress) { p.Version = "old" },
 		func(p *progress) { p.Build = "same-version-but-other-build" },
@@ -112,6 +113,12 @@ func TestVerifyReplacement(t *testing.T) {
 		if ticket.replaced(wrong) {
 			t.Fatalf("accepted wrong replacement %+v", wrong)
 		}
+	}
+	registered := next
+	registered.Job, registered.Build = 15, "earlier"
+	ticket = newUpgrade(registered, "target")
+	if !ticket.original(registered) || !ticket.replaced(next) {
+		t.Fatal("could not activate a new build of the login registration")
 	}
 }
 

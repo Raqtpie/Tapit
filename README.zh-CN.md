@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.2.0/tapit-0.2.0-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.2.0/tapit-0.2.0-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.2.0">v0.2.0 全部文件</a>
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0">v0.3.0 全部文件</a>
 </p>
 
 <p align="center">
@@ -42,17 +42,19 @@
 - **中途补充要求。** 发文字或截图给当前任务，也可以把消息排到下一轮，或停止当前任务。
 - **处理待办。** 回答 Agent 的提问，审批电脑端发来的请求。具体能做哪些操作，取决于宿主能力和你的接入授权。
 
-Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。**
+Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。** 通过 Mac 桌面应用接入 Codex 时，请保持 Codex Desktop 运行。退出应用后，手机上的 Codex 会离线。
 
 ## 在 Android 上开始使用
 
-**v0.2.0** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
+**v0.3.0** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
+
+**已接入 Codex 的用户**请先结束任务并[升级 CLI](docs/installation.md#升级与版本检查)，再按 ⌘Q 退出 Codex Desktop。在终端运行 `tapit plugins restart codex`，成功后从 Dock 重新打开桌面应用。通过 `--socket` 接入的外部服务不受影响。
 
 ### 1. 安装手机和电脑客户端
 
 安装上方的 APK。首次从 Tapit Preview 切换时，两个应用可共存，请在正式版重新配对。以后安装同一签名的新版 APK 即可覆盖升级。[查看签名指纹及更新说明](SECURITY.md#android-releases)。
 
-在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.2.0/SHA256SUMS) 核对文件，解压后在包内运行
+在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/SHA256SUMS) 核对文件，解压后在包内运行
 
 ```sh
 shasum -a 256 -c SHA256SUMS
@@ -75,16 +77,17 @@ export PATH="$HOME/.local/bin:$PATH"
 
 | 桌面 Agent | 命令 | 接入前准备 |
 | --- | --- | --- |
-| [Codex](internal/agents/codex/appserver/README.md) | `tapit connect codex` | 首次接入前正常退出 Codex，以便桌面应用与 Tapit 使用同一个 App Server。 |
+| [Codex](internal/agents/codex/appserver/README.md) | `tapit connect codex` | 结束任务后按 ⌘Q 退出 Codex Desktop。接入命令会打开原应用。 |
 | [Claude Code](internal/agents/cc/mod/README.md) | `tapit connect cc --user-plugin` | 先安装原生 `claude` 命令。此操作会为当前用户注册 Claude Desktop Code 插件。 |
 | [Antigravity](internal/agents/agy/plugin/README.md) | `tapit connect agy` | 打开桌面应用，并确认终端可以运行 `agy`。 |
 
 运行 `tapit pair`，保持终端打开。在手机上进入 **设备 → 添加设备**，扫描二维码，核对电脑信息后确认配对。打开 **会话** 即可接着聊。邀请默认两分钟后过期，**请勿分享二维码**。
 
+打开 **设备** 可查看[剩余额度和重置时间](docs/installation.md#查看剩余额度)。Codex 和 Claude Code 按订阅周期显示，Antigravity 按模型组或单个模型显示。
+
 ## 更多文档
 
 - [更新日志](CHANGELOG.md)
-
 - [安装、权限与故障排查](docs/installation.md) · [设备配对与撤销](docs/pairing.md) · [会话文件与预览](docs/reply-content.md)
 - [部署中继](deploy/README.zh-CN.md) · [可选推送与 Webhook](docs/push-delivery.md) · [安全与数据处理](SECURITY.md)
 - [架构](docs/architecture.md) · [通信协议](protocol/README.md) · [参与贡献](CONTRIBUTING.md)

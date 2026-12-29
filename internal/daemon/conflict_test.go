@@ -20,6 +20,10 @@ func TestOnlyPreflightOrExplicitRejectionsAreDefinite(t *testing.T) {
 		code string
 	}{
 		{&question.Answer{}, agents.ErrQuestionUnavailable, "question_unavailable"},
+		{&session.Manage{Action: "delete", Confirmed: true}, agents.ErrDeletePending, "desktop_delete_pending"},
+		{&session.Manage{Action: "delete"}, agents.ErrDeletePending, "rejected_or_unknown"},
+		{&session.Manage{Action: "archive", Confirmed: true}, agents.ErrDeletePending, "rejected_or_unknown"},
+		{&session.Manage{Action: "delete", Confirmed: true}, context.DeadlineExceeded, "rejected_or_unknown"},
 		{&question.Answer{}, context.DeadlineExceeded, "rejected_or_unknown"},
 		{&question.Answer{}, agents.ErrApprovalUnavailable, "rejected_or_unknown"},
 		{&message.Send{}, agents.ErrTurnBusy, "turn_busy"},

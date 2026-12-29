@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"strings"
+	"testing"
+
 	"tapit/internal/agents/agy"
 	"tapit/internal/agents/cc"
 	"tapit/internal/agents/codex"
-	"testing"
 )
 
 func TestPermissionScopeOptIns(t *testing.T) {
@@ -120,6 +122,28 @@ func TestCodexDiscoveryDefault(t *testing.T) {
 		a, err := tc.f.adapter(t.TempDir(), "codex")
 		if err != nil || a.(*codex.Adapter).DiscoverProjects != tc.want {
 			t.Fatalf("wrong discovery setting for %+v, %v", tc.f, err)
+		}
+	}
+}
+
+func TestCodexStatusHints(t *testing.T) {
+	for _, tc := range []struct{ dock, handoff, want string }{
+		{"ready", "", ""},
+		{"waiting-for-desktop", "", "Open Codex Desktop from the Dock"},
+		{"waiting-for-desktop", "completed", "from the Dock to start its App Server"},
+		{"private", "", "fully quit Codex Desktop"},
+		{"conflict", "", "conflicting Codex startup settings"},
+		{"offline", "", "login helper"},
+		{"offline", "restart-required", codexRestartHint},
+		{"restart-required", "", "tapit plugins upgrade codex"},
+		{"restart-required", "restart-required", codexRestartHint},
+		{"waiting-for-desktop", "restart-required", codexRestartHint},
+		{"waiting-for-desktop", "restart-failed", codexRestartHint},
+		{"waiting-for-desktop", "restarting", "Wait for tapit plugins restart codex"},
+	} {
+		hint := codexStatusHint(tc.dock, tc.handoff)
+		if !strings.Contains(hint, tc.want) || tc.want == "" && hint != "" {
+			t.Errorf("unexpected guidance for %s / %s: %q", tc.dock, tc.handoff, hint)
 		}
 	}
 }

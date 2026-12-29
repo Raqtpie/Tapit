@@ -47,8 +47,17 @@ type notification struct {
 // Apply lifecycle events in wire order. The caller runs any returned disk work
 // outside the receive loop, after the client mutex has been released.
 func (c *client) event(raw packet) (work func()) {
-	// Ignore account, login, hidden reasoning, and unrelated tool events.
+	// Ignore login, hidden reasoning, and unrelated tool events.
 	switch raw.Method {
+	case "account/updated":
+		// The account can change without reconnecting. Ignore the payload
+		// and leave approval and question references bound to c.instance.
+		if len(raw.ID) == 0 {
+			c.mu.Lock()
+			c.usageSource = uuid.NewString()
+			c.mu.Unlock()
+		}
+		return
 	case "thread/prediction/updated":
 		if len(raw.ID) == 0 {
 			c.observePromptSuggestion(raw.Params)
@@ -99,11 +108,13 @@ func (c *client) event(raw packet) (work func()) {
 	case "thread/closed", "thread/archived", "thread/deleted":
 		delete(c.states, ev.ThreadID)
 	case "turn/started":
+		s.reviewCandidate, s.pendingReview = s.pendingReview, ""
 		s.policy.revision = ""
 		s.policy.idle = false
 		s.syncTurn(ev.Turn)
 	case "turn/completed":
 		if s.turnID == "" || s.turnID == ev.Turn.ID {
+			s.pendingReview, s.reviewCandidate = "", ""
 			s.syncTurn(ev.Turn)
 			s.policy.checked = time.Time{}
 		}
@@ -114,6 +125,20 @@ func (c *client) event(raw packet) (work func()) {
 	default:
 		if ev.TurnID == "" {
 			return
+		}
+		// Inline review can announce a transient ID in turn/started. The
+		// enteredReviewMode marker and the following user item both carry
+		// the durable review ID. Require both, in this thread, around one
+		// start. Never accept an unrelated completion or rebind an approval.
+		if raw.Method == "item/started" && ev.Item.Type == "enteredReviewMode" &&
+			(s.status != "running" || s.turnID == ev.TurnID) {
+			s.pendingReview = ev.TurnID
+		} else if raw.Method == "item/started" {
+			if s.reviewCandidate == ev.TurnID && ev.Item.Type == "userMessage" && s.status == "running" &&
+				s.turnID != ev.TurnID && s.item == "" && len(s.pending)+len(s.questions)+len(s.deferred) == 0 {
+				s.syncTurn(turn{ID: ev.TurnID, Status: "inProgress"})
+			}
+			s.reviewCandidate, s.pendingReview = "", ""
 		}
 		if s.turnID == "" {
 			s.syncTurn(turn{ID: ev.TurnID, Status: "inProgress"})

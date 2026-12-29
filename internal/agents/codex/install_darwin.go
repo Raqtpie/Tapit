@@ -15,12 +15,14 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"tapit/internal/agents"
+	"tapit/internal/lifecycle"
 	"tapit/internal/platform/launchagent"
 )
 
 var errConflict = errors.New("an existing Codex environment or another Tapit Dock registration is present; left it unchanged")
-var errPrivate = errors.New("Desktop is already running privately; quit it normally or, after finishing work, run connect codex with --reopen")
+var errPrivate = errors.New("finish your work and quit Codex Desktop normally before connecting or disconnecting")
 
 type dock struct {
 	home, dir, binary, plist, domain, url string
@@ -59,14 +61,12 @@ func (p dockPlan) checkEnv(requested agents.LaunchEnv) error {
 }
 
 type progress struct {
-	Version        string `json:",omitempty"`
-	Build          string `json:",omitempty"`
-	IdleCount      int
-	Phase, Restore string
-	Idle           bool
-	Boot           int64
-	Job, Service   int
-	Generation     string
+	Version      string `json:",omitempty"`
+	Build        string `json:",omitempty"`
+	Phase        string
+	Boot         int64
+	Job, Service int
+	Generation   string
 }
 
 func (d dock) file(name string) string { return filepath.Join(d.dir, name) }
@@ -126,31 +126,30 @@ func pause(ctx context.Context, dur time.Duration) bool {
 	}
 }
 
+// A registered selector makes a future Desktop launch eligible. No server
+// is expected until the user opens Desktop (or explicitly runs connect).
 func (d dock) waitReady(ctx context.Context, generation string) error {
-	stop := time.Now().Add(27 * time.Second)
+	stop := time.Now().Add(22 * time.Second)
 	for time.Now().Before(stop) && pause(ctx, 150*time.Millisecond) {
 		r, err := readRecord[progress](d.file("status.json"))
 		if err != nil || r.Generation != generation || r.Boot != bootTime() {
 			continue
 		}
 		switch r.Phase {
-		case "ready":
-			if url, e := d.address(); e == nil && url == d.url {
+		case "registered":
+			if d.bridgeActive() {
 				return nil
-			}
-		case "private":
-			if desktopPID() != 0 {
-				return errPrivate
 			}
 		case "conflict":
 			return errConflict
-		case "failed":
-			return errors.New("could not start the bundled App Server")
+		case "ready", "private", "reopen-needed":
+			return errors.New("the previous Codex worker is still active. Quit Desktop and run tapit plugins restart codex")
 		}
 	}
-	return errors.New("Dock service did not become ready; check Background Items and the installed Desktop version")
+	return errors.New("could not register the Codex Desktop CLI. Check Background Items and the installed Tapit version")
 }
-func (d dock) stage(s dockPlan) error {
+
+func (d dock) stage(ctx context.Context, s dockPlan) error {
 	manifest := d.manifest()
 	if len(manifest) == 0 {
 		return errConflict
@@ -161,16 +160,22 @@ func (d dock) stage(s dockPlan) error {
 	if _, err := os.Lstat(d.plist); !os.IsNotExist(err) {
 		return errConflict
 	}
-	if _, err := os.Lstat(s.Socket); !os.IsNotExist(err) {
+	if !bridgeSocketFree(ctx, s.Socket) {
 		return errors.New("default socket in use; supply --socket to attach to an existing service")
 	}
 	if addr, err := d.address(); err != nil || addr != "" {
 		return errConflict
 	}
-	if _, err := d.control("print", d.domain+"/"+label); err == nil {
+	if addr, err := d.bridgeAddress(); err != nil || addr != "" {
+		return errConflict
+	}
+	if _, loaded, err := d.lookupJob(label); err != nil || loaded {
 		return errConflict
 	}
 	if err := os.MkdirAll(filepath.Dir(d.plist), 0700); err != nil {
+		return err
+	}
+	if err := d.clearRollback(); err != nil {
 		return err
 	}
 	if err := os.Mkdir(d.dir, 0700); err != nil {
@@ -179,7 +184,7 @@ func (d dock) stage(s dockPlan) error {
 	complete := false
 	defer func() {
 		if !complete {
-			_ = d.cleanFiles()
+			_ = d.cleanFiles(false)
 		}
 	}()
 	exe, err := os.Executable()
@@ -203,13 +208,62 @@ func (d dock) stage(s dockPlan) error {
 	complete = true
 	return nil
 }
-func (d dock) cleanFiles() error {
-	for _, name := range []string{"status.json", "resume.json", "upgrade.json", "plan.json", "tapit"} {
+
+// A first connection can fail after Desktop has inherited CODEX_CLI_PATH
+// (for example, because the selected folder isn't a native project). Remove
+// all grants and the login item, but keep that executable usable as a plain
+// pass-through for the remainder of this Desktop launch.
+func (d dock) cleanFiles(keepEntry bool) error {
+	if keepEntry {
+		build, err := lifecycle.Digest(d.file("codex"))
+		if err != nil {
+			return err
+		}
+		r, err := readRecord[progress](d.file("status.json"))
+		if err != nil || r.Build != build || r.Service != 0 {
+			return errConflict
+		}
+		if err = atomicRecord(d.file("status.json"), progress{Phase: "passthrough", Build: build}); err != nil {
+			return err
+		}
+	}
+	names := []string{"peer.json", "resume.json", "upgrade.json", "plan.json", "tapit"}
+	if !keepEntry {
+		names = append(names, "codex", "status.json")
+	}
+	for _, name := range names {
 		if err := os.Remove(d.file(name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
+	if keepEntry {
+		return nil
+	}
 	return os.Remove(d.dir)
+}
+
+func (d dock) clearRollback() error {
+	if _, err := os.Lstat(d.dir); os.IsNotExist(err) {
+		return nil
+	}
+	if !privateDir(d.dir) {
+		return errConflict
+	}
+	files, err := os.ReadDir(d.dir)
+	if err != nil || len(files) != 2 || files[0].Name() != "codex" || files[1].Name() != "status.json" {
+		return errConflict
+	}
+	if lifecycle.Regular(d.file("status.json")) != nil {
+		return errConflict
+	}
+	r, err := readRecord[progress](d.file("status.json"))
+	if err != nil || r.Phase != "passthrough" {
+		return errConflict
+	}
+	if digest, err := lifecycle.Digest(d.file("codex")); err != nil || digest != r.Build {
+		return errConflict
+	}
+	return d.cleanFiles(false)
 }
 
 func installDock(ctx context.Context, a *Adapter, s settings) (err error) {
@@ -217,44 +271,51 @@ func installDock(ctx context.Context, a *Adapter, s settings) (err error) {
 	if err != nil {
 		return err
 	}
-	pid := desktopPID()
-	if pid < 0 || pid > 0 && !a.Reopen {
+	if desktopPID() != 0 {
 		return errPrivate
 	}
-	if err = d.stage(dockPlan{settings: s, Env: a.Env}); err != nil {
+	if err = d.stage(ctx, dockPlan{settings: s, Env: a.Env}); err != nil {
 		return err
 	}
-	closed := false
 	defer func() {
-		if err == nil {
-			return
-		}
-		err = errors.Join(err, d.unload())
-		if closed && desktopPID() == 0 {
-			err = errors.Join(err, openDesktop("", true, nil))
+		if err != nil {
+			err = errors.Join(err, d.unload())
+			if desktopPID() != 0 {
+				err = errors.Join(err, errors.New("Desktop remains open. Quit it normally before retrying tapit connect codex"))
+			}
 		}
 	}()
-	if pid > 0 {
-		if err = quitAndWait(pid, false); err != nil {
-			return err
-		}
-		closed = true
-	}
 	if _, err = d.control("bootstrap", d.domain, d.plist); err != nil {
-		return fmt.Errorf("register Dock worker: %w", err)
+		return fmt.Errorf("register Codex Desktop launcher: %w", err)
 	}
 	if err = d.waitReady(ctx, s.Generation); err != nil {
 		return err
 	}
-	// Enable phone commands only after the shared service confirms every root.
-	if err = a.register(ctx, s); err != nil {
+	if err = d.openAndWait(ctx, s, a.Env); err != nil {
 		return err
 	}
-	if err = openDesktop(d.url, true, a.Env); err != nil {
-		_ = os.Remove(a.path())
+	// Do not expose the agent to paired devices until the signed server
+	// has verified every requested project and available operation.
+	return a.register(ctx, s)
+}
+
+func (d dock) openAndWait(ctx context.Context, s settings, env agents.LaunchEnv) error {
+	if desktopPID() != 0 {
+		return errPrivate
+	}
+	if !d.bridgeActive() || !bridgeSocketFree(ctx, s.Socket) {
+		return errConflict
+	}
+	if err := openDesktop(d.file("codex"), env); err != nil {
 		return err
 	}
-	return nil
+	deadline := time.Now().Add(38 * time.Second)
+	for time.Now().Before(deadline) && pause(ctx, 150*time.Millisecond) {
+		if _, ok := d.bridgePeer(s); ok {
+			return nil
+		}
+	}
+	return errors.New("Desktop did not connect to the shared App Server. Quit Desktop and check for a conflicting CLI or an unsupported Desktop version")
 }
 
 func resumeDock(ctx context.Context, a *Adapter, s settings) error {
@@ -263,46 +324,63 @@ func resumeDock(ctx context.Context, a *Adapter, s settings) error {
 		return errConflict
 	}
 	plan, err := d.readPlan()
-	if err != nil {
-		return err
-	}
-	if plan.Generation != s.Generation {
+	if err != nil || plan.Generation != s.Generation || plan.Socket != s.Socket {
 		return errConflict
 	}
-	if err = plan.checkEnv(a.Env); err != nil {
+	if err := plan.checkEnv(a.Env); err != nil {
 		return err
 	}
-	r, _ := readRecord[progress](d.file("status.json"))
-	pid := desktopPID()
-	if pid < 0 {
+	if desktopPID() == 0 {
+		pid, loaded, err := d.lookupJob(label)
+		if err != nil {
+			return err
+		}
+		if pid == 0 {
+			if !loaded {
+				_, err = d.control("bootstrap", d.domain, d.plist)
+			} else {
+				_, err = d.control("kickstart", d.domain+"/"+label)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err = d.waitReady(ctx, s.Generation); err != nil {
+			return err
+		}
+		if err = d.openAndWait(ctx, s, plan.Env); err != nil {
+			return err
+		}
+	} else if _, ok := d.bridgePeer(s); !ok {
 		return errPrivate
 	}
-	if pid > 0 && (r.Phase == "private" || desktopPrivate(pid, r, s.Socket)) {
-		if !a.Reopen {
-			return errPrivate
-		}
-		if err = quitAndWait(pid, false); err != nil {
-			return err
-		}
-	}
-	if _, e := d.control("print", d.domain+"/"+label); e != nil {
-		if _, err = d.control("bootstrap", d.domain, d.plist); err != nil {
-			return err
-		}
-	}
-	if err = d.waitReady(ctx, s.Generation); err != nil {
-		return err
-	}
-	probe, err := dial(ctx, s)
+	c, err := openManaged(ctx, a.Home, s)
 	if err != nil {
 		return err
 	}
-	probe.shutdown()
-	if desktopPID() == 0 {
-		return openDesktop(d.url, true, plan.Env)
-	}
+	c.shutdown()
 	return nil
 }
+
+// The device daemon may only attach to a Desktop-owned server, even if
+// the previous generation still has a socket open in the same directory.
+func openManaged(ctx context.Context, home string, s settings) (*client, error) {
+	d, err := newDock(home)
+	if err != nil || !privateDir(d.home) || !privateDir(d.dir) || !d.owns() {
+		return nil, errUnavailable
+	}
+	p, ok := d.bridgePeer(s)
+	if !ok || !d.bridgeActive() {
+		return nil, errUnavailable
+	}
+	// Recheck process ancestry on each RPC, including outstanding streams.
+	// Avoid running launchctl or rediscovering the GUI for every message.
+	s.attached = func() bool {
+		return serverChild(p.Parent, p.Server) && serverChild(p.Server, p.Relay) && bridgeUI(p.Desktop, p.Parent)
+	}
+	return bridgeClient(ctx, s, p.Server)
+}
+
 func (d dock) unload() error {
 	if !d.owns() {
 		return errConflict
@@ -312,13 +390,13 @@ func (d dock) unload() error {
 			return err
 		}
 	}
-	if err := d.withdraw(); err != nil {
+	if err := errors.Join(d.withdraw(), d.unpublishBridge()); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(12 * time.Second)
 	for {
 		r, _ := readRecord[progress](d.file("status.json"))
-		if !alive(r.Job) && !alive(r.Service) {
+		if r.Boot != bootTime() || !alive(r.Job) && !alive(r.Service) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -332,70 +410,91 @@ func (d dock) unload() error {
 	if err := os.Remove(d.plist); err != nil {
 		return err
 	}
-	return d.cleanFiles()
+	_, entryErr := os.Lstat(d.file("codex"))
+	return d.cleanFiles(desktopPID() != 0 && entryErr == nil)
 }
 func removeDock(ctx context.Context, a *Adapter, s settings) error {
 	d, err := newDock(a.Home)
 	if err != nil || !d.owns() {
 		return errConflict
 	}
-	pid := desktopPID()
-	if pid < 0 {
+	if desktopPID() != 0 {
 		return errPrivate
 	}
-	r, _ := readRecord[progress](d.file("status.json"))
-	reopen := false
-	if r.Phase == "ready" || r.Phase == "reopen-needed" {
-		c, err := dial(ctx, s)
-		if err != nil {
-			return errBusy
-		}
-		_, err = c.idle(ctx, nil)
-		c.shutdown()
-		if err != nil {
-			return err
-		}
-		if pid > 0 && len(backends(pid)) != 0 {
-			return errPrivate
-		}
-		if pid > 0 {
-			if err = quitAndWait(pid, false); err != nil {
-				return err
-			}
-			reopen = true
-		}
-	} else if r.Phase != "private" && alive(r.Service) {
+	plan, err := d.readPlan()
+	if err != nil || plan.Generation != s.Generation || s.Socket != plan.Socket {
+		return errConflict
+	}
+	unlock, err := workLock(s.Socket, unix.LOCK_EX)
+	if err != nil {
 		return errBusy
 	}
-	if err = d.unload(); err != nil {
+	defer unlock()
+	r, err := d.upgradeProgress(s.Generation)
+	if err != nil {
 		return err
 	}
-	if err = os.Remove(a.path()); err != nil {
+	pid, _, err := d.lookupJob(label)
+	if err != nil || pid != 0 && pid != r.Job {
+		return errConflict
+	}
+	// A pre-0.3 worker may still own live tasks during a staged upgrade.
+	if pid != 0 && r.legacyReady() {
+		err = verifyRestart(ctx, desktopPID, func() ([]string, error) {
+			return d.probe(ctx, plan, r, true)
+		}, d.unload)
+	} else {
+		if !bridgeSocketFree(ctx, s.Socket) || alive(r.Service) || desktopPID() != 0 {
+			return errBusy
+		}
+		err = d.unload()
+	}
+	if err != nil {
 		return err
 	}
-	if reopen {
-		return openDesktop("", true, nil)
-	}
-	return nil
+	return os.Remove(a.path())
 }
+
 func DockStatus(home string) string {
 	d, err := newDock(home)
 	if err != nil || !d.owns() {
 		return ""
 	}
-	record, err := readRecord[progress](d.file("status.json"))
-	if err != nil || record.Boot != bootTime() || !alive(record.Job) {
+	r, err := readRecord[progress](d.file("status.json"))
+	if err != nil || r.Boot != bootTime() {
 		return "offline"
 	}
-	if record.Phase == "ready" {
-		if url, e := d.address(); e != nil || url != d.url || !alive(record.Service) {
-			return "offline"
-		}
-		if desktopPrivate(desktopPID(), record, DefaultSocket(home)) {
-			return "private"
-		}
+	if r.Phase == "conflict" {
+		return "conflict"
 	}
-	return record.Phase
+	if !alive(r.Job) || d.jobPID(label) != r.Job {
+		return "offline"
+	}
+	if r.Phase != "registered" {
+		if r.legacyReady() {
+			return "restart-required"
+		}
+		return r.Phase
+	}
+	if !d.bridgeActive() {
+		return "conflict"
+	}
+	if desktopPID() == 0 {
+		return "waiting-for-desktop"
+	}
+	cfg, err := (&Adapter{Home: home}).config()
+	if err != nil || cfg.Generation != r.Generation {
+		return "conflict"
+	}
+	p, ok := d.bridgePeer(cfg)
+	if !ok {
+		return "private"
+	}
+	path, e := filepath.EvalSymlinks(cfg.Socket)
+	if e != nil || !unixPeer(p.Relay, p.Server, path) {
+		return "offline"
+	}
+	return "ready"
 }
 
 func managedWorker(ctx context.Context, home string, s settings, idle bool) (path, active string, err error) {
@@ -407,20 +506,22 @@ func managedWorker(ctx context.Context, home string, s settings, idle bool) (pat
 	if e != nil || plan.Generation != s.Generation || plan.Socket != s.Socket {
 		return "", "", errConflict
 	}
-	record, _ := readRecord[progress](d.file("status.json"))
-	if record.Generation == s.Generation && record.Boot == bootTime() && alive(record.Job) {
+	// Lookup is also the preflight for CLI and component upgrades. Refuse
+	// stale ownership and unsupported downgrades before replacing any files,
+	// even if the previous login job is stopped.
+	record, e := d.upgradeProgress(s.Generation)
+	if e != nil {
+		return "", "", e
+	}
+	active = "offline"
+	if alive(record.Job) && d.jobPID(label) == record.Job {
 		active = record.Version
-		if active == "" {
-			return "", "", errConflict
-		}
-	} else {
-		active = "offline"
 	}
 	if idle && active != "offline" {
 		if DockStatus(home) != "ready" {
 			return "", "", errBusy
 		}
-		c, e := dial(ctx, s)
+		c, e := openManaged(ctx, home, s)
 		if e != nil {
 			return "", "", errBusy
 		}

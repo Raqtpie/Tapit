@@ -315,6 +315,9 @@ export class Client {
   get unreadKnown() { return this.ctx.catalog.unreadKnown }
   setForeground(value: boolean) { return this.ctx.connection.setForeground(value) }
   connect() { return this.ctx.connection.connect() }
+  get deviceAgents() { return this.online ? this.ctx.connection.deviceAgents : this.groups }
+  get usage() { return this.online ? this.ctx.connection.usage : undefined }
+  refreshDevices() { return this.ctx.connection.refreshDevices() }
   async refresh() {
     const retryWorkspace = this.worktree.retryAfterRefresh()
     await this.ctx.connection.refresh()

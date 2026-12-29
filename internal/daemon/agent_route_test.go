@@ -7,8 +7,13 @@ import (
 	"tapit/internal/agents"
 	repo "tapit/internal/storage/repository"
 	"tapit/protocol"
+	"tapit/protocol/device"
 	"tapit/protocol/session"
 )
+
+func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
+	return (&deviceRouter{adapters: adapters}).snapshot(ctx, protocol.Offer{})
+}
 
 func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostRequest, adapters agents.Registry) protocol.Payload {
 	return (&deviceRouter{adapters: adapters}).deviceReply(ctx, db, link, f)

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_platform import engine_parent, private_state, serve_endpoint
@@ -33,6 +34,7 @@ from session_query import SessionQuery
 from session_worktree import project_workspace, start_worktree
 from submissions import SUBMISSION_TTL, Submissions
 from telemetry import Observations, ReadCache, stream_sample
+from usage import read_usage
 
 os.umask(0o077)
 ROOT = Path(@@ROOT@@)
@@ -41,6 +43,7 @@ WRITE_ROOT = @@WRITE_ROOT@@
 NATIVE_STOP = @@NATIVE_STOP@@
 SOURCE = Path.home() / ".gemini/antigravity"
 SOCKET = ROOT / "bridge.sock"
+USAGE_SOURCE = str(uuid.uuid4())
 
 
 def private():
@@ -280,7 +283,7 @@ def telemetry(op, body, sid):
 
 
 def capabilities():
-    return _access().capabilities("@@VERSION@@", supports_annotations)
+    return dict(_access().capabilities("@@VERSION@@", supports_annotations), usage_source=USAGE_SOURCE)
 
 
 def read_turn(body, sid, turn, state, step, text):
@@ -325,6 +328,13 @@ def _dispatch(req, continued=None):
     body = req.get("body") or {}
     if op == "capabilities":
         return capabilities()
+    if op == "usage.read":
+        if body != {"usage_source": USAGE_SOURCE}:
+            return None
+        usage = read_usage(native)
+        if usage and private():
+            return dict(usage_source=USAGE_SOURCE, usage=usage)
+        return None
     if op == "list":
         return listing(body)
     if op == "session.workspace.read":

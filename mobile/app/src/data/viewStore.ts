@@ -67,7 +67,7 @@ function workspace(c: Client) {
     host: c.current, groups: c.groups, desktops: c.desktops, status: c.status,
     language: currentLang(), catalogVersion: c.catalogVersion, trail: c.current?.trail,
     roomKey: c.active?.key, phase: c.active?.phase, action: c.active?.action, seen: c.active?.seen,
-    notice: c.notice, issue: c.issue, latency: c.latency,
+    notice: c.notice, issue: c.issue, latency: c.latency, deviceAgents: c.deviceAgents, usage: c.usage,
   }
 }
 

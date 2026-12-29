@@ -1,4 +1,5 @@
-import { type Json, type Agent, type Reply, type Room, errorKey } from './session.ts'
+import { type Json, type DeviceSnapshot, type Reply, type Room, errorKey } from './session.ts'
+import { deviceUsage, type UsageRow } from './deviceUsage.ts'
 import type { Client, ClientRuntime } from './client.ts'
 
 const pollDelay = 100
@@ -26,6 +27,10 @@ export class Connection {
   private polling = false
   private pulseBusy = false
   private lastHello = 0
+  private helloRequest = 0
+  private usageExpiry?: ReturnType<typeof setTimeout>
+  deviceAgents: readonly { name: string; available: boolean }[] = []
+  usage?: readonly UsageRow[]
   lastList = 0
   private nextRetry = 0
   retries = 0
@@ -54,6 +59,8 @@ export class Connection {
     this.probing = false
     this.handle = ''
     this.client.latency = undefined
+    this.helloRequest = 0
+    this.setDeviceAgents([])
     this.client.status = 'offline'
     this.pulseBusy = false
     this.refreshing = false
@@ -203,7 +210,7 @@ export class Connection {
     this.ctx.issueKey = undefined
     this.client.emit()
     try {
-      let agents: Agent[], push: string[] | undefined
+      let agents: DeviceSnapshot['agents'], push: string[] | undefined
       if (kept) {
         const snap = await this.rpc('device.hello', { device_id: device, after: 0 })
         if (epoch !== this.generation) return
@@ -219,11 +226,12 @@ export class Connection {
         this.handle = String(res.handle)
         this.client.status = 'syncing'
         this.client.emit()
-        const snapshot = res.snapshot as { agents: Agent[]; push?: string[] }
+        const snapshot = res.snapshot as DeviceSnapshot
         agents = snapshot.agents
         push = snapshot.push
       }
       this.lastHello = Date.now()
+      this.setDeviceAgents(agents)
       const active = this.client.active
       // A brief picker visit shouldn't walk thousands of unchanged sessions.
       // Revalidate new drafts, changed capabilities and incomplete catalogs.
@@ -265,6 +273,40 @@ export class Connection {
       else this.down(e)
     }
   }
+  private setDeviceAgents(agents: DeviceSnapshot['agents']) {
+    // A configured but offline installation has no sessions. Its status
+    // must still replace the previous online row before a catalog walk.
+    this.deviceAgents = agents.filter(a => !a.available || a.capabilities.includes('session.list'))
+      .map(({ name, available }) => ({ name, available }))
+    this.setUsage(deviceUsage(agents))
+  }
+  // Expire individual windows at reset. A stalled heartbeat also ages out
+  // the entire observation without scheduling another network request.
+  private setUsage(rows: readonly UsageRow[], until = Date.now() + 30000) {
+    if (this.usageExpiry !== undefined) clearTimeout(this.usageExpiry)
+    this.usage = rows.length ? rows : undefined
+    if (!rows.length) return
+    const next = Math.min(until, ...rows.map(row => row.resetsAt || until))
+    this.usageExpiry = setTimeout(() => {
+      if (this.usage !== rows) return
+      const now = Date.now()
+      this.setUsage(now < until ? rows.filter(row => !row.resetsAt || row.resetsAt > now) : [], until)
+      this.client.emit()
+    }, Math.max(0, next - Date.now()))
+  }
+  private async hello() {
+    const epoch = this.generation, ticket = ++this.helloRequest
+    const res = await this.rpc('device.hello', { device_id: this.client.current!.device, after: 0 })
+    if (epoch !== this.generation || ticket !== this.helloRequest) return
+    const snapshot = res?.type === 'device.snapshot' ? res.body : undefined
+    this.setDeviceAgents(snapshot?.agents ?? [])
+    if (snapshot) {
+      this.lastHello = Date.now()
+      this.ctx.push.connected(snapshot.push)
+    }
+    this.client.emit()
+    return snapshot
+  }
   async refresh() {
     if (!this.client.online) {
       if (this.client.status === 'syncing' || this.client.status === 'connecting') return
@@ -276,11 +318,9 @@ export class Connection {
     const active = this.client.active, visit = active?.version
     this.refreshing = true
     try {
-      const res = await this.rpc('device.hello', { device_id: this.client.current!.device, after: 0 })
-      if (res?.type === 'device.snapshot') {
-        this.lastHello = Date.now()
-        this.ctx.push.connected(res.body.push)
-        if (!await this.ctx.catalog.load(res.body.agents)) return
+      const snapshot = await this.hello()
+      if (snapshot && epoch === this.generation) {
+        if (!await this.ctx.catalog.load(snapshot.agents)) return
         if (epoch === this.generation && active?.id && active === this.client.active &&
             active.version === visit && this.ctx.catalog.inScope(active)) await this.ctx.state.resync(active)
       }
@@ -288,7 +328,15 @@ export class Connection {
       if (epoch === this.generation) this.refreshing = false
     }
   }
-  private async pulse() {
+  refreshDevices() {
+    if (!this.client.online || this.client.active) return
+    // The initial handshake can finish while a provider is still loading.
+    // Let the first visit collect that result, then coalesce rapid visits.
+    const pending = !this.helloRequest && this.client.groups.some(g =>
+      g.capabilities.includes('agent.usage') && !this.usage?.some(row => row.agent === g.name))
+    if (pending || Date.now() - this.lastHello >= 3000) return this.pulse(true)
+  }
+  private async pulse(enteringDevices = false) {
     if (this.pulseBusy || !this.foreground || this.refreshing) return
     if (this.client.status === 'offline' && this.client.current && Date.now() >= this.nextRetry) {
       await this.connect(this.passive)
@@ -300,12 +348,10 @@ export class Connection {
     try {
       const now = Date.now()
       this.ctx.state.sweep(now)
-      if (now - this.lastHello > 11000) {
-        const snap = await this.rpc('device.hello', { device_id: this.client.current.device, after: 0 })
-        if (!snap || snap.type !== 'device.snapshot') return
-        this.lastHello = now
-        this.ctx.push.connected(snap.body.push)
-        const changed = this.ctx.catalog.changed(snap.body.agents)
+      if (enteringDevices || now - this.lastHello > 11000) {
+        const snapshot = await this.hello()
+        if (!snapshot || epoch !== this.generation || enteringDevices && this.client.active) return
+        const changed = this.ctx.catalog.changed(snapshot.agents)
         // A recovering CC draft can outlive the desktop process. Keep the
         // drawer's other projects current even when its capabilities don't change.
         const browsing = !this.client.active || (!this.client.active.id && this.client.active.agent === 'cc' && !this.ctx.catalog.isCLI(this.client.active) &&
@@ -313,9 +359,9 @@ export class Connection {
         const suspended = this.client.active?.id && !this.ctx.catalog.inScope(this.client.active) ? this.client.active : undefined
         const repair = this.ctx.catalog.group('codex')?.partial && (!this.client.active || !streaming(this.client.active))
         if (changed || suspended || repair || (browsing && now - this.lastList > 9000)) {
-          if (!await this.ctx.catalog.load(snap.body.agents)) return
+          if (!await this.ctx.catalog.load(snapshot.agents)) return
         } else void this.ctx.management.refreshProjects()
-        if (epoch !== this.generation) return
+        if (epoch !== this.generation || enteringDevices) return
         if (suspended && this.client.active === suspended && this.ctx.catalog.inScope(suspended)) await this.ctx.state.sync(suspended)
       }
       if (epoch !== this.generation) return

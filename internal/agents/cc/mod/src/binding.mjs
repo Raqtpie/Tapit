@@ -79,6 +79,38 @@ function localRecord(row) {
 function sidebarEntry(row,project) {
   return {id:row.sessionId,project,title:cfg.redact?'':String(row.title||'Claude Code').slice(0,90)}
 }
+// list_sessions uses startedBy, get_session uses parentSessionId.
+// nestedUnder is only a visual grouping and can point to another ancestor.
+function desktopParent(row) {
+  let parent
+  for(const id of [row?.startedBy,row?.parentSessionId,row?.sideChat?.parentSessionId]){
+    if(id==null)continue
+    if(typeof id!=='string'||!localID.test(id)||id===row.sessionId||parent&&parent!==id)return
+    parent=id
+  }
+  return parent
+}
+function attachedSide(row) {
+  return row?.detached!==true&&(row?.sideChat===true||
+    !!row?.sideChat&&typeof row.sideChat==='object'&&!Array.isArray(row.sideChat))
+}
+function sidebarRelations(current,rows,entries) {
+  const listed=new Map(),projects=new Map(entries.map(x=>[x.id,x.project]))
+  for(const row of rows){
+    const id=row?.sessionId
+    if(id!==current.sessionId&&localID.test(id))listed.set(id,listed.has(id)?null:row)
+  }
+  listed.set(current.sessionId,current)
+  const sideChats=[],childChats=[]
+  for(const [id,row] of listed){
+    if(!localRecord(row)||!projects.has(id)||row.detached!=null&&row.detached!==false)continue
+    const parent=desktopParent(row)
+    if(!parent||!localRecord(listed.get(parent))||projects.get(parent)!==projects.get(id))continue
+    if(attachedSide(row))sideChats.push({id,parent})
+    else if(row.sideChat==null||row.sideChat===false)childChats.push({id,parent})
+  }
+  return {sideChats,childChats}
+}
 function descriptor(row) {
   const record=localRecord(row)
   if(!record)return
@@ -218,7 +250,8 @@ async function catalog($) {
   const entries=discovery?await syncProjects($,discovery,rows):rows.map(descriptor).filter(x=>x&&x.id!==self.id)
   if(!Array.isArray(entries)||discovery&&!await bound($)||self!==sessionState.me)throw Error('Stale index')
   managementIndex(rows,entries,current)
-  return [self,...entries]
+  const index=[self,...entries]
+  return {rows:index,...sidebarRelations(current,rows,index)}
 }
 // Desktop can prewarm an engine in .claude/spares before it assigns a
 // project. Never register the spare directory. At the first main turn,
@@ -254,4 +287,4 @@ async function attachSpare($,ticket,wait=false) {
   }catch{return false}
 }
 
-export { attachSpare, bound, catalog, creationGrant, creationTool, descriptor, desktopAllowed, findProject, get, host, identify, localID, localRecord, same, sidebarEntry, spareRoot, startAllowed, syncProjects }
+export { attachedSide, attachSpare, bound, catalog, creationGrant, creationTool, descriptor, desktopAllowed, desktopParent, findProject, get, host, identify, localID, localRecord, same, sidebarEntry, spareRoot, startAllowed, syncProjects }
