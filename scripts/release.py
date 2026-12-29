@@ -3,11 +3,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 
 APP = Path("mobile/app")
 DIST = Path("dist")
@@ -44,13 +47,17 @@ def release_notes(tag):
     return f"## 中文\n\n{chinese.strip()}\n\n## English\n\n{english.strip()}"
 
 
+def tagged_head(tag):
+    head = output("git", "rev-parse", "HEAD")
+    require(gh("api", f"repos/{{owner}}/{{repo}}/commits/refs/tags/{tag}", "--jq", ".sha") == head,
+            "The remote tag does not point to this build")
+    return head
+
+
 def check_tag(tag):
     require(os.environ.get("GITHUB_EVENT_NAME") == "push" and
             os.environ.get("GITHUB_REF") == f"refs/tags/{tag}", "Only the matching tag push can publish")
-    head = output("git", "rev-parse", "HEAD")
-    require(gh("api", f"repos/{{owner}}/{{repo}}/commits/{tag}", "--jq", ".sha") == head,
-            "The remote tag does not point to this build")
-    return head
+    return tagged_head(tag)
 
 
 def prepare(tag, app):
@@ -64,7 +71,7 @@ def prepare(tag, app):
     require(app["android"]["package"] == "io.github.raqtpie.tapit", "Unexpected Android application ID")
     cert = re.findall(r"^[a-f0-9]{64}$", Path("SECURITY.md").read_text(), re.MULTILINE)
     require(len(cert) == 1, "Missing or ambiguous signing certificate fingerprint")
-    if os.environ["GITHUB_EVENT_NAME"] == "push":
+    if os.environ.get("GITHUB_EVENT_NAME") == "push":
         check_tag(tag)
         subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], check=True)
         release_notes(tag)
@@ -79,12 +86,16 @@ def prepare(tag, app):
 
 def artifacts(version, signed):
     apk = f"tapit-{version}-android-arm64" + (".apk" if signed else "-unsigned.apk")
-    return [apk, f"tapit-{version}-darwin-arm64.tar.gz",
+    return [apk,
             *[f"tapit-server-{version}-{platform}" for platform in ("darwin-arm64", "linux-amd64", "linux-arm64")]]
 
 
 def checksum(name):
     return hashlib.sha256((DIST / name).read_bytes()).hexdigest()
+
+
+def manifest(names):
+    return "".join(f"{checksum(n)}  {n}\n" for n in names)
 
 
 def bundle(version, signed):
@@ -98,42 +109,139 @@ def bundle(version, signed):
         require(path.is_file() and not path.is_symlink() and path.stat().st_size, f"Invalid {source}")
         shutil.copyfile(path, DIST / name)
     subprocess.run([sys.executable, APP / "tool/check-android-release.py", DIST / names[0]], check=True)
-    (DIST / "SHA256SUMS").write_text("".join(f"{checksum(n)}  {n}\n" for n in names))
+    (DIST / "SHA256SUMS").write_text(manifest(names))
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=DIST, check=True)
+
+
+def mac_name(tag):
+    return f"tapit-{tag[1:]}-darwin-arm64.tar.gz"
+
+
+def verify_mac(path, tag):
+    """Read the expected CLI and its checksums without unpacking or executing the upload."""
+    prefix = mac_name(tag)[:-len(".tar.gz")] + "/"
+    expected = {"tapit", "LICENSE", "README.md", "README.zh-CN.md", "SHA256SUMS"}
+    files = {}
+    with tarfile.open(path, "r|gz") as archive:
+        for item in archive:
+            if item.isdir() and item.name.rstrip("/") == prefix[:-1]:
+                continue
+            name = item.name[len(prefix):]
+            require(item.isfile() and item.name.startswith(prefix) and name in expected and
+                    name not in files and 0 < item.size <= 100_000_000, "Unexpected Mac archive entry")
+            files[name] = archive.extractfile(item).read()
+            if name == "tapit":
+                require(item.mode & 0o111 and files[name][:8] == bytes.fromhex("cffaedfe0c000001"),
+                        "Expected an executable Apple silicon CLI")
+    require(files.keys() == expected, "Incomplete Mac archive")
+    sums = files.pop("SHA256SUMS").decode().splitlines()
+    require(sorted(sums) == sorted(f"{hashlib.sha256(data).hexdigest()}  {name}"
+                                   for name, data in files.items()), "Mac archive checksum mismatch")
+
+
+RELEASES = "repos/{owner}/{repo}/releases"
+
+
+def read_draft(tag, head):
+    rid = gh("api", RELEASES, "--paginate", "--jq", f'.[] | select(.tag_name == "{tag}") | .id')
+    if not rid:
+        return None
+    require(rid.isdigit(), "Multiple releases for this tag")
+    data = json.loads(gh("api", f"{RELEASES}/{rid}"))
+    require(data["draft"] and data["target_commitish"] == head and data["name"] == f"Tapit {tag}"
+            and (data["body"] or "").strip() == release_notes(tag),
+            "Refusing to change a published or unrelated release")
+    return data
+
+
+def upload_mac(tag, head, path):
+    require(tagged_head(tag) == head, "The tagged commit changed during the build")
+    draft = read_draft(tag, head)
+    if not draft:
+        with tempfile.TemporaryDirectory() as folder:
+            notes = Path(folder) / "notes.md"
+            notes.write_text(release_notes(tag), encoding="utf-8")
+            gh("release", "create", tag, "--verify-tag", "--target", head, "--draft",
+               "--title", f"Tapit {tag}", "--notes-file", str(notes))
+        draft = read_draft(tag, head)
+    require(draft, "Release draft was not created")
+    require(not any(a["name"] == path.name for a in draft["assets"]), "The draft already has a Mac CLI")
+    digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    gh("release", "upload", tag, str(path))
+    updated = read_draft(tag, head)
+    require(updated and updated["id"] == draft["id"] and any(
+        a["name"] == path.name and a["state"] == "uploaded" and a["digest"] == digest
+        for a in updated["assets"]), "Mac upload checksum mismatch")
+
+
+def mac(tag, app, upload):
+    require(platform.system() == "Darwin" and platform.machine() == "arm64", "Run on an Apple silicon Mac")
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], check=True)
+    prepare(tag, app)
+    head = tagged_head(tag) if upload else output("git", "rev-parse", "HEAD")
+    if upload:
+        release_notes(tag)
+    # Isolate the build from untracked files and local signing configuration.
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        source = root / "source.tar"
+        subprocess.run(["git", "archive", "-o", source, head], check=True)
+        subprocess.run(["tar", "-xf", source], cwd=root, check=True)
+        tests = sorted(root.glob("internal/agents/cc/mod/*.test.mjs"))
+        require(tests, "Missing desktop agent tests")
+        subprocess.run(["node", "--test", *tests], cwd=root, check=True)
+        subprocess.run(["make", "check", "GOFLAGS=-mod=readonly -p=2"], cwd=root, check=True)
+        subprocess.run(["make", "package"], cwd=root, check=True)
+        subprocess.run(["./scripts/smoke.sh"], cwd=root, check=True)
+        path = root / "dist" / mac_name(tag)
+        verify_mac(path, tag)
+        DIST.mkdir(exist_ok=True)
+        for name in (path.name, path.name + ".sha256"):
+            shutil.copyfile(path.parent / name, DIST / name)
+        print(f"Verified {DIST / path.name} at {head}")
+        if upload:
+            upload_mac(tag, head, path)
+
+
+def fetch_mac(tag, head):
+    name = mac_name(tag)
+    for attempt in range(21):
+        draft = read_draft(tag, head)
+        assets = [a for a in draft["assets"] if a["name"] == name and a["state"] == "uploaded"] if draft else []
+        if assets:
+            break
+        if attempt == 20:
+            raise SystemExit("Missing Mac CLI. Run python3 scripts/release.py mac --upload on the tagged "
+                             "Mac checkout, then re-run the publish job.")
+        print("Waiting for the verified Mac CLI in the release draft...", flush=True)
+        time.sleep(15)
+    require(len(assets) == 1 and 0 < assets[0]["size"] <= 64_000_000, "Unexpected Mac asset")
+    asset = assets[0]
+    target = DIST / name
+    with target.open("xb") as file:
+        subprocess.run(["gh", "api", f"{RELEASES}/assets/{asset['id']}", "-H",
+                        "Accept: application/octet-stream"], stdout=file, check=True)
+    require("sha256:" + checksum(name) == asset["digest"], "Mac download checksum mismatch")
+    verify_mac(target, tag)
+    return draft
 
 
 def publish(tag):
     head = check_tag(tag)
-    notes = release_notes(tag)
-    names = [*artifacts(tag[1:], True), "SHA256SUMS"]
-    require({p.name for p in DIST.iterdir()} == set(names), "Unexpected release files")
+    names = artifacts(tag[1:], True)
+    require({p.name for p in DIST.iterdir()} == {*names, "SHA256SUMS"}, "Unexpected release files")
+    require((DIST / "SHA256SUMS").read_text() == manifest(names), "Cloud artifact checksum mismatch")
+    draft = fetch_mac(tag, head)
+    names.insert(1, mac_name(tag))
+    (DIST / "SHA256SUMS").write_text(manifest(names))
+    names.append("SHA256SUMS")
     digests = {name: "sha256:" + checksum(name) for name in names}
-    releases = "repos/{owner}/{repo}/releases"
-
-    def read_draft():
-        rid = gh("api", releases, "--paginate", "--jq", f'.[] | select(.tag_name == "{tag}") | .id')
-        if not rid:
-            return None
-        require(rid.isdigit(), "Multiple releases for this tag")
-        data = json.loads(gh("api", f"{releases}/{rid}"))
-        require(data["draft"] and data["target_commitish"] == head and data["name"] == f"Tapit {tag}"
-                and data["body"].strip() == notes, "Refusing to change a published or unrelated release")
-        return data
-
-    draft = read_draft()
-    if not draft:
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "notes.md"
-            file.write_text(notes, encoding="utf-8")
-            gh("release", "create", tag, "--verify-tag", "--target", head, "--draft",
-               "--title", f"Tapit {tag}", "--notes-file", str(file))
-        draft = read_draft()
-    require(draft, "Release draft was not created")
-    existing = {a["name"] for a in draft["assets"]}
+    existing = {a["name"]: a["digest"] for a in draft["assets"]}
+    require(existing.items() <= digests.items(), "Unexpected or mismatched draft files")
     for name in names:
         if name not in existing:
             gh("release", "upload", tag, str(DIST / name))
-    updated = read_draft()
+    updated = read_draft(tag, head)
     require(updated and updated["id"] == draft["id"], "Release draft changed")
     remote = {a["name"]: a["digest"] for a in updated["assets"] if a["state"] == "uploaded"}
     require(remote == digests and len(updated["assets"]) == len(names), "Release asset checksum mismatch")
@@ -149,7 +257,9 @@ if __name__ == "__main__":
         prepare(tag, app)
     elif sys.argv[1:] == ["bundle"]:
         bundle(app["version"], os.environ["GITHUB_EVENT_NAME"] == "push")
+    elif sys.argv[1:] in (["mac"], ["mac", "--upload"]):
+        mac(tag, app, "--upload" in sys.argv)
     elif sys.argv[1:] == ["publish"]:
         publish(tag)
     else:
-        raise SystemExit("Expected prepare, bundle or publish")
+        raise SystemExit("Expected prepare, bundle, mac [--upload] or publish")
