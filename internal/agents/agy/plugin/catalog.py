@@ -7,7 +7,7 @@ import time
 import sqlite3
 from pathlib import Path
 from agy_wire import (visible as planner_text, MAX_SIZE, INPUT_PAGE_LIMIT, INPUT_STEP_LIMIT,
-                      input_images)
+                      input_images, viewed_images)
 from collections import Counter
 from functools import lru_cache
 from link_platform import open_snapshot
@@ -252,24 +252,72 @@ def _weight(item):
             + sum(item["text"].count(k)*3 for k in "\u2028\u2029"))
 
 
-def _visible_page(stream, size, before, limit, images=False):
-    items = []
-    budget = 100000
-    more = False
+def _activity_rows(stream, size, before, process):
+    # Scan backwards as before. Generic results follow their planner in call
+    # order. Keep only indices and timestamps until the call is confirmed.
+    pending = {}
     for line in _lines_backwards(stream, size):
-        # Tool output is often much larger than the visible transcript.
-        # Escaped discriminator strings are still decoded normally.
-        if b"USER_INPUT" not in line and b"PLANNER_RESPONSE" not in line and b"\\u" not in line:
+        visible = b"USER_INPUT" in line or b"PLANNER_RESPONSE" in line or b"\\u" in line
+        if not visible and not (process and any(x in line for x in (b"GENERIC", b"VIEW_FILE", b"CAPTURE_BROWSER_SCREENSHOT"))):
             continue
         try:
             row = json.loads(line)
-            if not isinstance(row, dict):
+        except (ValueError, RecursionError, OverflowError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        idx, kind = row.get("step_index"), row.get("type")
+        if type(idx) is not int or not 0 <= idx < 1 << 53 or before and idx >= before:
+            continue
+        if process and kind in ("GENERIC", "VIEW_FILE", "CAPTURE_BROWSER_SCREENSHOT"):
+            if row.get("error") or row.get("status") not in ("DONE", "CORTEX_STEP_STATUS_DONE"):
                 continue
-            idx = row.get("step_index")
-            if (type(idx) is not int or before and idx >= before
-                    or items and idx >= items[-1]["step"]):
+            if kind == "GENERIC":
+                pending[idx] = row.get("created_at")
+                if len(pending) > 512:
+                    pending.pop(next(iter(pending)))
+            else:
+                yield row, 8 if kind == "VIEW_FILE" else 63
+            continue
+        if kind == "PLANNER_RESPONSE" and pending:
+            calls = row.get("tool_calls")
+            if isinstance(calls, list) and len(calls) <= 512:
+                for offset in reversed(range(len(calls))):
+                    call, step = calls[offset], idx + offset + 1
+                    if (step in pending and isinstance(call, dict) and call.get("name") in
+                            ("view_file", "read_file", "view_image", "capture_browser_screenshot", "browser_screenshot", "screenshot", "webview_browser")):
+                        yield {"step_index": step, "created_at": pending[step]}, 132
+            pending.clear()
+        if kind == "USER_INPUT":
+            pending.clear()
+        yield row, None
+
+
+def _visible_page(stream, size, before, limit, images=False, process=False):
+    items = []
+    budget = 100000
+    more = False
+    candidates = 0
+    for row, view in _activity_rows(stream, size, before, process):
+        try:
+            idx = row["step_index"]
+            if items and idx >= items[-1]["step"]:
                 continue
-            item = entry(row, images)
+            if view:
+                item = dict(step=idx, role="assistant", text="", truncated=False, _view=view, intermediate=True)
+                sent = sent_at_ms(row.get("created_at"))
+                if sent is not None:
+                    item["sent_at_ms"] = sent
+                    stamp = row.get("created_at")
+                    if (isinstance(stamp, str) and "." not in stamp or
+                            type(stamp) is int and stamp < MAX_MS // 1000):
+                        item["_seconds"] = True
+            else:
+                item = entry(row, images)
+                if process and item and item["role"] == "assistant" and not row.get("error"):
+                    calls = row.get("tool_calls")
+                    item["process"] = {"kind": "note" if isinstance(calls, list) and calls else "answer",
+                                       "after": "s" + str(idx)}
         except (ValueError, RecursionError, OverflowError):
             # Includes an unfinished tail and malformed unrelated tool
             # records. Never let one damaged step discard the other turns.
@@ -277,10 +325,14 @@ def _visible_page(stream, size, before, limit, images=False):
         if not item:
             continue
         weight = _weight(item)
-        if len(items) == limit or weight > budget:
+        # Do not let ordinary file reads consume the visible message limit.
+        # Bound speculative indices independently until their media is verified.
+        if len(items) - candidates == limit or candidates >= 128 or weight > budget:
             more = True
             break
         items.append(item)
+        if view:
+            candidates += 1
         budget -= weight
     return tuple(reversed(items)), more
 
@@ -292,12 +344,12 @@ def _stamp(st):
 
 
 @lru_cache(maxsize=16)
-def _history_snapshot(path, stamp, before, limit, images=False):
+def _history_snapshot(path, stamp, before, limit, images=False, process=False):
     # Cache only whitelisted, wire-bounded entries, never raw JSONL lines.
     with open_snapshot(path) as stream:
         if _stamp(os.fstat(stream.fileno()))[:2] != stamp[:2]:
             raise _Changed()
-        return _visible_page(stream, stamp[2], before, limit, images)
+        return _visible_page(stream, stamp[2], before, limit, images, process)
 
 
 _GAP = re.compile(r"\n<truncated ([1-9][0-9]{0,7}) bytes>\n")
@@ -348,7 +400,7 @@ _no_images = ReadCache()
 
 def _page_images(items, source, sid, database, generation):
     targets = {entry["step"]: entry for entry in items
-               if entry["role"] == "user" and not entry.pop("_skip_images", False)}
+               if "_view" in entry or entry["role"] == "user" and not entry.pop("_skip_images", False)}
     if not targets or not database or not sid or Path(sid).name != sid:
         return {}
     path = source/"conversations"/(sid+".db")
@@ -363,12 +415,12 @@ def _page_images(items, source, sid, database, generation):
             # Older indexes may store the step metadata only in the payload.
             meta = "metadata" if any(r[1] == "metadata" for r in conn.execute("PRAGMA table_info(steps)")) else "NULL"
             marks = ",".join("?" for _ in targets)
-            rows = conn.execute(f"""SELECT idx, length(step_payload) FROM steps
-                WHERE idx IN ({marks}) GROUP BY idx HAVING count(*)=1 AND step_type=14
+            rows = conn.execute(f"""SELECT idx, length(step_payload), step_type FROM steps
+                WHERE idx IN ({marks}) GROUP BY idx HAVING count(*)=1 AND step_type IN (14,8,63,132)
                 AND status=3 AND typeof(step_payload)='blob' AND length(step_payload) BETWEEN 1 AND ?
                 AND coalesce(length({meta}),0)<=65536 ORDER BY idx DESC""", (*targets, INPUT_STEP_LIMIT))
-            for idx, size in rows:
-                if type(idx) is not int or idx not in targets or size > scan:
+            for idx, size, kind in rows:
+                if type(idx) is not int or idx not in targets or size > scan or kind != targets[idx].get("_view", 14):
                     continue
                 scan -= size
                 # Most steps are text-only. Do not copy their private context
@@ -378,7 +430,7 @@ def _page_images(items, source, sid, database, generation):
                 if not row:
                     continue
                 try:
-                    previews = input_images(*row, targets[idx], remaining)
+                    previews = (input_images if kind == 14 else viewed_images)(*row, targets[idx], remaining)
                 except (ValueError, TypeError, OverflowError):
                     continue
                 if previews:
@@ -394,7 +446,7 @@ def _page_images(items, source, sid, database, generation):
             return {}
         # Only cache the absence of images, keyed to the transcript, database
         # and WAL. Never retain attachment data in the history cache.
-        key = (path, generation, tuple(targets))
+        key = (path, generation, tuple((idx, e.get("_view")) for idx, e in targets.items()))
         result = _no_images.read((path,), key, fetch, lambda result: not result)
         if result and (path.resolve() != path or _stamp(path.lstat())[:2] != before[:2]):
             return {}
@@ -403,7 +455,7 @@ def _page_images(items, source, sid, database, generation):
         return {}
 
 
-def history(source, sid, before=0, limit=20, database=None, images=None):
+def history(source, sid, before=0, limit=20, database=None, images=None, process=False):
     if type(before) is not int or before<0 or type(limit) is not int or not 1<=limit<=50:
         raise ValueError()
     for attempt in range(3):
@@ -414,7 +466,7 @@ def history(source, sid, before=0, limit=20, database=None, images=None):
                     raise _Changed()
                 return dict(session_id=sid,entries=[],more=False)
             stamp = _stamp(path.lstat())
-            items, more = _history_snapshot(path, stamp, before, limit, images is not None)
+            items, more = _history_snapshot(path, stamp, before, limit, images is not None, process and images is not None)
             # Never cache the database expansion with the log: a busy database
             # may become available without a change to the transcript file.
             restored = _restored(items, source, sid, database)
@@ -438,7 +490,11 @@ def history(source, sid, before=0, limit=20, database=None, images=None):
             if images is not None:
                 for item in entries:
                     previews = media.get(item["step"], ())
-                    if previews and not any(previews) and not item["text"]:
+                    item.pop("_seconds", None)
+                    if item.pop("_view", None):
+                        if previews:
+                            item["process"] = {"kind":"view", "viewed":len(previews), "after":"s"+str(item["step"])}
+                    elif previews and not any(previews) and not item["text"]:
                         item["text"] = "[Image]"
                     images.extend((item["step"], data) for data in previews if data)
                 visible = [e for e in entries if e["text"] or e["step"] in media]
@@ -449,13 +505,17 @@ def history(source, sid, before=0, limit=20, database=None, images=None):
                     earlier = entries[0]["step"]
                     if limit == 50:
                         return history(source, sid, earlier, limit, database)
-                    page = history(source, sid, earlier, 50, database, images)
+                    page = history(source, sid, earlier, 50, database, images, process)
                     if len(page["entries"]) > limit:
                         page["entries"] = page["entries"][-limit:]
                         page["more"] = True
                         first = page["entries"][0]["step"]
                         images[:] = [(step, data) for step, data in images if step >= first]
                     return page
+                if len(visible) > limit:
+                    visible = visible[-limit:]
+                    more = True
+                    images[:] = [(step, data) for step, data in images if step >= visible[0]["step"]]
                 entries = visible
             return dict(session_id=sid,entries=entries,more=more)
         except (FileNotFoundError, _Changed):

@@ -43,7 +43,7 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 55 || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
+	if len(caps) != 58 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
 		t.Fatalf("host mapping lost capabilities: %d", len(caps))
 	}
 	peer := Offer{Controls: Group{Version: 4, Features: []string{"session.read", "experimental", "session.list"}},
@@ -412,5 +412,55 @@ func TestKeepaliveIsDeviceScoped(t *testing.T) {
 			t.Fatal("wrong device capability", snap)
 		}
 		roundTrip(t, snap)
+	}
+}
+
+func TestRenameRequiresDedicatedCapabilityAndConfirmedTitle(t *testing.T) {
+	request := session.Manage{SessionID: "chat", Project: "project", Action: "rename", Title: "新的名称 ✨", Confirmed: true}
+	active := HostOffer([]string{"agent.route", "session.list", "session.rename"})
+	for _, o := range []Offer{HostOffer([]string{"session.rename"}), HostOffer([]string{"agent.route", "session.archive", "session.delete"})} {
+		if _, ok := HostRequest(request, o); ok {
+			t.Fatal("unnegotiated rename")
+		}
+		page := session.Snapshot{Agent: "cc", Sessions: []session.Info{{ID: "chat", CanRename: true}}}
+		if projectSessionActions(&page, o).Sessions[0].CanRename || !page.Sessions[0].CanRename {
+			t.Fatal("leaked capability")
+		}
+	}
+	if _, ok := HostRequest(request, active); !ok {
+		t.Fatal("missing rename")
+	}
+	for _, title := range []string{"", "   ", "x\ny", strings.Repeat("字", 257)} {
+		bad := request
+		bad.Title = title
+		if bad.Valid() {
+			t.Fatal("accepted invalid title")
+		}
+	}
+	for _, action := range []string{"delete", "archive"} {
+		bad := request
+		bad.Action = action
+		if bad.Valid() {
+			t.Fatal("rename payload used on a different action")
+		}
+	}
+}
+
+func TestHistoryReplyProjectionPerConnection(t *testing.T) {
+	page := session.Page{SessionID: "chat", Entries: []session.Entry{{Step: 2, Role: "user", Text: "Which?\nB", Replies: []session.QuestionReply{{Question: "Which?", Answer: "B"}}}}}
+	for _, caps := range [][]string{{"session.history"}, {"session.history", "session.replies"}} {
+		o := HostOffer(caps)
+		h, ok := HostRequest(SessionHistory{SessionID: "chat"}, o)
+		if !ok || h.(*session.History).IncludeReplies != (len(caps) == 2) {
+			t.Fatal("negotiation")
+		}
+		v, ok := HostReply(h, &page, o)
+		if !ok {
+			t.Fatal("missing page")
+		}
+		e := v.(*session.Page).Entries[0]
+		if len(e.Replies) != len(caps)-1 || e.Text != page.Entries[0].Text || len(page.Entries[0].Replies) != 1 {
+			t.Fatal("cross-client reply projection")
+		}
 	}
 }

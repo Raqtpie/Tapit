@@ -16,12 +16,12 @@ import (
 
 func (b *bridge) Close() error { return nil } // The daemon owns the shared listener.
 func (b *bridge) Capabilities() []string {
-	caps := []string{"session.list", "session.history", "session.read", "session.stop", "session.continue", "message.send", "message.model", "message.effort", "permission.read", "question.answer", "model.read"}
+	caps := []string{"session.list", "session.history", "session.process", "session.read", "session.stop", "session.continue", "message.send", "message.model", "message.effort", "permission.read", "question.answer", "model.read"}
 	caps = append(caps, "session.step", "session.context", "session.changes")
 	if checkDesktopHost() == nil {
 		caps = append(caps, "session.task")
 	}
-	var modelWrite, startOptions, stopAll, steer, startMode, archive, remove bool
+	var modelWrite, startOptions, stopAll, steer, startMode, archive, remove, rename bool
 	b.mu.Lock()
 	for id, e := range b.engines {
 		if b.live(id) == nil {
@@ -29,13 +29,14 @@ func (b *bridge) Capabilities() []string {
 		}
 		modelWrite = modelWrite || e.writableModel()
 		startMode = startMode || e.job == nil && b.offersStartMode(e, "", "")
-		if !archive || !remove {
+		if !archive || !remove || !rename {
 			for target, offer := range e.management {
 				if b.canManage(id, e, target, offer.Project, nil) {
 					archive = archive || offer.Archive
 					remove = remove || offer.Delete
+					rename = rename || offer.Rename
 				}
-				if archive && remove {
+				if archive && remove && rename {
 					break
 				}
 			}
@@ -50,6 +51,9 @@ func (b *bridge) Capabilities() []string {
 	}
 	if archive {
 		caps = append(caps, "session.archive")
+	}
+	if rename {
+		caps = append(caps, "session.rename")
 	}
 	if remove {
 		caps = append(caps, "session.delete")
@@ -168,7 +172,7 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		// Do not launch Desktop, load a transcript or trust cached index
 		// status when the engine is no longer sending heartbeats.
 		v.Activity = ""
-		v.CanArchive, v.CanDelete = b.managementChoices(id, v.Project)
+		v.CanArchive, v.CanDelete, v.CanRename = b.managementChoices(id, v.Project)
 		if q.IncludeActivity {
 			v.Activity = engineActivity(b.live(id))
 		}

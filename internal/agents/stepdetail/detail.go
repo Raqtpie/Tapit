@@ -48,8 +48,12 @@ func sanitizeDetail(s protocol.TurnStep) protocol.TurnStep {
 	switch s.Tool {
 	case "command":
 		if s.Command != "" {
-			s.Command = display.Command(s.Command)
+			raw := s.Command
+			s.Command = display.Command(raw)
 			if s.Command == "" {
+				if s.Summary == "" {
+					s.Summary = SetupAction(raw)
+				}
 				return clearDetail(s)
 			}
 		}

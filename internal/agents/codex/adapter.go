@@ -391,7 +391,7 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 }
 func (c *client) Close() error { return nil }
 func (c *client) Capabilities() []string {
-	caps := []string{"session.list", "session.history", "session.read", "message.send", "message.steer", "message.model", "message.effort", "session.stop", "session.continue"}
+	caps := []string{"session.list", "session.history", "session.process", "session.replies", "session.read", "message.send", "message.steer", "message.model", "message.effort", "session.stop", "session.continue"}
 	caps = append(caps, "session.step", "session.context", "session.changes")
 	caps = append(caps, "permission.read", "question.answer", "model.read", "model.set", "model.fast")
 	if c.cfg.PermissionSwitch {
@@ -407,7 +407,7 @@ func (c *client) Capabilities() []string {
 		}
 	}
 	if c.management {
-		caps = append(caps, "session.archive", "session.delete")
+		caps = append(caps, "session.archive", "session.delete", "session.rename")
 	}
 	if c.cfg.NetworkApprovals {
 		caps = append(caps, "approval.network")

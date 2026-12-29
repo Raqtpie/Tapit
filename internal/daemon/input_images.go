@@ -147,25 +147,35 @@ func (t *fileTable) registerOutputs(agent, sid string, e *session.Entry, extra, 
 		default:
 			continue
 		}
-		hash := sha256.New()
-		hash.Write([]byte(scheme))
-		hash.Write(b)
-		key := imageKey{agent, sid, [sha256.Size]byte(hash.Sum(nil))}
-		id := t.images[key]
-		if prior := t.byID[id]; prior != nil {
-			t.order = slices.DeleteFunc(t.order, func(k string) bool { return k == id })
-			t.order = append(t.order, id)
-		} else {
-			t.imageIndex++
-			id = uuid.NewString()
-			name := fmt.Sprintf("%s-%d.%s", prefix, t.imageIndex, ext)
-			img := &historyImage{key: key, name: name, data: bytes.Clone(b)}
-			t.store(id, &fileReference{agent: agent, session: sid, image: img})
-		}
+		ref := t.inlineOutput(agent, sid, scheme, prefix, ext, b, b)
 		*extra -= 128
 		*left -= len(b)
-		e.Files = append(e.Files, session.Reference{ID: id, URI: scheme + t.byID[id].image.name})
+		e.Files = append(e.Files, ref)
 	}
+}
+
+// For thumbnails the key includes the source bytes so repeated history
+// reads reuse the reduced image without another decode.
+func (t *fileTable) inlineOutput(agent, sid, scheme, prefix, ext string, source, b []byte) session.Reference {
+	hash := sha256.New()
+	hash.Write([]byte(scheme))
+	hash.Write(source)
+	key := imageKey{agent, sid, [sha256.Size]byte(hash.Sum(nil))}
+	id := t.images[key]
+	if prior := t.byID[id]; prior != nil {
+		t.order = slices.DeleteFunc(t.order, func(k string) bool { return k == id })
+		t.order = append(t.order, id)
+	} else {
+		if len(b) == 0 {
+			return session.Reference{}
+		}
+		t.imageIndex++
+		id = uuid.NewString()
+		name := fmt.Sprintf("%s-%d.%s", prefix, t.imageIndex, ext)
+		img := &historyImage{key: key, name: name, data: bytes.Clone(b)}
+		t.store(id, &fileReference{agent: agent, session: sid, image: img})
+	}
+	return session.Reference{ID: id, URI: scheme + t.byID[id].image.name}
 }
 
 func (ref *fileReference) readInline(q session.FileRead) (session.FileBlock, bool) {

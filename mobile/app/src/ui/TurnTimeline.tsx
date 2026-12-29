@@ -1,14 +1,26 @@
 import { memo, useCallback, useEffect, useState } from 'react'
-import { AccessibilityInfo, ActivityIndicator, Animated, StyleSheet, Text, View } from 'react-native'
+import { AccessibilityInfo, ActivityIndicator, Animated, FlatList, StyleSheet, Text, View } from 'react-native'
 import { Syntax } from './CodeSpans'
 import { fileLanguage } from '../data/syntax'
 import type { TurnStep } from '../data/telemetry'
+import type { Entry } from '../data/session'
 import { useCopy } from '../i18n'
 import { Dot, Icon, Press, u, usePalette } from './design'
-import { activeStep, presentStep, timelineTitle, visibleSteps } from './timelinePresentation'
+import { activeStep, presentStep, timelineSummary, visibleSteps, type TimelinePhase } from './timelinePresentation'
 
+import type { Client, Room } from '../data/client'
+import type { FileTarget } from '../data/replyFiles'
+import { AssistantMarkdown } from './AssistantMarkdown'
+import { UploadedImage } from './Attachments'
+import { activityRows, viewFiles, type ActivityRow, type ViewFile } from './turnActivity'
+
+export type ActivityContext = {
+  c: Client; r: Room; choices: Map<string, boolean>
+  entries?: Entry[]; current: boolean
+  open: (file: FileTarget) => void; exclude: () => void
+}
 type Steps = { steps?: readonly TurnStep[] }
-type Props = Steps & { completion?: string; running: boolean; onInspect?: () => void }
+type Props = Steps & { activity?: ActivityContext; phase?: TimelinePhase; reply?: Entry; onInspect?: () => void }
 type StepProps = TurnStep & { expanded: boolean; toggle: (id: string, open: boolean) => void }
 
 function StepIcon({ step, color }: { step: TurnStep; color: string }) {
@@ -106,12 +118,99 @@ const StepRow = memo(function StepRow({ expanded, toggle, ...step }: StepProps) 
   )
 })
 
-function Timeline({ steps, completion, running, onInspect }: Props & { steps: readonly TurnStep[] }) {
+function Viewed({ activity, files, count }: { activity: ActivityContext; files: ViewFile[]; count: number }) {
+  const p = usePalette()
+  const t = useCopy()
+  const originals = files.map(f => f.original)
+  const missing = Math.max(0, count - files.length)
+  return <View style={{ gap: 7 }}>
+    <View style={[u.line, { gap: 7 }]}>
+      <Icon icon="image" size={14} color={p.muted} />
+      <Text style={[styles.label, { color: p.muted }]}>{t('timeline.viewed', { count })}</Text>
+      {!!missing && <Text style={[styles.label, { color: p.muted, flexShrink: 1 }]}>{t('timeline.missingImages', { count: missing })}</Text>}
+    </View>
+    {!!files.length && <FlatList
+      horizontal data={files} initialNumToRender={5} windowSize={3} maxToRenderPerBatch={5}
+      showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}
+      keyExtractor={(file, i) => file.original.id + '-' + i}
+      renderItem={({item, index}) => {
+        const label = t('timeline.openImage', { index: index + 1, count: files.length })
+        const open = () => activity.open({ uri: item.original.uri, ref: item.original, gallery: originals, index })
+        return item.preview
+          ? <UploadedImage c={activity.c} r={activity.r} {...item.preview} thumbnail={label} open={open} />
+          : <Press compact label={label} onPress={open} style={{ ...u.center, width: 66, height: 94, borderRadius: 9, backgroundColor: p.inset }}>
+              <Icon icon="image" size={20} color={p.muted} />
+            </Press>
+      }}
+    />}
+  </View>
+}
+
+export function ActivityImages({activity,entry}:{activity: ActivityContext;entry: Entry}) {
+  return <Viewed activity={activity} files={viewFiles(entry)} count={entry.process?.viewed ?? 0} />
+}
+
+function BriefStep({ row, expanded, toggle }: {
+  row: Extract<ActivityRow, {type: 'summary'}>; expanded: boolean; toggle: StepProps['toggle']
+}) {
+  const p = usePalette()
+  const t = useCopy()
+  const {step, count, actions} = row
+  const {label, duration} = presentStep(step, t)
+  const command = step.tool === 'command'
+  const named = command && (actions.size > 1 || !actions.has(''))
+  const expandable = named && count > 1
+  const title = count === 1 ? label : command
+    ? t('timeline.commands', { count }) : t('timeline.repeated', { action: label, count })
+  const text = command ? title + ' · ' + t(named ? 'timeline.brief' : 'timeline.unsynced') : title
+  const content = <>
+    <StepIcon step={step} color={p.muted} />
+    <Text numberOfLines={2} style={[styles.label, u.fill, {color: p.muted}]}>{text}</Text>
+    {count === 1 && duration && step.duration_ms !== 0 ? <Text style={[styles.duration, {color: p.muted}]}>{duration}</Text> : null}
+    {expandable && <Icon icon="chevR" size={13} color={p.muted} rotate={expanded ? 90 : 0} />}
+  </>
+  if (!expandable) return <View style={styles.row}>{content}</View>
+  return <View>
+    <Press compact hitSlop={4} label={text} expanded={expanded} style={styles.row}
+      onPress={() => toggle(step.step_id, !expanded)}>{content}</Press>
+    {expanded && <View style={[styles.detail, {backgroundColor: p.surface, borderColor: p.border}]}>
+      {Array.from(actions, ([action, n]) => <Text key={action} style={[styles.label, {color:p.sub}]}>
+        {action ? t('timeline.repeated', {action, count:n}) : t('timeline.unnamed', {count:n})}
+      </Text>)}
+      <Text style={[styles.prose, {color:p.muted}]}>{t('timeline.summaryOnly')}</Text>
+    </View>}
+  </View>
+}
+
+const dotSize = 5
+
+function TimelineLabel({ text, phase, expanded }: { text: string; phase?: TimelinePhase; expanded?: boolean }) {
+  const p = usePalette()
+  const color = phase === 'failed' ? p.danger : phase === 'cancelled' ? p.warn : p.muted
+  return (
+    <>
+      <View style={styles.marker}>
+        {phase === 'running' ? <Pulse color={p.live} /> : <Dot color={color} size={dotSize} />}
+      </View>
+      <Text style={[styles.label, { flexShrink: 1, color: p.muted }]} numberOfLines={2}>
+        {text}
+      </Text>
+      {expanded !== undefined && <Icon icon="chevR" size={13} color={p.muted} rotate={expanded ? 90 : 0} />}
+    </>
+  )
+}
+
+function Timeline({ rows, phase, summary, onInspect, activity, identity }: Props & { rows: ActivityRow[]; summary: string; identity: string }) {
   const p = usePalette()
   const t = useCopy()
   // Show progress while it arrives, keeping the user's explicit choice
   // through snapshot replacements. A different turn gets its own state.
-  const [choice, setChoice] = useState<boolean>()
+  const [choice, choose] = useState<boolean | undefined>(() => activity?.choices.get(identity))
+  const choices = activity?.choices
+  const setChoice = useCallback((open: boolean) => {
+    choices?.set(identity, open)
+    choose(open)
+  }, [choices, identity])
   const [openSteps, setOpenSteps] = useState(() => new Set<string>())
   const toggle = useCallback((id: string, open: boolean) => {
     if (open) onInspect?.()
@@ -122,10 +221,8 @@ function Timeline({ steps, completion, running, onInspect }: Props & { steps: re
       else next.delete(id)
       return next
     })
-  }, [onInspect])
-  const expanded = choice ?? running
-  const label = timelineTitle(steps, t)
-  const summary = [label, completion].filter(Boolean).join(' · ')
+  }, [onInspect, setChoice])
+  const expanded = choice ?? (phase !== 'completed')
   return (
     <View style={styles.timeline}>
       <Press
@@ -138,44 +235,55 @@ function Timeline({ steps, completion, running, onInspect }: Props & { steps: re
           setChoice(!expanded)
         }}
       >
-        <Text style={[styles.label, { flexShrink: 1, color: p.muted }]} numberOfLines={1}>
-          {label}
-        </Text>
-        {!!completion && (
-          <Text style={[styles.label, { flexShrink: 1, color: p.muted }]} numberOfLines={1}>· {completion}</Text>
-        )}
-        <Icon icon="chevR" size={13} color={p.muted} rotate={expanded ? 90 : 0} />
+        <TimelineLabel text={summary} phase={phase} expanded={expanded} />
       </Press>
       {expanded && (
         <View style={[styles.tree, { borderLeftColor: p.sep }]}>
-          {steps.map((step) => (
-            <StepRow
-              key={step.step_id}
-              {...step}
-              expanded={openSteps.has(step.step_id)}
-              toggle={toggle}
-            />
-          ))}
+          {rows.map((row, index) => {
+            if (row.type === 'step') return <StepRow key={row.step.step_id} {...row.step}
+              expanded={openSteps.has(row.step.step_id)} toggle={toggle} />
+            if (row.type === 'summary') return <BriefStep key={row.step.step_id} row={row} expanded={openSteps.has(row.step.step_id)} toggle={toggle} />
+            if (!activity) return null
+            if (row.type === 'images') return <Viewed key={'images-' + index} activity={activity} files={row.files} count={row.count} />
+            return <View key={'note-' + row.entry.step} style={{ paddingVertical: 4 }}>
+              <AssistantMarkdown source={row.entry.text} truncated={row.entry.truncated} agent={activity.r.agent}
+                exclude={activity.exclude} copyCode={text => activity.c.copy(text)} imageLabel={t('chat.message.image')} />
+            </View>
+          })}
         </View>
       )}
     </View>
   )
 }
 
-export const TurnTimeline = memo(function TurnTimeline({ steps, completion, running, onInspect }: Props) {
-  const p = usePalette()
-  const rows = visibleSteps(steps, running)
-  if (!rows?.length) {
-    return completion
-      ? <Text style={[styles.label, { color: p.muted, marginBottom: 4 }]}>{completion}</Text>
-      : null
+export const TurnTimeline = memo(function TurnTimeline({ steps, phase, reply, onInspect, activity }: Props) {
+  const t = useCopy()
+  const rows = visibleSteps(steps, phase === 'running') ?? []
+  const details = activityRows(rows, activity?.entries)
+  const images = details.reduce((sum, row) => row.type === 'images' ? sum + row.count : sum, 0)
+  const commands = rows.filter(row => row.tool === 'command' && row.status === 'completed').length
+  const counts = images && !activeStep(rows) ? [
+    commands ? t('timeline.commandCount', { count: commands }) : '',
+    t('timeline.imageCount', { count: images }),
+  ].filter(Boolean).join(' · ') : undefined
+  const summary = timelineSummary(phase, rows, t, reply, counts)
+  if (!details.length) {
+    return summary ? (
+      <View style={[styles.timeline, styles.trigger]}>
+        <TimelineLabel text={summary} phase={phase} />
+      </View>
+    ) : null
   }
+  const identity = JSON.stringify([activity?.r.key, activity?.entries?.[0].process?.turn ?? reply?.process?.turn ??
+    (activity?.current ? activity.r.turn : reply?.step ?? rows[0]?.turn_id)])
   return (
     <Timeline
-      key={JSON.stringify([rows[0].session_id, rows[0].turn_id])}
-      steps={rows}
-      completion={completion}
-      running={running}
+      key={identity}
+      identity={identity}
+      activity={activity}
+      rows={details}
+      summary={summary || t('timeline.activity')}
+      phase={phase}
       onInspect={onInspect}
     />
   )
@@ -205,16 +313,16 @@ function Pulse({ color }: { color: string }) {
     }
   }, [pulse])
   return (
-    <View style={u.dot}>
+    <View style={styles.pulse}>
       <Animated.View
-        style={[u.dot, {
+        style={[styles.pulse, {
           position: 'absolute',
           backgroundColor: color,
           opacity: pulse.interpolate({ inputRange: [0, 0.1, 0.65, 1], outputRange: [0, 0.4, 0, 0] }),
           transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 3.2] }) }],
         }]}
       />
-      <Dot color={color} />
+      <Dot color={color} size={dotSize} />
     </View>
   )
 }
@@ -226,7 +334,7 @@ export const LiveStep = memo(function LiveStep({ steps, fallback }: Steps & { fa
   if (!current) {
     return (
       <>
-        <Dot color={p.live} />
+        <Pulse color={p.live} />
         <Text style={[u.note, u.fill, { color: p.sub }]}>{fallback}</Text>
       </>
     )
@@ -243,6 +351,8 @@ export const LiveStep = memo(function LiveStep({ steps, fallback }: Steps & { fa
 })
 
 const styles = StyleSheet.create({
+  marker: { ...u.center, width: 13, height: 13 },
+  pulse: { width: dotSize, height: dotSize, borderRadius: dotSize },
   timeline: { alignSelf: 'stretch', marginBottom: 4 },
   trigger: { ...u.line, justifyContent: 'flex-start', minHeight: 22, gap: 5 },
   label: { fontSize: 12.5, lineHeight: 18, fontVariant: ['tabular-nums'] },

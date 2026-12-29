@@ -1,6 +1,27 @@
 import type { TurnStep } from '../data/telemetry.ts'
+import type { Entry, Phase } from '../data/session.ts'
+import { completionLabel } from '../data/messageTime.ts'
+import { uiLocale } from '../i18n.ts'
 
 type Copy = typeof import('../i18n.ts').t
+
+export type TimelinePhase = Extract<Phase, 'running' | 'completed' | 'failed' | 'cancelled'>
+
+// A command can fail in a successful turn, and an interrupted turn may
+// have only successful commands. Use the turn's own outcome for its dot.
+export function timelinePhase(phase: Phase, online: boolean, uncertain: boolean, expired: boolean): TimelinePhase | undefined {
+  if (uncertain) return
+  if (expired) return 'cancelled'
+  if (phase === 'running') return online ? phase : undefined
+  if (phase === 'completed' || phase === 'cancelled' || phase === 'failed') return phase
+}
+
+export function timelineSummary(phase: TimelinePhase | undefined, steps: readonly TurnStep[], t: Copy, reply?: Entry, title?: string) {
+  const activity = title ?? timelineTitle(steps, t)
+  if (phase === 'completed' && reply) return completionLabel(reply, uiLocale(), phase, activity)
+  if (!phase || phase === 'running') return activity
+  return [t(`phase.${phase}`), activity].filter(Boolean).join(' · ')
+}
 
 // Tool summaries are public, short targets. The operation and its outcome
 // come from the protocol enums, never from a raw tool name or argument bag.

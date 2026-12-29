@@ -2,7 +2,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isWebLink, parseAssistant, type Block } from '../src/data/markdown.ts'
 import { clockLabel, completionLabel, replyFooters } from '../src/data/messageTime.ts'
-import { LinkTap } from '../src/ui/chatInteraction.ts'
+import { LinkTap, userBubbleText } from '../src/ui/chatInteraction.ts'
+
+test('user bubbles omit trailing blank lines and preserve indentation, code and internal paragraph breaks', () => {
+  const body = '  first\n\n    line 1\n    line 2  '
+  for (const suffix of ['\n', '\r\n', '\r', '\n\t\n ', '\u2028', '\u2029\n']) {
+    assert.equal(userBubbleText(body + suffix), body)
+  }
+  assert.equal(userBubbleText('好的\n'), '好的')
+  assert.equal(userBubbleText(body), body)
+  assert.equal(userBubbleText(''), '')
+})
 
 test('link activation ignores scrolling, selecting and multitouch without blocking the next tap', () => {
   const tap = new LinkTap()
@@ -43,6 +53,9 @@ test('a steering message does not turn marked progress into a completed reply', 
   assert.equal(replyFooters([progress, hint], true).size, 0)
   assert.equal(replyFooters([progress], true).size, 0)
   assert.deepEqual([...replyFooters([progress, hint, last], true)], [last])
+  const unmarked = { ...progress, intermediate: undefined }
+  assert.equal(replyFooters([unmarked, { ...hint, step: -3 }], false).size, 0)
+  assert.equal(replyFooters([unmarked, { ...hint, replies: [{ question: 'Q?', answer: 'A' }] }], false).size, 0)
 })
 const text = (block: Block) =>
   block.kind === 'text' ? block.spans.map((span) => span.text).join('') : ''
@@ -266,19 +279,25 @@ test('message clocks use local calendar dates and ignore missing or invalid time
   for (const bad of [undefined, 0, 1234567890, now * 1000, Infinity, NaN])
     assert.equal(clockLabel(bad, 'zh-CN', now), '')
 })
-test('completion appears only on a measured, final assistant reply, above the message', () => {
+test('completed replies keep their status with or without a valid elapsed time', () => {
   const row = { role: 'assistant' as const, step: 5, text: 'answer', duration_ms: 4100 }
   const duration = (ms?: number) => completionLabel({ ...row, duration_ms: ms }, 'zh-CN')
-  assert.equal(duration(345), '已完成，用时 345 毫秒')
-  assert.equal(duration(4100), '已完成，用时 4.1 秒')
-  assert.equal(duration(61000), '已完成，用时 1 分 1 秒')
+  assert.equal(duration(345), '已完成 · 用时 345 毫秒')
+  assert.equal(duration(4100), '已完成 · 用时 4.1 秒')
+  assert.equal(duration(61000), '已完成 · 用时 1 分 1 秒')
   assert.equal(
     completionLabel({ ...row, duration_ms: 3780000 }, 'en-US', 'completed'),
     'Completed in 1h 3m',
   )
-  for (const ms of [undefined, 0, -1, 604800001, NaN]) assert.equal(duration(ms), '')
-  for (const phase of ['failed', 'cancelled', 'pending', 'running', 'waiting', 'unknown'] as const)
+  for (const ms of [undefined, 0, -1, 604800001, NaN, Infinity]) assert.equal(duration(ms), '已完成')
+  const untimed = { ...row, duration_ms: undefined }
+  assert.equal(completionLabel(untimed, 'zh-CN', 'completed'), '已完成')
+  assert.equal(completionLabel(untimed, 'en-US', 'completed'), 'Complete')
+  assert.equal(completionLabel({ ...untimed, intermediate: true }, 'zh-CN'), '')
+  for (const phase of ['failed', 'cancelled', 'pending', 'running', 'waiting', 'unknown'] as const) {
     assert.equal(completionLabel(row, 'zh-CN', phase), '')
+    assert.equal(completionLabel(untimed, 'zh-CN', phase), '')
+  }
   assert.equal(completionLabel({ ...row, step: -2 }, 'zh-CN'), '')
   assert.equal(completionLabel({ ...row, role: 'user' }, 'zh-CN'), '')
 })

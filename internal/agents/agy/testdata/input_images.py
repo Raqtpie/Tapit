@@ -138,6 +138,31 @@ with tempfile.TemporaryDirectory() as temp:
     assert rows[-3:] == [(7, ""), (8, ""), (9, "[Image]")]
     assert [step for step,_ in images] == [7,8]
     assert sum(len(data) for _,data in images) == wire.INPUT_PAGE_LIMIT
+    # Screenshot results can be native capture, image views or the current
+    # webview_browser generic result. No URI, arguments or text are opened.
+    raw = pack(1, b"image/png") + pack(2, png) + pack(6, gif)
+    created = pack(1, pack(1, 1700000000) + pack(2, 234000000))
+    def tool(idx, name, kind, arm, data):
+        with log.open("a") as out:
+            print(json.dumps(dict(step_index=idx, type=name, status="DONE",
+                                  created_at="2023-11-14T22:13:20Z", content="PRIVATE")), file=out)
+        sql.execute("INSERT INTO steps VALUES(?,?,?,?,?)", (idx, kind, 3, pack(arm, data), created))
+    with log.open("a") as out:
+        print(json.dumps(dict(step_index=10, type="PLANNER_RESPONSE", content="Checking",
+                              tool_calls=[{"name":"webview_browser"}])), file=out)
+    tool(11, "GENERIC", 132, 140, pack(2, pack(4, raw)))
+    tool(12, "VIEW_FILE", 8, 14, pack(15, raw))
+    tool(13, "CAPTURE_BROWSER_SCREENSHOT", 63, 75, pack(11, raw))
+    tool(14, "CAPTURE_BROWSER_SCREENSHOT", 63, 75, pack(2, 1)+pack(11, raw))
+    with log.open("a") as out:
+        print(json.dumps(dict(step_index=15, type="PLANNER_RESPONSE", content="Done")), file=out)
+    pictures = []
+    result = catalog.history(root, sid, 0, 5, readonly, pictures, True)
+    assert [e["process"]["kind"] for e in result["entries"]] == ["note","view","view","view","answer"]
+    assert pictures == [(11,png),(12,png),(13,png)]
+    assert "PRIVATE" not in json.dumps(result) and "_view" not in json.dumps(result)
+    assert not any("process" in e for e in catalog.history(root,sid)["entries"])
+    assert wire.viewed_images(pack(14, pack(15, raw)), created, dict(_view=8,sent_at_ms=1700000000001), 1024) == []
     sql.close()
     dbpath.rename(root/"other.db")
     dbpath.symlink_to(root/"other.db")

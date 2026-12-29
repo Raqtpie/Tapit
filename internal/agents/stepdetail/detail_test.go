@@ -44,6 +44,21 @@ func TestPublicDetails(t *testing.T) {
 	}
 }
 
+func TestPrivateSetupRetainsOnlyFixedAction(t *testing.T) {
+	for _, verb := range []string{"go test", "npm run", "rg", "python3"} {
+		raw := "umask 077; export A=/private/tmp/example;export PATH=\"$HOME/bin:$PATH\";" + verb + " --secret hidden"
+		step := commandStep(raw, "private output")
+		step.Summary = ""
+		got := check(t, step)
+		if got.Command != "" || got.Output != "" || got.Summary != verb {
+			t.Error("unsafe or missing action", verb)
+		}
+	}
+	if SetupAction("export KEY=hidden;arbitrary-private-tool value") != "" {
+		t.Fatal("unknown action")
+	}
+}
+
 func TestUnsafeCommandNeverLeaksAssociatedOutput(t *testing.T) {
 	for _, c := range []string{
 		"cat .env", "cat src/.env.local", "cat config/credentials.json", "cat ../foo", "cat ~/.ssh/id_rsa",

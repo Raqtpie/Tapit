@@ -439,3 +439,63 @@ for (const agent of ['cc', 'codex'] as const) {
     assert.equal(count(), before)
   })
 }
+
+import { withSteers, reconcileSteers, previewSteer, finishSteer } from '../src/data/steerEcho.ts'
+
+for (const name of agents) {
+  test(name + ' steering immediately echoes on the right, clears the visible draft and reconciles once', async t => {
+    const { c, r, text, capture, hooks } = await setup(t, name)
+    let resolve!: (v: Json) => void
+    hooks['message.steer'] = () => new Promise(done => { resolve = done })
+    text('in flight')
+    const sent = capture()()
+    assert.equal(c.store.getState().draft.text, '')
+    assert.equal(r.history.length, 0)
+    const pending = withSteers(r.history, r.steers).at(-1)!
+    assert.equal(pending.text, 'in flight')
+    assert.equal(pending.role, 'user')
+    await flush()
+    resolve(submitted)
+    assert.equal(await sent, true)
+    assert.deepEqual(withSteers(r.history, r.steers), [pending])
+    hooks['session.history'] = () => frame('session.page', { session_id: r.id, entries: [
+      { step: 88, role: 'user', text: 'in flight' },
+    ] })
+    await c.history(r)
+    assert.deepEqual(withSteers(r.history, r.steers).map(m => m.step), [88])
+    assert.equal(r.steers?.length, 0)
+  })
+  test(name + ' rejected direct and queued steers restore their source without a phantom bubble', async t => {
+    const { c, r, text, capture, hooks, enqueue } = await setup(t, name)
+    const item = enqueue('queued')
+    text('unsent draft')
+    hooks['message.steer'] = () => unavailable
+    const queued = capture(item)()
+    assert.deepEqual(c.store.getState().queue?.items, [])
+    assert.equal(c.store.getState().draft.text, 'unsent draft')
+    assert.equal(withSteers(r.history, r.steers).at(-1)?.text, 'queued')
+    assert.equal(await queued, false)
+    assert.deepEqual(c.store.getState().queue?.items, [item])
+    assert.equal(await capture()(), false)
+    assert.equal(c.store.getState().draft.text, 'unsent draft')
+    assert.deepEqual(withSteers(r.history, r.steers), [])
+  })
+}
+test('pagination and renumbered history consume repeated steers one at a time', () => {
+  const user = (step: number) => ({ step, role: 'user' as const, text: 'same' })
+  const r = { history: [user(2)], version: 0 } as Room
+  for (let n=0; n<2; n++) {
+    r.version++
+    finishSteer(r, previewSteer(r, 'same'), true)
+  }
+  const apply = (steps: number[], older = false) => {
+    const old = r.history
+    r.history = steps.map(user)
+    reconcileSteers(r, old, older)
+    return withSteers(r.history, r.steers).map(row => row.step)
+  }
+  assert.deepEqual(apply([1,2], true), [1,2,-4,-5])
+  assert.deepEqual(apply([5,6,7]), [5,6,7,-5])
+  assert.deepEqual(apply([5,6,7]), [5,6,7,-5])
+  assert.deepEqual(apply([4,5,6,7]), [4,5,6,7])
+})

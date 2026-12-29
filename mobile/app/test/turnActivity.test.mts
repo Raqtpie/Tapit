@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Entry } from '../src/data/session.ts'
+import type { TurnStep } from '../src/data/telemetry.ts'
+import { projectActivity, activityRows, viewFiles } from '../src/ui/turnActivity.ts'
+import { replyFooters } from '../src/data/messageTime.ts'
+
+const user: Entry = { step: 0, role: 'user', text: 'check' }
+const note: Entry = { step: 1, role: 'assistant', text: 'checking', process: { kind: 'note', turn: 't' } }
+const answer: Entry = { step: 7, role: 'assistant', text: 'done', process: { kind: 'answer', turn: 't' } }
+function image(n: number, after = 's' + n): Entry {
+  return { role: 'assistant', step: n, intermediate: true, text: '',
+    process: { kind: 'view', turn: 't', after, viewed: 1,
+      previews: [{ id: 'small' + n, uri: 'tapit-thumb:///preview-' + n + '.jpg' }] },
+    files: [{ id: 'large' + n, uri: 'tapit-view:///view-' + n + '.png' }] }
+}
+function step(n: number, tool='command'): TurnStep {
+  return { step_id: 's' + n, sequence: n + 1, type: 'tool', status: 'completed', session_id: 's', turn_id: 't', tool }
+}
+
+test('only public process rows fold into the same final answer without changing pagination', () => {
+  const raw = [user, note, image(3), image(5), answer]
+  const {messages, groups} = projectActivity(raw, 'completed', false)
+  assert.deepEqual(messages, [user, answer])
+  assert.deepEqual(groups.get(answer), raw.slice(1, 4))
+  assert.equal(raw.length, 5)
+  assert.deepEqual([...replyFooters(messages, true)], [answer])
+  const earlier = projectActivity([...raw, {...user, step:8}], 'running', true)
+  assert.deepEqual(earlier.groups.get(answer), raw.slice(1, 4))
+  const agy = raw.map(e => e.process ? {...e, process:{...e.process,turn:undefined}} : e)
+  assert.equal(projectActivity(agy, 'completed', false).messages.length, 2)
+})
+
+test('live tail stays available until a definitive final, including connection loss and cancellation', () => {
+  const raw = [user, note, image(3)]
+  for (const phase of ['failed','cancelled','pending','unknown','completed'] as const)
+    assert.deepEqual(projectActivity(raw,phase,false).messages, raw)
+  const running = projectActivity(raw,'running',false)
+  assert.deepEqual(running.messages,[user])
+  assert.deepEqual(running.tail,raw.slice(1))
+  assert.deepEqual(projectActivity(raw,'completed',true).tail,raw.slice(1))
+  assert.deepEqual(projectActivity([user,note,{...answer,intermediate:true}],'completed',false).groups.size,0)
+})
+
+test('steers, questions, stable partials, visuals and file deliveries never enter a collapsed run', () => {
+  for(const boundary of [
+    {...user,step:-3}, {...user,step:3,replies:[{question:'why',answer:'yes'}]},
+    {...note,step:3,process:undefined}, {...note,step:3,progress:{ask:'continue?'}},
+    {...note,step:3,files:[{id:'id',uri:'tapit-output:///generated-1.png'}]},
+    {...note,step:3,files:[{id:'v',uri:'tapit-visual:///visual-1.html'}]},
+    {...answer,step:3,process:{kind:'answer' as const,turn:'another'}},
+  ]) {
+    const input = [user,note,boundary,answer]
+    assert.deepEqual(projectActivity(input,'completed',false).messages,input)
+  }
+})
+
+test('merge anonymous commands only when adjacent and successful, preserving real details and chronology', () => {
+  const steps = [step(1),step(2),{...step(3),command:'npm test'},step(4),{...step(5),status:'failed' as const},
+    {...step(6),status:'cancelled' as const},{...step(7),status:'running' as const}]
+  const rows = activityRows(steps,[note,{...note,step:2,process:{kind:'note',after:'s3'}}])
+  assert.deepEqual(rows.map(r=>r.type),['note','summary','step','note','summary','step','step','step'])
+  assert.ok(rows[1].type==='summary' && rows[1].count===2)
+  assert.ok(rows[2].type==='step' && rows[2].step.command==='npm test')
+})
+
+test('five screenshot results form one ordered gallery even with capture commands in between', () => {
+  const entries = [1,3,5,7,9].map(i=>image(i))
+  const steps = Array.from({length:10},(_,i)=>step(i,i%2?'read':'command'))
+  const rows = activityRows(steps,entries)
+  assert.deepEqual(rows.map(r=>r.type),['summary','images'])
+  assert.ok(rows[0].type==='summary' && rows[0].count===5)
+  assert.ok(rows[1].type==='images' && rows[1].count===5)
+  assert.deepEqual(rows[1].files.map(f=>f.original.id),['large1','large3','large5','large7','large9'])
+  assert.equal(rows[1].files[2].preview?.id,'small5')
+  assert.deepEqual(activityRows([], [image(1),note,image(3)]).map(r=>r.type),['images','note','images'])
+  assert.deepEqual(viewFiles({...image(1),files:[{id:'id',uri:'file:///tmp/a.png'}]}),[])
+  assert.deepEqual(viewFiles({...image(1),files:undefined}),[])
+  assert.deepEqual(viewFiles({...image(1),process:{kind:'answer'}}),[])
+})
+
+test('summary-only command groups preserve observed action counts and anonymous rows', () => {
+  const rows = activityRows(['rg', 'go test', '', 'rg'].map((summary,i)=>({...step(i),summary})))
+  assert.ok(rows.length===1 && rows[0].type==='summary')
+  assert.equal(rows[0].count,4)
+  assert.deepEqual([...rows[0].actions], [['rg',2],['go test',1],['',1]])
+})

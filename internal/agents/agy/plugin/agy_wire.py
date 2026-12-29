@@ -192,7 +192,7 @@ def _image_type(data):
         return b"image/webp"
 
 
-def _image(raw, legacy, budget):
+def _image(raw, legacy, budget, prefer_data=False):
     # ImageData.base64_data (legacy) or Media.thumbnail / Media.inline_data.
     # Never dereference or export a URI, blob ID, file name or caption.
     if legacy:
@@ -211,6 +211,8 @@ def _image(raw, legacy, budget):
         mime = image.get(1)
         if mime not in IMAGE_TYPES or sum(k in image for k in (2, 3, 18)) > 1:
             return
+        if prefer_data and image.get(2) and len(image[2]) <= budget and _image_type(image[2]) == mime:
+            return bytes(image[2])
         thumb = image.get(6)
         if thumb and len(thumb) <= budget and _image_type(thumb):
             return bytes(thumb)
@@ -218,6 +220,48 @@ def _image(raw, legacy, budget):
     if data and len(data) <= budget and _image_type(data) == mime:
         return bytes(data)
     return b""  # A confirmed image with no usable preview.
+
+
+def viewed_images(payload, metadata, item, budget):
+    """Completed main-trajectory tool media only. Never follow paths or blob IDs."""
+    kind = item["_view"]
+    arm = {132: 140, 63: 75, 8: 14}[kind]
+    step = _input_fields(memoryview(payload), {1: 0, 4: 0, 5: 2, arm: 2}, strict=True)
+    if step.get(1, kind) != kind or step.get(4, 3) != 3 or arm not in step:
+        return []
+    for meta in (metadata, step.get(5)):
+        if meta is None:
+            continue
+        created = field(bytes(meta), 1, 2)
+        if created and item.get("sent_at_ms"):
+            seconds, nanos = field(created, 1, 0), field(created, 2, 0) or 0
+            # JSONL sometimes records whole seconds while Step metadata
+            # includes nanoseconds. Match exactly at the reported precision.
+            if not seconds or nanos >= 10**9 or seconds != item["sent_at_ms"] // 1000:
+                return []
+            if not item.get("_seconds") and nanos // 10**6 != item["sent_at_ms"] % 1000:
+                return []
+    legacy = False
+    if kind == 132:  # Generic.result.media
+        result = _input_fields(step[arm], {2: 2}).get(2)
+        if not result:
+            return []
+        media = _input_fields(result, {4: 2}, repeated=(4,)).get(4, ())
+    elif kind == 63:  # CaptureBrowserScreenshot
+        capture = _input_fields(step[arm], {2: 0, 3: 2, 11: 2})
+        if capture.get(2) or (3 in capture) == (11 in capture):
+            return []
+        legacy = 3 in capture
+        media = [capture[3 if legacy else 11]]
+    else:  # ViewFile.media_data
+        media = _input_fields(step[arm], {15: 2}, repeated=(15,)).get(15, ())
+    found = []
+    for raw in media:
+        data = _image(raw, legacy, min(INPUT_IMAGE_LIMIT, budget), prefer_data=True)
+        if data is not None:
+            found.append(data)
+            budget -= len(data)
+    return found
 
 
 def input_images(payload, metadata, item, budget):

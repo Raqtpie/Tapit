@@ -101,10 +101,18 @@ func (p project) commandDetail(step protocol.TurnStep, i item) protocol.TurnStep
 		cwd = p.Dir
 	}
 	if cwd != p.Dir && (!filepath.IsAbs(cwd) || p.changeName(cwd) == "") {
+		// Outside the bound root, never return command text, paths or
+		// output. A fixed action category is safe even for wrapped calls.
+		if step.Tool == "command" {
+			step.Summary = stepdetail.SetupAction(i.Command)
+		}
 		return step
 	}
 	cmd := displayedCommand(i.Command)
 	if cmd == "" {
+		if step.Tool == "command" {
+			step.Summary = stepdetail.SetupAction(i.Command)
+		}
 		return step
 	}
 	switch step.Tool {

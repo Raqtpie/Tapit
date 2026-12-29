@@ -21,6 +21,9 @@ type item struct {
 	inputImages                     []session.InputImage
 	generated                       *generatedImage
 	output                          []byte
+	views                           []imageSource
+	process                         *session.Process
+	viewOutputs                     []session.Output
 }
 
 // ThreadItem is a tagged union. In particular reasoning.content contains
@@ -47,6 +50,9 @@ func (i *item) UnmarshalJSON(data []byte) error {
 		}
 	}
 	*i = item(wire.plain)
+	if i.ID != "" {
+		i.views = viewedImages(data, *i)
+	}
 	return nil
 }
 
@@ -92,10 +98,18 @@ func textEntry(i item, choice selection) (session.Entry, bool) {
 			}
 		}
 		if answers := replies(i); len(answers) > 0 {
-			parts = nil
+			// Each reply has its own original question. The preceding
+			// assistant message may belong to a different, later prompt.
+			var pairs []string
 			for _, a := range answers {
-				parts = append(parts, a.Answer)
+				pairs = append(pairs, a.Question+"\n"+a.Answer)
+				e.Replies = append(e.Replies, session.QuestionReply{Question: a.Question, Answer: a.Answer})
 			}
+			e.Text = strings.Join(pairs, "\n\n")
+			if len(e.Replies) > 8 {
+				e.Replies = nil
+			}
+			break
 		}
 		e.Text, e.InputImages = userEntry(strings.Join(parts, "\n"), i.inputImages)
 	case "agentMessage":
@@ -116,6 +130,7 @@ func textEntry(i item, choice selection) (session.Entry, bool) {
 		if n == 8000 {
 			e.Text = strings.Clone(e.Text[:offset])
 			e.Truncated = true
+			e.Replies = nil
 			break
 		}
 		n++
@@ -145,6 +160,10 @@ func (t turn) appendHistory(dst []session.Entry, choice selection) []session.Ent
 	reply := -1
 	for i := len(t.Items) - 1; i >= 0; i-- {
 		it := t.Items[i]
+		if it.process != nil && it.process.Kind == "view" {
+			dst = append(dst, session.Entry{Role: "assistant", Intermediate: true, Process: it.process, Outputs: it.viewOutputs})
+			continue
+		}
 		if len(it.output) != 0 {
 			// Desktop places a generated image below the following response.
 			// Image-only turns still need their own visible history row.
@@ -172,6 +191,7 @@ func (t turn) appendHistory(dst []session.Entry, choice selection) []session.Ent
 			}
 		} else {
 			reply = len(dst)
+			e.Process = it.process
 			if session.ValidMessageTime(it.CompletedAtMS) {
 				e.SentAtMS = it.CompletedAtMS
 			}
@@ -212,8 +232,8 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 	// arriving at the top must not shift an older page while the user scrolls.
 	walk := s.walks[q.Reader]
 	if q.Before == 0 {
-		walk = historyWalk{step: 1 << 30}
-	} else if q.Before != walk.step {
+		walk = historyWalk{step: 1 << 30, process: q.IncludeProcess}
+	} else if q.Before != walk.step || q.IncludeProcess != walk.process {
 		return out, errUnavailable
 	}
 	images := historyImages{client: c, threadID: id, project: s.project, left: maxHistoryImages}
@@ -253,12 +273,24 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 				choice := s.choices[t.ID]
 				c.mu.Unlock()
 				images.load(ctx, t)
+				if q.IncludeProcess {
+					images.processTurn(ctx, t)
+				}
 				walk.remaining = t.appendHistory(walk.remaining, choice)
 			}
 			continue
 		}
 		e := walk.remaining[0]
+		if !q.IncludeReplies {
+			e.Replies = nil
+		}
 		raw, _ := json.Marshal(e)
+		// Keep the readable pairs even when the structured representation
+		// would exceed a page by itself. Never strand a pagination cursor.
+		if len(raw) > 58000 && len(e.Replies) > 0 {
+			e.Replies = nil
+			raw, _ = json.Marshal(e)
+		}
 		if size+len(raw) > 58000 {
 			out.More = true
 			break
@@ -288,6 +320,7 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 }
 
 type historyWalk struct {
+	process   bool
 	step      int
 	remaining []session.Entry
 	cursor    string

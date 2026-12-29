@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Modal, Platform, Text, View, type ViewProps } from 'react-native'
+import { ActivityIndicator, Modal, Platform, StyleSheet, Text, View, type ViewProps } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { requireNativeView } from 'expo'
 import { Directory, File, Paths } from 'expo-file-system'
@@ -67,18 +67,28 @@ export function InlineVisual({ client, room, file, title, open, exclude }: Props
   }, [client, room, id, uri, online])
 
   const label = title || t('files.visual')
-  return <View style={{width:'100%', gap:5}}>
-    <View style={[u.line,{gap:4}]}>
+  return <View style={{width:'100%', backgroundColor:p.surface, borderColor:p.border,
+    borderWidth:StyleSheet.hairlineWidth, borderRadius:18, paddingHorizontal:14,
+    paddingTop:3, paddingBottom:15, marginVertical:4, gap:4}}>
+    <View style={[u.line,{gap:4,minHeight:39}]}>
       <Press compact label={label} disabled={!online} onPress={() => open({uri,ref:file})}
         style={{...u.line, minHeight:32, gap:6, flexShrink:1}}>
-        <Icon icon="file" size={14} color={p.muted} />
+        <Icon icon="image" size={14} color={p.muted} />
         <Text numberOfLines={1} style={{fontSize:13,flexShrink:1,color:p.sub}}>{label}</Text>
       </Press>
       <View style={u.fill}/>
       {body && !failed ? <Press compact label={t('files.expand')} onPress={() => setExpanded(true)}
-        style={{...u.center,width:36,height:32}}><Text style={{fontSize:20,color:p.sub}}>⤢</Text></Press> : null}
+        style={{...u.center,width:40,height:39,marginRight:-10}}>
+        <View style={{width:15,height:15}}>
+          {[0,1,2,3].map(corner => <View key={corner} style={{
+            position:'absolute',width:6,height:6,borderColor:p.sub,
+            ...(corner < 2 ? {top:0,borderTopWidth:1.6} : {bottom:0,borderBottomWidth:1.6}),
+            ...(corner % 2 ? {right:0,borderRightWidth:1.6} : {left:0,borderLeftWidth:1.6}),
+          }}/>)}
+        </View>
+      </Press> : null}
     </View>
-    {body && !failed ? <View onTouchStart={exclude} style={{height,backgroundColor:p.surface,borderRadius:14,overflow:'hidden'}}>
+    {body && !failed ? <View onTouchStart={exclude} style={{height,backgroundColor:p.surface}}>
       <DocumentView body={body} onHeight={setHeight}/>
     </View> : failed || !online || !NativeDocument
       ? <Text style={[u.small,{color:p.muted}]}>{t(failed ? 'files.unavailable' : 'files.desktop')}</Text>
@@ -86,7 +96,7 @@ export function InlineVisual({ client, room, file, title, open, exclude }: Props
     {expanded && !!body && <Modal visible presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)}>
       <View style={[u.fill,{paddingTop:safe.top,paddingBottom:safe.bottom+12,paddingHorizontal:14,backgroundColor:p.surface}]}>
         <Heading title={label} back={() => setExpanded(false)}/>
-        <DocumentView body={body}/>
+        <View style={[u.fill,{paddingVertical:14}]}><DocumentView body={body}/></View>
       </View>
     </Modal>}
   </View>

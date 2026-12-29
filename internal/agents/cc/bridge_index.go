@@ -118,7 +118,7 @@ func (b *bridge) insert(v session.Info) {
 		v.Title = "Claude Code · " + v.ID[len(v.ID)-6:]
 	}
 	v.Created = b.created[v.ID] != ""
-	v.CanArchive, v.CanDelete = false, false
+	v.CanArchive, v.CanDelete, v.CanRename = false, false, false
 	b.index[v.ID] = v
 }
 func (b *bridge) replace(rows []session.Info) {

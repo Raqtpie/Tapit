@@ -2,12 +2,40 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TurnStep } from '../src/data/telemetry.ts'
 import { setLanguage, t } from '../src/i18n.ts'
-import { activeStep, presentStep, stepDuration, timelineTitle, visibleSteps } from '../src/ui/timelinePresentation.ts'
+import { activeStep, presentStep, stepDuration, timelinePhase, timelineSummary, timelineTitle, visibleSteps } from '../src/ui/timelinePresentation.ts'
 
 const read: TurnStep = {
   session_id: 's', turn_id: 't', step_id: 'one', sequence: 1,
   type: 'tool', tool: 'read', summary: 'Chat.tsx', status: 'running',
 }
+
+test('turn indicators describe the turn, independent of timing and individual command outcomes', ctx => {
+  ctx.after(() => setLanguage('zh'))
+  const commands = Array.from({ length: 10 }, (_, i): TurnStep => ({
+    ...read, step_id: String(i), sequence: i + 1, tool: 'command', status: 'completed',
+  }))
+  const reply = { step: 3, role: 'assistant' as const, text: 'done', duration_ms: 133000 }
+  assert.equal(timelineSummary('completed', [], t), '已完成')
+  assert.equal(timelineSummary('completed', commands, t), '已完成 · 已运行 10 条命令')
+  assert.equal(timelineSummary('completed', commands, t, reply), '已完成 · 已运行 10 条命令 · 用时 2 分 13 秒')
+  assert.equal(timelineSummary('cancelled', commands, t, reply), '已中断 · 已运行 10 条命令')
+  assert.equal(timelineSummary('failed', [], t, reply), '未完成')
+  assert.equal(timelineSummary('running', [], t), '')
+  assert.equal(timelineSummary(undefined, [], t), '')
+  setLanguage('en')
+  assert.equal(timelineSummary('completed', commands, t, reply), 'Complete · Ran 10 commands · 2m 13s')
+})
+
+test('running requires a live connection, and expired approvals are treated as interrupted', () => {
+  for (const phase of ['running', 'completed', 'failed', 'cancelled'] as const) {
+    assert.equal(timelinePhase(phase, true, false, false), phase)
+    assert.equal(timelinePhase(phase, true, true, false), undefined)
+  }
+  for (const phase of ['pending', 'unknown', 'waiting'] as const)
+    assert.equal(timelinePhase(phase, true, false, false), undefined)
+  assert.equal(timelinePhase('running', false, false, false), undefined)
+  assert.equal(timelinePhase('completed', true, false, true), 'cancelled')
+})
 
 test('timeline localizes tool targets and never prints the tool ID as an operation', (ctx) => {
   ctx.after(() => setLanguage('zh'))

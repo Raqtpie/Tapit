@@ -29,7 +29,7 @@ export function draftText(r: Room) {
 // History may include the host's explicit attachment paths. This is only
 // presentation: never open, fetch, or replay a file inferred from text.
 export function uploadLabels(e: Entry): Entry {
-  if (e.role !== 'user') return e
+  if (e.role !== 'user' || e.replies?.length) return e
   const marker = '\n\n[Tapit attachments]\n'
   const i = e.text.lastIndexOf(marker)
   if (i < 1) return e

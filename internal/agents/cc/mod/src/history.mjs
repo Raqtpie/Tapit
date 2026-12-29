@@ -1,7 +1,7 @@
 import { pageImages, sendPageImages } from './historyImages.mjs'
 import { turnCards } from './progress.mjs'
 import { proposalReports, proposalRows } from './suggested.mjs'
-import { cfg, sessionState, turnState } from './state.mjs'
+import { cfg, reviewState, sessionState, turnState } from './state.mjs'
 
 // Naming the normal 4096-row window asks the host for stable row UUIDs.
 // SessionMessage has no timestamp. Never sample a clock while reading history.
@@ -51,11 +51,42 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
-async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets) {
+// An assistant update followed by a tool belongs to the process. Never
+// infer this from wording, or fold an unconfirmed last answer on the phone.
+function processRows(rows,views) {
+  const out=new Map(),calls=reviewState.toolTrace?.telemetry?.calls
+  let turn,after,last=-1
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i],view=views.get(i)
+    if(r.role==='user'&&!r.toolResults?.length){
+      turn='cc-'+i;after=undefined;last=-1
+      continue
+    }
+    if(r.isMeta||r.isSynthetic||r.agentId||r.agent_id)continue
+    if(r.role==='assistant'&&r.text?.trim()){
+      last=i
+      out.set(i,{kind:'answer',turn,after})
+    }
+    for(const call of r.role==='assistant'?r.toolUses||[]:[]){
+      const seq=calls?.get(call?.tool_use_id)?.seq
+      if(seq)after='cc-'+seq
+      if(last>=0&&!['AskUserQuestion','SendUserFile','mcp__ccd_turn__wrap_up','mcp__ccd_turn__update_plan'].includes(call?.tool))
+        out.get(last).kind='note'
+    }
+    if(view){
+      const seq=calls?.get(view.id)?.seq
+      out.set(i,{kind:'view',turn,after:seq?'cc-'+seq:after,viewed:view.images.length})
+    }
+  }
+  return out
+}
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process) {
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
   let i=before?Math.min(before,rows.length):rows.length
-  const images=imageKey?await pageImages($,rows,i,limit):undefined
+  const views=process?new Map():undefined
+  const images=imageKey?await pageImages($,rows,i,limit,views):undefined
+  const activity=views?processRows(rows,views):undefined
   let proposals=[]
   if(!cfg.launch&&taskReports)try{proposals=proposalRows(rows)}catch{}
   const deliveries=!cfg.launch&&delivered?new Map():undefined
@@ -68,17 +99,19 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
   let bytes=0,more=false
   while(i>0) {
     const row=rows[--i]
-    const imageOnly=images?.has(i)&&!row.text?.trim()
+    const marker=activity?.get(i)
+    const view=marker?.kind==='view'
+    const imageOnly=!view&&images?.has(i)&&!row.text?.trim()
     const delivery=deliveries?.get(i)
     const visual=visuals?.get(i)
-    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly&&!delivery&&!visual)continue
+    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!view&&!imageOnly&&!delivery&&!visual)continue
     if(entries.length>=limit||bytes>=20000){more=true;break}
     if(visual){
       const cost=JSON.stringify(visual).length+16
       if(cost>remaining&&entries.length){more=true;break}
       if(cost<=remaining){widgets[i]=visual;remaining-=cost}
     }
-    const text=imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
+    const text=view?'':imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
       delivery?delivery.caption||'[File]':widgets?.[i]?'':'[Visualization]'
     if(delivery){
       const paths=[]
@@ -94,7 +127,8 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
     const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
-    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
+    const tagProcess=marker&&(marker.kind==='answer'||!delivery&&!visual&&!progress)?{process:marker}:{}
+    entries.unshift({...tagProcess,...(view?{intermediate:true}:{}),...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:view?'assistant':row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
   }
   if(images){
     await sendPageImages($,imageKey,entries,images)
@@ -106,4 +140,4 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
   return {session_id:sessionState.me.id,entries,more}
 }
 
-export { beginObservation, history, observedMS, recordAnswer, transcript }
+export { beginObservation, history, observedMS, processRows, recordAnswer, transcript }

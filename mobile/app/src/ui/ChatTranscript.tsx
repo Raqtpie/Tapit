@@ -1,3 +1,5 @@
+import { pendingSteer, withSteers } from '../data/steerEcho'
+import { answeredInHistory } from '../data/questions'
 import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Text, View } from 'react-native'
 import { useStore } from 'zustand'
@@ -14,6 +16,8 @@ import { QuestionCard, QuestionReceipt } from './QuestionCard'
 import { TaskResult } from './SuggestedTask'
 import { Plan } from './TurnProgress'
 import { TurnTimeline, LiveStep } from './TurnTimeline'
+import { projectActivity } from './turnActivity'
+import { timelinePhase } from './timelinePresentation'
 import type { useChatDrawers } from './useChatDrawers'
 import { useChatScroll } from './useChatScroll'
 
@@ -22,15 +26,25 @@ type ChatDrawers = ReturnType<typeof useChatDrawers>
 // The composer follows the same scroll position as the transcript.
 export function useTranscriptScroll(c: Client, r: Room, drawer: ChatDrawers, pill: boolean) {
   const last = r.history.at(-1)
+  const lastText = last?.process?.kind === 'view' ? r.history.findLast(row => row.process?.kind !== 'view') : last
   const partial =
-    last?.role === 'assistant' &&
+    last?.role === 'assistant' && !!last.text &&
     !!r.live &&
     r.live.length > last.text.length &&
     r.live.startsWith(last.text)
   const history = r.history
-  const messages = useMemo(() => partial ? history.slice(0, -1) : history, [partial, history])
+  const steers = r.steers
+  const newText = !!r.live && (partial || lastText?.role !== 'assistant' || !lastText.text.startsWith(r.live))
+  const hasLive = r.phase === 'running' && newText
+  const { messages, tailSteers, groups, tail } = useMemo(() => {
+    const rows = partial ? history.slice(0, -1) : history
+    const tail = hasLive ? steers?.filter(e => e.after >= rows.length) : undefined
+    const raw = withSteers(rows, tail?.length ? steers?.filter(e => e.after < rows.length) : steers)
+    return { ...projectActivity(raw, r.phase, newText),
+      tailSteers: tail?.map(e => e.entry) }
+  }, [partial, history, steers, hasLive, newText, r.phase])
   const scroll = useChatScroll(r, drawer.hold, messages, pill, c.online ? before => c.history(r, before) : undefined)
-  return { messages, partial, last, scroll, drawer, pill }
+  return { messages, tailSteers, groups, tail, partial, last, newText, scroll, drawer, pill }
 }
 
 type Props = {
@@ -49,7 +63,8 @@ export function ChatTranscript({
 }: Props) {
   const t = useCopy()
   const p = usePalette()
-  const { messages, partial, last, scroll, drawer, pill } = position
+  const { messages, last, newText, scroll, drawer, pill } = position
+  const reply = r.receiptKey === 'receipt.questionSubmitted' && r.receiptFor?.reply
   const [blankHeight, setBlankHeight] = useState(0)
   const holding = useStore(c.store, (s) => s.draft.held)
   // One date refresh per open chat instead of one timer per message.
@@ -68,10 +83,11 @@ export function ChatTranscript({
     void c.resync(r)
   }
   const outgoing = previewText(r)
-  const posting = !!r.sendingDraft || !!r.upload || r.action === 'message.send' || r.action === 'session.start' || (!r.id && !!r.outgoing)
-  const liveText = !posting && r.live && (partial || last?.role !== 'assistant' || !last?.text.startsWith(r.live))
-  const complete = r.phase === 'completed' && !r.uncertain
-  const closeLast = !!outgoing || (complete && !liveText)
+  const posting = !!r.sendingDraft || (!!r.upload && !pendingSteer(r)) || r.action === 'message.send' || r.action === 'session.start' || (!r.id && !!r.outgoing)
+  const liveText = !posting && newText
+  const phase = timelinePhase(r.phase, c.online, !!r.uncertain, expiredApproval)
+  const complete = phase === 'completed'
+  const closeLast = (complete && !liveText) || (!!outgoing && r.phase === 'waiting')
   const footers = useMemo(() => replyFooters(messages, closeLast), [messages, closeLast])
 
   const showError = !!r.note || !!r.uncertain
@@ -80,11 +96,19 @@ export function ChatTranscript({
   const steps = r.steps?.length && r.steps[0]?.turn_id === r.turn ? r.steps : undefined
   // A refresh may already include the streaming answer. Keep its process
   // above the text, just as when the same answer is still in the live tail.
-  const answerInHistory = !r.outgoing && !liveText && !r.pending && !r.question &&
+  const answerInHistory = !position.tail.length && !r.outgoing && !liveText && !r.pending && !r.question &&
     last?.role === 'assistant' && r.phase !== 'waiting' &&
     (!running || (!!r.live && last.text.startsWith(r.live))) ? last : undefined
+  // The final delta can precede the history page (and its optional timing).
+  // Give the live timeline the header until the history bubble owns it.
+  const tailPhase = outgoing || r.pending || r.question ||
+    (complete && !liveText && (!steps || !r.turn || r.turn === 'idle')) ? undefined : phase
+  const choices = useMemo(() => new Map<string, boolean>(), [r.key])
+  const activity = { c, r, choices, open: actions.openFile, exclude: actions.exclude }
   const renderMessage = (item: Entry) => <Bubble {...actions} key={item.step} e={item} c={c} r={r}
-    finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined} />
+    activity={{ ...activity, entries: position.groups.get(item), current: item === answerInHistory }}
+    finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined}
+    timeline={footers.has(item) ? 'completed' : item === answerInHistory && !complete ? phase : undefined} />
 
   return (
     <View
@@ -140,7 +164,10 @@ export function ChatTranscript({
               <Bubble {...actions} c={c} r={r} e={{ text: outgoing, role: 'user', step: -1, uploadNames: r.outgoingFiles }} />
             )}
             {running && r.currentPlan?.turn===r.turn && <Plan items={r.currentPlan.items} inspect={scroll.older} />}
-            {!answerInHistory && !!steps && <TurnTimeline steps={steps} onInspect={scroll.older} running={running && c.online} />}
+            {!answerInHistory && (!!steps || tailPhase || !!position.tail.length) && (
+              <TurnTimeline steps={steps} onInspect={scroll.older} phase={tailPhase}
+                activity={{ ...activity, entries: position.tail, current: true }} />
+            )}
             {!!liveText && (
               <Bubble {...actions} c={c} r={r} e={{ text: r.live, role: 'assistant', step: -2 }}
                 finalReply={complete && !r.historyRequest}
@@ -151,11 +178,13 @@ export function ChatTranscript({
                 }}
               />
             )}
+            {position.tailSteers?.map(renderMessage)}
+            {reply && !answeredInHistory(r.history, reply) && renderMessage(reply)}
             <View
               style={{ gap: 9 }}
               onLayout={({ nativeEvent }) => scroll.measureActions(nativeEvent.layout.height, nativeEvent.layout.y)}
             >
-              {!!r.action && !posting && !r.question && (
+              {!!r.action && !posting && !pendingSteer(r) && !r.question && (
                 <Text style={[u.note, { color: p.sub }]}>{t('chat.submitting')}</Text>
               )}
               {c.online && !!r.id && !r.loaded && !r.note && !r.outgoing && <ActivityIndicator color={p.muted} />}
@@ -197,8 +226,8 @@ export function ChatTranscript({
                 />
               )}
               {r.receiptKey === 'receipt.questionSubmitted' ? (
-                <QuestionReceipt text={r.receipt} />
-              ) : !!r.receipt && (
+                !reply && <QuestionReceipt text={r.receipt} />
+              ) : r.receiptKey !== 'receipt.steered' && !!r.receipt && (
                 <Text accessibilityLiveRegion="polite" style={[u.note, { color: p.sub }]}>
                   {r.receipt}
                 </Text>

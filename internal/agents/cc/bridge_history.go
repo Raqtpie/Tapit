@@ -69,7 +69,7 @@ func (b *bridge) queryTranscript(ctx context.Context, q session.History, path st
 		run.used = time.Now()
 	}
 	r := &historySlot{
-		command: command{Op: "history", InputImages: path == "", ID: q.SessionID, SID: sid, Key: uuid.NewString(),
+		command: command{Op: "history", Process: path == "" && q.IncludeProcess, InputImages: path == "", ID: q.SessionID, SID: sid, Key: uuid.NewString(),
 			Limit: q.Limit, Before: q.Before, reply: make(chan event, 1)},
 		released: make(chan struct{}),
 	}
@@ -112,6 +112,9 @@ func (b *bridge) History(ctx context.Context, q session.History) (session.Page, 
 	// The Mod supplies correlation hints only. Native queue membership
 	// and currently permitted actions are checked below on this computer.
 	for _, entry := range page.Entries {
+		if entry.Process != nil && !q.IncludeProcess {
+			return session.Page{}, errInactive
+		}
 		if entry.Progress != nil && len(entry.Progress.Tasks) != 0 {
 			return session.Page{}, errInactive
 		}
@@ -122,6 +125,10 @@ func (b *bridge) History(ctx context.Context, q session.History) (session.Page, 
 			entry := &page.Entries[i]
 			if entry.Role == "user" {
 				entry.InputImages = v.historyImages[entry.Step]
+			} else if entry.Role == "assistant" && entry.Process != nil && entry.Process.Kind == "view" {
+				for _, image := range v.historyImages[entry.Step] {
+					entry.Outputs = append(entry.Outputs, session.Output{Data: image.Data})
+				}
 			} else if entry.Role == "assistant" && !isCLI(q.SessionID) {
 				for _, code := range v.Widgets[entry.Step] {
 					if len(entry.Outputs) == 128 {

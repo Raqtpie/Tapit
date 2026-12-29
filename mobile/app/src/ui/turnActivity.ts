@@ -1,0 +1,111 @@
+import type { Entry, Phase } from '../data/session.ts'
+import type { TurnStep } from '../data/telemetry.ts'
+import type { FileRef } from '../data/replyFiles.ts'
+
+// Keep the original entries and cursor intact. A partial answer, question,
+// steer, separate deliverable or unclassified message ends a candidate run.
+export function projectActivity(rows: Entry[], phase: Phase, live: boolean) {
+  const messages: Entry[] = []
+  const groups = new Map<Entry, Entry[]>()
+  let pending: Entry[] = []
+  const flush = () => {
+    messages.push(...pending)
+    pending = []
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    const marker = row.process
+    if (pending.length && marker?.turn !== pending[0].process?.turn) flush()
+    if (row.role === 'assistant' && !row.progress && !row.replies?.length &&
+        (marker?.kind === 'view' || (marker?.kind === 'note' && !row.files?.length))) {
+      pending.push(row)
+      continue
+    }
+    const next = rows[i + 1]
+    const final = marker?.kind === 'answer' && !row.intermediate && row.role === 'assistant' &&
+      (next ? next.role === 'user' && next.step >= 0 && !next.replies?.length : phase === 'completed' && !live)
+    if (pending.length && final) {
+      groups.set(row, pending)
+      pending = []
+    } else flush()
+    messages.push(row)
+  }
+  // Live entries use the same timeline, expanded by default. A failure or
+  // interrupted response without a stable final must not hide its last text.
+  if (phase !== 'running' && !(live && phase === 'completed')) flush()
+  return { messages, groups, tail: pending }
+}
+
+export type ViewFile = { original: FileRef; preview?: FileRef }
+export type ActivityRow =
+  | { type: 'note'; entry: Entry }
+  | { type: 'images'; files: ViewFile[]; count: number }
+  | { type: 'step'; step: TurnStep }
+  | { type: 'summary'; step: TurnStep; count: number; actions: Map<string, number> }
+
+export function viewFiles(e: Entry): ViewFile[] {
+  const out: ViewFile[] = []
+  if (e.process?.kind !== 'view') return out
+  e.files?.forEach((original, i) => {
+    if (!original.id || !/^tapit-view:\/\/\/view-\d+\.(png|jpg|webp|gif)$/.test(original.uri)) return
+    const thumb = e.process?.previews?.[i]
+    const preview = thumb?.id && /^tapit-thumb:\/\/\/preview-\d+\.jpg$/.test(thumb.uri) ? thumb : undefined
+    out.push({ original, preview })
+  })
+  return out
+}
+
+// Merge only adjacent successful rows with no details. Distinct actions,
+// errors, interruptions, running steps and detailed commands stay separate.
+export function activityRows(steps: readonly TurnStep[], entries: readonly Entry[] = []) {
+  const rows: ActivityRow[] = []
+  const positions = new Map(steps.map((s, i) => [s.step_id, i]))
+  let cursor = 0
+  // Desktop can interleave screenshot capture commands with image views.
+  // Keep their gallery together until the next note or unsuccessful step.
+  let gallery: Extract<ActivityRow, {type: 'images'}> | undefined
+  function finishGallery() {
+    if (gallery) rows.push(gallery)
+    gallery = undefined
+  }
+  function append(step: TurnStep) {
+    if (step.status !== 'completed') finishGallery()
+    if (step.type === 'tool' && step.status === 'completed' && !step.command?.trim() && !step.output?.trim() &&
+        !step.summary?.includes('\n') && (step.tool === 'command' || !step.summary?.trim())) {
+      const prior = rows.at(-1)
+      const group = prior?.type === 'summary' && prior.step.tool === step.tool ? prior
+        : { type: 'summary' as const, step, count: 0, actions: new Map<string, number>() }
+      if (group !== prior) rows.push(group)
+      group.count++
+      const action = step.summary?.trim() ?? ''
+      group.actions.set(action, (group.actions.get(action) ?? 0) + 1)
+    } else rows.push({ type: 'step', step })
+  }
+  for (const e of entries) {
+    const marker = e.process
+    const view = marker?.kind === 'view'
+    // AGY step IDs are native indices, even when a planner has no tool row.
+    const index = positions.get(marker?.after ?? '')
+    if (marker?.after === 's' + e.step) {
+      while (cursor < steps.length && steps[cursor].sequence <= e.step) append(steps[cursor++])
+    }
+    if (index !== undefined && index >= cursor) {
+      while (cursor < index) append(steps[cursor++])
+      const current = steps[cursor++]
+      // The gallery replaces the corresponding generic tool, never errors
+      // or the command details behind an image-producing tool.
+      if (!view || current.status !== 'completed' || current.command || current.output) append(current)
+    }
+    if (!view) {
+      finishGallery()
+      rows.push({ type: 'note', entry: e })
+      continue
+    }
+    gallery ??= { type: 'images', files: [], count: 0 }
+    gallery.files.push(...viewFiles(e))
+    gallery.count += marker.viewed ?? 0
+  }
+  finishGallery()
+  while (cursor < steps.length) append(steps[cursor++])
+  return rows
+}

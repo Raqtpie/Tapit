@@ -2,6 +2,7 @@ import { cfg, planState, questionState, reviewState, sessionState, turnState } f
 import { emit, rpc } from './transport.mjs'
 import { bound, localID } from './binding.mjs'
 import { askUser } from './questions.mjs'
+import { deleteTool, deletionCall } from './management.mjs'
 import { beginTool, finishTool } from './telemetry.mjs'
 
 const nativeHooks=cfg.userPlugin&&!cfg.launch&&!!(cfg.writeRoot||cfg.editRoot||cfg.commandRoot||
@@ -105,6 +106,7 @@ async function nativeStatus($,mode) {
 // Track only the last call, never its input. A later or overlapping tool
 // may have resolved the task, so the phone must not suggest resuming it.
 async function observeCall($,e,next) {
+  if(e.tool===deleteTool)return deletionCall($,e,next)
   const trace=reviewState.toolTrace
   if(!trace||trace.turn!==turnState.active)return e.tool==='AskUserQuestion'?askUser($,e,next):next(e)
   const slot={call:e.tool_use_id,tool:e.tool,signal:next.signal,eligible:!e.agentId&&trace.running===0}

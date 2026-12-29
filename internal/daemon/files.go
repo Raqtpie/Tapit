@@ -189,10 +189,22 @@ func (t *fileTable) register(agent string, p *session.Page) {
 			extra = min(extra, protocol.MaxBytes-len(raw)-3072)
 		}
 	}
-	left := maxPageImages
+	left, pixels := maxPageImages, 48_000_000
 	for i := len(p.Entries) - 1; i >= 0; i-- {
 		e := &p.Entries[i]
 		e.Files = nil
+		if e.Process != nil && e.Process.Kind == "view" {
+			// Never accept handles from an adapter, or interpret a view as
+			// a file delivery. Scope previews and originals to this stream.
+			view := *e.Process
+			view.Previews = nil
+			e.Process = &view
+			if t != nil {
+				t.registerViews(agent, p.SessionID, e, &extra, &left, &pixels)
+			}
+			e.Outputs, e.DeliveredFiles = nil, nil
+			continue
+		}
 		if e.Role == "user" {
 			if t != nil && extra > 0 {
 				t.registerImages(agent, p.SessionID, e, &extra, &left)

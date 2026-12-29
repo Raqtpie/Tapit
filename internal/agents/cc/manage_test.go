@@ -27,7 +27,10 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 				}
 			}
 			list(false)
-			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true}}}
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Delete: true}}}
+			b.dispatch("/poll", v)
+			list(false)
+			v.Management = &managementReport{Offers: []managementOffer{{ID: otherID, Project: v.Project, Archive: true, Delete: true, ConfirmedDelete: true}}}
 			b.dispatch("/poll", v)
 			list(true)
 			q := session.Manage{SessionID: otherID, Project: v.Project, Action: "archive", Confirmed: true}
@@ -83,11 +86,20 @@ func TestDesktopManageConfirmedNativeOnly(t *testing.T) {
 				}
 				return
 			}
+			v.Call = "toolu_plugin_agent_test"
+			if b.dispatch("/manage/confirm", v) != nil {
+				t.Fatal("confirmed without arm")
+			}
 			if scenario != "missing-arm" {
 				armed := b.dispatch("/manage/arm", v) != nil
 				if armed != (scenario != "wrong-project" && scenario != "busy") || b.dispatch("/manage/arm", v) != nil {
 					t.Fatal("incorrect arm")
 				}
+			}
+			wrong := v
+			wrong.Key = "wrong"
+			if b.dispatch("/manage/confirm", wrong) != nil || (b.dispatch("/manage/confirm", v) != nil) != (scenario == "delete") || b.dispatch("/manage/confirm", v) != nil {
+				t.Fatal("unexpected delete decision")
 			}
 			v.OK = scenario != "refused"
 			if scenario == "no-readback" {
@@ -192,5 +204,38 @@ func TestDesktopStartPermissionBoundToChild(t *testing.T) {
 				t.Fatal("parent permissions changed")
 			}
 		})
+	}
+}
+
+func TestDesktopCanRenameItsOwnIdleSessionOnly(t *testing.T) {
+	_, b, v := isolated(t)
+	v.Rows = []session.Info{*v.Self}
+	b.dispatch("/index", v)
+	v.Management = &managementReport{Offers: []managementOffer{{ID: v.ID, Project: v.Project, Rename: true, Delete: true, ConfirmedDelete: true, Archive: true}}}
+	b.dispatch("/poll", v)
+	archive, del, rename := b.managementChoices(v.ID, v.Project)
+	if archive || del || !rename {
+		t.Fatal("own engine can only rename")
+	}
+	q := session.Manage{SessionID: v.ID, Project: v.Project, Action: "rename", Confirmed: true, Title: "Local rename"}
+	ch := make(chan error, 1)
+	go func() { ch <- b.Manage(t.Context(), q) }()
+	j := takeCommand(t, b, v)
+	if j.Op != "manage" || j.Management == nil || *j.Management != q {
+		t.Fatal("bad command")
+	}
+	v.Key = j.Key
+	v.Managed = &managementReceipt{ID: v.ID, Project: v.Project, Action: "rename", Title: "another title"}
+	if b.dispatch("/manage/arm", v) != nil {
+		t.Fatal("wrong title armed")
+	}
+	v.Managed.Title = q.Title
+	if b.dispatch("/manage/arm", v) == nil {
+		t.Fatal("not armed")
+	}
+	v.OK = true
+	b.dispatch("/ack", v)
+	if err := <-ch; err != nil || b.live(v.ID) == nil || b.index[v.ID].ID != v.ID || (!b.cfg.Redact && b.index[v.ID].Title != q.Title) {
+		t.Fatal("rename retired the room or lost its confirmed title", err)
 	}
 }

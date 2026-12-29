@@ -1419,7 +1419,48 @@ function imageRows(rows,api,start,end) {
   // not add a prompt if the requested range already began on that row.
   return j>0&&(start===0||inputPrompt(rows[start]))?empty:out
 }
-async function pageImages($,rows,end,limit) {
+// Match only successful, unique main-session calls. Neither filenames
+// nor tool arguments grant access to files. Use only inline result blocks.
+function viewedRows(rows,api,start,end,views) {
+  const calls=new Map(),results=new Map(),seen=new Set()
+  const main=row=>row&&!row.isMeta&&!row.isSynthetic&&!row.agentId&&!row.agent_id&&!row.name
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]
+    if(!main(r))continue
+    if(r.role==='assistant')for(const call of r.toolUses||[]){
+      const id=call?.tool_use_id
+      if(typeof id!=='string'||!id)continue
+      const blocked=calls.has(id)||call.isError||!call.tool||
+        ['mcp__visualize__show_widget','SendUserFile','mcp__ccd_turn__wrap_up','Agent','Task'].includes(call.tool)
+      calls.set(id,blocked?-1:i)
+    }
+    if(r.role==='user')for(const result of r.toolResults||[]){
+      const id=result?.tool_use_id
+      results.set(id,results.has(id)||result?.isError?-1:i)
+    }
+  }
+  const matched=new Map()
+  for(const row of api){
+    if(!main(row)||row.role!=='user'||!Array.isArray(row.content))continue
+    for(const b of row.content){
+      if(b?.type!=='tool_result')continue
+      const id=b.tool_use_id,call=calls.get(id),result=results.get(id)
+      if(seen.has(id)){matched.delete(id);continue}
+      seen.add(id)
+      if(!(call>=0)||result!==undefined&&result<=call||b.is_error||!Array.isArray(b.content))continue
+      const index=result!==undefined&&!rows[result].text?.trim()?result:call
+      if(index<start||index>=end||rows[index].text?.trim())continue
+      const images=b.content.filter(c=>c?.type==='image'&&inlineInput(c)).slice(0,128)
+      if(images.length)matched.set(id,{index,images})
+    }
+  }
+  for(const [id,{index,images}] of matched){
+    const list=views.get(index)?.images||[]
+    views.set(index,{id,images:list.concat(images).slice(0,128)})
+  }
+}
+
+async function pageImages($,rows,end,limit,views) {
   const id=sessionState.me?.id,sid=sessionState.sid,tail=rows[rows.length-1]?.uuid
   if(!id||!sid||!tail||end<1||rows.length>4096)return
   let start=end,n=0,user=false
@@ -1428,24 +1469,30 @@ async function pageImages($,rows,end,limit) {
     if(inputPrompt(row)&&row.uuid)user=true
     if(row?.text?.trim()&&(row.role==='user'||row.role==='assistant'))n++
   }
-  if(!user)return
+  if(!user&&!views)return
   // Cache only a short-lived negative result. No media, messages or
   // model-request contents are retained after a history read.
   const first=rows[start]?.uuid,last=rows.length-start,prior=sessionState.noImages
-  if(first&&prior&&prior.tail===tail&&prior.first===first&&prior.last===last&&prior.until>bridgeState.ticks)return
+  if(first&&prior&&prior.tail===tail&&prior.first===first&&prior.last===last&&prior.views===!!views&&prior.until>bridgeState.ticks)return
   try{
     if(!await bound($))return
     const api=await $.session.messages({as:'api',last})
     if(!Array.isArray(api)||api.length>4096||sessionState.sid!==sid||sessionState.me?.id!==id)return
-    if(!api.some(r=>r?.role==='user'&&Array.isArray(r.content)&&r.content.some(b=>b?.type==='image'))){
-      sessionState.noImages={first,tail,last,until:bridgeState.ticks+40}
+    const viewed=new Map()
+    if(views)viewedRows(rows,api,start,end,viewed)
+    if(!viewed.size&&!api.some(r=>r?.role==='user'&&Array.isArray(r.content)&&r.content.some(b=>b?.type==='image'))){
+      sessionState.noImages={first,tail,last,views:!!views,until:bridgeState.ticks+40}
       return
     }
     const matched=imageRows(rows,api,start,end)
-    if(!matched.size)return
+    if(!matched.size&&!viewed.size)return
     const check=await $.session.messages({last:1})
     if(!Array.isArray(check)||check.length!==1||check[0]?.uuid!==tail||sessionState.sid!==sid||
        sessionState.me?.id!==id||!await bound($))return
+    for(const [index,v] of viewed){
+      views.set(index,v)
+      matched.set(index,v.images)
+    }
     return matched
   }catch{} // A legacy/denied API view must not take ordinary history down.
 }
@@ -1540,11 +1587,42 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
-async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets) {
+// An assistant update followed by a tool belongs to the process. Never
+// infer this from wording, or fold an unconfirmed last answer on the phone.
+function processRows(rows,views) {
+  const out=new Map(),calls=reviewState.toolTrace?.telemetry?.calls
+  let turn,after,last=-1
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i],view=views.get(i)
+    if(r.role==='user'&&!r.toolResults?.length){
+      turn='cc-'+i;after=undefined;last=-1
+      continue
+    }
+    if(r.isMeta||r.isSynthetic||r.agentId||r.agent_id)continue
+    if(r.role==='assistant'&&r.text?.trim()){
+      last=i
+      out.set(i,{kind:'answer',turn,after})
+    }
+    for(const call of r.role==='assistant'?r.toolUses||[]:[]){
+      const seq=calls?.get(call?.tool_use_id)?.seq
+      if(seq)after='cc-'+seq
+      if(last>=0&&!['AskUserQuestion','SendUserFile','mcp__ccd_turn__wrap_up','mcp__ccd_turn__update_plan'].includes(call?.tool))
+        out.get(last).kind='note'
+    }
+    if(view){
+      const seq=calls?.get(view.id)?.seq
+      out.set(i,{kind:'view',turn,after:seq?'cc-'+seq:after,viewed:view.images.length})
+    }
+  }
+  return out
+}
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process) {
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
   let i=before?Math.min(before,rows.length):rows.length
-  const images=imageKey?await pageImages($,rows,i,limit):undefined
+  const views=process?new Map():undefined
+  const images=imageKey?await pageImages($,rows,i,limit,views):undefined
+  const activity=views?processRows(rows,views):undefined
   let proposals=[]
   if(!cfg.launch&&taskReports)try{proposals=proposalRows(rows)}catch{}
   const deliveries=!cfg.launch&&delivered?new Map():undefined
@@ -1557,17 +1635,19 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
   let bytes=0,more=false
   while(i>0) {
     const row=rows[--i]
-    const imageOnly=images?.has(i)&&!row.text?.trim()
+    const marker=activity?.get(i)
+    const view=marker?.kind==='view'
+    const imageOnly=!view&&images?.has(i)&&!row.text?.trim()
     const delivery=deliveries?.get(i)
     const visual=visuals?.get(i)
-    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!imageOnly&&!delivery&&!visual)continue
+    if(!['user','assistant'].includes(row.role)||!row.text?.trim()&&!view&&!imageOnly&&!delivery&&!visual)continue
     if(entries.length>=limit||bytes>=20000){more=true;break}
     if(visual){
       const cost=JSON.stringify(visual).length+16
       if(cost>remaining&&entries.length){more=true;break}
       if(cost<=remaining){widgets[i]=visual;remaining-=cost}
     }
-    const text=imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
+    const text=view?'':imageOnly?'[Image]':row.text?.trim()?row.text.slice(0,12000).replace(/[\ud800-\udbff]$/,''):
       delivery?delivery.caption||'[File]':widgets?.[i]?'':'[Visualization]'
     if(delivery){
       const paths=[]
@@ -1583,7 +1663,8 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
     const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
-    entries.unshift({...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
+    const tagProcess=marker&&(marker.kind==='answer'||!delivery&&!visual&&!progress)?{process:marker}:{}
+    entries.unshift({...tagProcess,...(view?{intermediate:true}:{}),...(imageOnly?{imageOnly}:{}),...(progress?{progress}:{}),step:i,role:view?'assistant':row.role,text,truncated:!imageOnly&&text.length<(row.text?.length||0),...info})
   }
   if(images){
     await sendPageImages($,imageKey,entries,images)
@@ -1922,33 +2003,53 @@ function managementIdle() {
   return !cfg.launch&&!turnState.active&&!turnState.pending&&!turnState.steering&&!questionState.question&&
     !planState.modeFlight&&!creationState.child&&!creationState.preparing&&!reviewState.review&&!reviewState.nativeReview
 }
-function manageableRow(row,id,project) {
+function manageableRow(row,id,project,own=false) {
   return !!row&&row.sessionId===id&&row.isRunning===false&&!row.worktreePath&&
     (!row.originCwd||row.originCwd===row.cwd)&&(!row.parentSessionId||row.detached===true)&&
-    descriptor(row)?.project===project&&row.cliSessionId!==sessionState.sid
+    descriptor(row)?.project===project&&(own?(!row.cliSessionId||row.cliSessionId===sessionState.sid):row.cliSessionId!==sessionState.sid)
 }
-// Keep only identities, never the Desktop rows. An ambiguous ID cannot be
+// Keep only sidebar fields, never the Desktop rows. An ambiguous ID cannot be
 // used for a destructive operation even if one of its occurrences is local.
 function managementIndex(rows,entries,self) {
   if(self.isRunning!==false||self.cliSessionId&&self.cliSessionId!==sessionState.sid)return
   const ids=new Map()
   for(const row of rows)if(localID.test(row?.sessionId))ids.set(row.sessionId,ids.has(row.sessionId)?null:row)
   const targets=[]
-  for(const {id,project} of entries){
-    if(id!==sessionState.me?.id&&manageableRow(ids.get(id),id,project))targets.push({id,project})
+  for(const {id,project,title} of entries){
+    if(id!==sessionState.me?.id&&manageableRow(ids.get(id),id,project))targets.push({id,project,title})
   }
+  const current=sessionState.me
+  if(current&&manageableRow(self,current.id,current.project,true))targets.push({...current,own:true})
   // Resume an unfinished scan after a new catalog instead of permanently
   // excluding the tail of a large project.
   const pos=targets.findIndex(x=>x.id===sessionState.nextManagement)
   sessionState.management={targets,pos:Math.max(0,pos),reset:true}
 }
 function managementTool(tools,action) {
-  const name='mcp__ccd_session_mgmt__'+action+'_session'
+  const name='mcp__ccd_session_mgmt__'+(action==='rename'?'set_session_title':action+'_session')
   const found=tools.filter(t=>t.mcp&&t.name===name)
   if(found.length!==1)return
   const schema=found[0].inputSchema
-  if(schema&&(!schema.properties?.session_id||schema.required?.some(k=>k!=='session_id')))return
-  return name
+  // Desktop's tool.list can omit schemas. The current delete API is
+  // plural even for one session. Never probe a second shape by writing.
+  const plural=action==='delete'&&(!schema||!!schema.properties?.session_ids)
+  const field=plural?'session_ids':'session_id'
+  if(schema&&(!schema.properties?.[field]||action==='rename'&&!schema.properties?.title||
+      schema.required?.some(k=>k!==field&&!(action==='rename'&&k==='title'))))return
+  return {name,plural,rename:action==='rename'}
+}
+function managementInput(tool,id,title) {
+  if(tool.rename)return {session_id:id,title}
+  return tool.plural?{session_ids:[id]}:{session_id:id}
+}
+async function permitsManagement($,tool,id,title) {
+  if(!tool)return false
+  if(tool.plural&&!sessionState.deleteHooks)return false
+  try{
+    const result=await $.tool.check({tool:tool.name,input:managementInput(tool,id,title)})
+    return desktopAllowed(result)||tool.plural&&result?.decision==='ask'&&!result.ceiling&&
+      !result.isCeilingUnread&&!result.plugin&&!result.hook&&!result.setting
+  }catch{return false}
 }
 // Keep the heartbeat responsive on large sidebars. A short-lived hint is
 // based on the exact command/target, never a wildcard permission.
@@ -1958,13 +2059,14 @@ async function managementPoll($) {
   try{
     if(index.pos>=index.targets.length)return {}
     const tools=await $.tool.list(),archive=managementTool(tools,'archive'),remove=managementTool(tools,'delete')
-    if(!archive&&!remove){index.pos=index.targets.length;return}
+    const rename=managementTool(tools,'rename')
+    if(!archive&&!remove&&!rename){index.pos=index.targets.length;return}
     const offers=[]
-    for(const {id,project} of index.targets.slice(index.pos,index.pos+8)){
-      const input={session_id:id}
+    for(const {id,project,title,own} of index.targets.slice(index.pos,index.pos+8)){
       const offer={id,project}
-      if(archive&&desktopAllowed(await $.tool.check({tool:archive,input})))offer.archive=true
-      if(remove&&desktopAllowed(await $.tool.check({tool:remove,input})))offer.delete=true
+      if(await permitsManagement($,rename,id,title||'Claude Code'))offer.rename=true
+      if(!own&&await permitsManagement($,archive,id))offer.archive=true
+      if(!own&&await permitsManagement($,remove,id))offer.delete=offer.confirmedDelete=true
       offers.push(offer)
     }
     if(sessionState.management!==index||!managementIdle()||!await bound($))return
@@ -2004,39 +2106,112 @@ async function managementCatalog($,source,target,project,prior) {
 async function manageDesktop($,cmd) {
   const q=cmd.management,source=sessionState.me
   const action=q?.action,id=q?.session_id,project=q?.project
-  if(!managementIdle()||q?.confirmed!==true||!['archive','delete'].includes(action)||!localID.test(id)||
-     id===source.id||!project||!sessionState.management?.targets.some(x=>x.id===id&&x.project===project)||
-     !managementTool(await $.tool.list(),action))throw Error('Unavailable')
-  const managed={id,project,action}
+  const own=id===source?.id
+  if(!managementIdle()||sessionState.deleting||q?.confirmed!==true||!['archive','delete','rename'].includes(action)||!localID.test(id)||
+     own&&action!=='rename'||!project||!sessionState.management?.targets.some(x=>x.id===id&&x.project===project)||
+     !cmd.key)throw Error('Unavailable')
+  const tool=managementTool(await $.tool.list(),action)
+  if(action==='rename'&&(typeof q.title!=='string'||!q.title.trim()||q.title!==q.title.trim()))throw Error('Missing title')
+  if(!await permitsManagement($,tool,id,q.title))throw Error('Desktop policy')
+  const managed={id,project,action,...(action==='rename'?{title:q.title}:{})}
   const valid=async()=>managementIdle()&&source.id===sessionState.me?.id&&cmd.sid===sessionState.sid&&
     await bound($)&&managementIdle()
-  const original=await get($,id)
-  if(!manageableRow(original,id,project)||!await valid())throw Error('Invalid target')
+  const readTarget=()=>get($,own?'self':id)
+  const original=await readTarget()
+  if(!manageableRow(original,id,project,own)||!await valid())throw Error('Invalid target')
   const prior=action==='delete'?await managementCatalog($,source,id,project):undefined
   if(action==='delete'&&!prior)throw Error('Incomplete index')
   const current=async()=>{
     if(!await valid())return false
     const self=await identify($)
     if(self.isRunning!==false||self.cliSessionId&&self.cliSessionId!==cmd.sid||!await valid())return false
-    const target=await get($,id)
-    if(!manageableRow(target,id,project)||target.cwd!==original.cwd||target.cliSessionId!==original.cliSessionId||
+    const target=await readTarget()
+    if(!manageableRow(target,id,project,own)||target.cwd!==original.cwd||target.cliSessionId!==original.cliSessionId||
        !await valid())return false
     const receipt=await rpc($,'manage/arm',{key:cmd.key,managed})
-    return receipt?.armed===true&&await settingAllowed($,action+'_session',{session_id:id})&&await valid()
+    return receipt?.armed===true&&await permitsManagement($,tool,id,q.title)&&await valid()
   }
-  // No generic allow fallback. Desktop can still refuse or show its own
-  // confirmation. Neither errors nor a missing readback cause a retry.
-  const answer=await host($,action+'_session',{session_id:id},current)
+  // The agent API issues the native permission request for this tool.
+  // No prompt, model call, permission rule or second mutation is needed.
+  let answer
+  if(tool.plural){
+    if(!await current())throw Error('Session changed')
+    const slot=sessionState.deleting={key:cmd.key,managed,source:source.id,sid:cmd.sid,workspace:sessionState.workspace}
+    try{
+      answer=await $.agent.call({tool:tool.name,input:managementInput(tool,id)})
+    }finally{
+      if(sessionState.deleting===slot)sessionState.deleting=undefined
+    }
+    if(!answer||answer.deny||answer.isError||answer.result?.isError)throw Error('Desktop refused')
+  }else answer=await host($,tool.rename?'set_session_title':action+'_session',managementInput(tool,id,q.title),current)
   if(!await valid()||answer?.success===false||answer?.ok===false||answer?.error||
      answer?.sessionId&&answer.sessionId!==id)throw Error('Desktop refused')
-  if(action==='archive'){
+  if(tool.rename){
+    const row=await readTarget()
+    if(!manageableRow(row,id,project,own)||row.cwd!==original.cwd||row.cliSessionId!==original.cliSessionId||
+       row.title!==q.title)throw Error('Rename not confirmed')
+  }else if(action==='archive'){
     const row=await get($,id)
     if(row?.isArchived!==true||!same(row.cwd,original.cwd)||!manageableRow({...row,isArchived:false},id,project))
       throw Error('Archive not confirmed')
   }else if(!await managementCatalog($,source,id,project,prior))throw Error('Deletion not confirmed')
   if(!await valid())throw Error('Source changed')
-  sessionState.management=undefined
+  // A rename retains membership. A subsequent action still re-reads the
+  // exact target and must obtain its own independent arm.
+  if(!tool.rename)sessionState.management=undefined
   return {managed}
+}
+
+const deleteTool='mcp__ccd_session_mgmt__delete_session'
+function sameDeletion(slot,input) {
+  if(!input||!Array.isArray(input.session_ids)||input.session_ids.length!==1||
+     input.session_ids[0]!==slot.managed.id||input.force_worktree_cleanup!=null&&input.force_worktree_cleanup!==false)return false
+  if(input.sessions!==undefined){
+    if(!Array.isArray(input.sessions)||input.sessions.length!==1)return false
+    const row=input.sessions[0]
+    for(const id of [row?.sessionId,row?.session_id,row?.id])if(id!==undefined&&id!==slot.managed.id)return false
+  }
+  return Object.keys(input).every(k=>['session_ids','sessions','force_worktree_cleanup','reason'].includes(k)||k.startsWith('_'))
+}
+function deletionLive(slot,next) {
+  return !!slot&&slot===sessionState.deleting&&slot.sid===sessionState.sid&&slot.source===sessionState.me?.id&&
+    slot.workspace===sessionState.workspace&&!slot.ended&&!slot.signal?.aborted&&!next.signal?.aborted&&
+    next.origin?.plugin==='tapit-cc'&&managementIdle()
+}
+// A desktop PermissionRequest lacks a call ID. Bind it to the single
+// in-flight call from this registration, including its PreToolUse event.
+async function deletionCall($,e,next) {
+  const slot=sessionState.deleting
+  if(!deletionLive(slot,next)||e.agentId)return next(e)
+  const {tool,tool_use_id,...input}=e
+  if(slot.call||!tool_use_id||!sameDeletion(slot,input)){
+    slot.ended=true
+    return next(e)
+  }
+  slot.call=tool_use_id
+  slot.signal=next.signal
+  try{return await next(e)}finally{slot.ended=true}
+}
+function deletionPre($,e,next) {
+  const slot=sessionState.deleting
+  const {tool,tool_use_id,...input}=e
+  if(deletionLive(slot,next)&&!e.agentId&&slot.call&&slot.call===tool_use_id)
+    slot.prechecked=sameDeletion(slot,input)
+  return next(e)
+}
+async function deletionRequest($,e,next) {
+  const slot=sessionState.deleting
+  const valid=()=>deletionLive(slot,next)&&slot.prechecked&&!e.agent_id&&e.session_id===slot.sid&&
+    e.hook_event_name==='PermissionRequest'&&e.cwd&&same(e.cwd,slot.workspace.path)&&
+    (!e.tool_use_id||e.tool_use_id===slot.call)&&sameDeletion(slot,e.tool_input)
+  const prior=await next(e)
+  if(!valid()||slot.claimed||prior?.decision||prior?.block||prior?.preventContinuation)return prior
+  slot.claimed=true
+  try{
+    const answer=await rpc($,'manage/confirm',{key:slot.key,managed:slot.managed,call:slot.call})
+    if(answer?.confirmed===true&&valid())return {...prior,decision:{behavior:'allow'}}
+  }catch{} // A missed or expired decision stays on Desktop.
+  return prior
 }
 
 // src/questions.mjs
@@ -2277,6 +2452,7 @@ async function nativeStatus($,mode) {
 // Track only the last call, never its input. A later or overlapping tool
 // may have resolved the task, so the phone must not suggest resuming it.
 async function observeCall($,e,next) {
+  if(e.tool===deleteTool)return deletionCall($,e,next)
   const trace=reviewState.toolTrace
   if(!trace||trace.turn!==turnState.active)return e.tool==='AskUserQuestion'?askUser($,e,next):next(e)
   const slot={call:e.tool_use_id,tool:e.tool,signal:next.signal,eligible:!e.agentId&&trace.running===0}
@@ -2474,7 +2650,7 @@ async function execute($,cmd) {
   }
   if(cmd.op==='history'){
     const taskReports=[],delivered={},widgets={}
-    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets)
+    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets,cmd.process)
     return {page,...(taskReports.length?{taskReports}:{}),...(Object.keys(delivered).length?{delivered}:{}),
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
@@ -2899,6 +3075,7 @@ async function onSubmit($,e,next){
   return prior
 }
 async function onPreTool($,e,next){
+  if(e.tool===deleteTool)return deletionPre($,e,next)
   const slot=reviewState.toolTrace?.last
   // 2.1.348 passes a ToolCallEnvelope here. If a newer host also
   // supplies session/prompt identity, both must agree.
@@ -2908,6 +3085,7 @@ async function onPreTool($,e,next){
   return next(e)
 }
 async function onRequest($,e,next){
+  if(e.tool_name===deleteTool)return deletionRequest($,e,next)
   // Capture the slot before yielding. The classic event has no tool_use_id.
   const slot=reviewState.toolTrace?.last,checked=slot?.screen
   const prior=await next(e)
@@ -3503,6 +3681,8 @@ export function register(on) {
   // native streaming. Only wrap the calls delegated to this plugin. Observe
   // unrelated/parallel calls through the completed batch instead.
   const reviewed=['AskUserQuestion']
+  const nativeDelete=cfg.userPlugin&&!cfg.launch
+  if(nativeDelete)reviewed.push(deleteTool)
   if(cfg.writeRoot||cfg.dynamicDirectories)reviewed.push('Write')
   if(cfg.editRoot||cfg.dynamicDirectories)reviewed.push('Edit')
   if(cfg.commandRoot)reviewed.push('Bash')
@@ -3522,14 +3702,16 @@ export function register(on) {
       reviewState.promptHooks=true
     }catch{} // The command envelope and initial-step checks still apply.
   }
-  if(reviewState.promptHooks&&(cfg.writeRoot||cfg.editRoot)){
+  if(reviewState.promptHooks&&(cfg.writeRoot||cfg.editRoot||nativeDelete)){
     reviewState.promptHooks=false
     const tools=[]
+    if(nativeDelete)tools.push(deleteTool)
     if(cfg.writeRoot)tools.push('Write')
     if(cfg.editRoot)tools.push('Edit')
     try{
       on('classic.PreToolUse',{tool:tools},onPreTool)
       on('classic.PermissionRequest',{tool_name:tools},onRequest).catch(onRequestFailure)
+      sessionState.deleteHooks=nativeDelete
       reviewState.promptHooks=true
     }catch{} // Without a native prompt callback, leave the decision to Desktop.
   }

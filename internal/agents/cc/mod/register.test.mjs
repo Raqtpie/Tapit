@@ -3414,6 +3414,10 @@ test('archive and delete require an idle exact native target, an allowed tool an
    actual.isRunning=false
    const action=['delete','truncated'].includes(scenario)?'delete':'archive'
    const op=action+'_session'
+   // Legacy desktops expose a singular argument explicitly.
+   const list=api.tool.list
+   api.tool.list=async()=>(await list()).map(t=>t.name.endsWith('__delete_session')?
+     {...t,inputSchema:{properties:{session_id:{}},required:['session_id']}}:t)
    if(scenario!=='no-tool')calls.push(op)
    const other={sessionId:childID,cwd:seed.cwd,isRunning:false,cliSessionId:'target'}
    const writes=[],checks=[]
@@ -3669,4 +3673,108 @@ test('completed visual is paged at the tool row, independently of the wrap-up an
  const earlier=await read(2)
  assert.equal(earlier.widgets,undefined)
  assert.deepEqual(earlier.page.entries.map(e=>e.step),[0,1])
+})
+
+test('Desktop delete binds one phone confirmation to the matching plug-in request only', async () => {
+ const tool='mcp__ccd_session_mgmt__delete_session'
+ for(const mode of ['confirmed','schema','denied','no-arm','expired','prior','foreign','mismatch','extra','cleanup','repeated','partial','not-deleted','missing-pre','wrong-call','rebound','missing-agent']){
+  const f=await settingsFixture({userPlugin:true,writeRoot:undefined})
+  const {api,actual,calls,state,hooks}=f
+  actual.isRunning=false
+  calls.push('delete_session')
+  const other={sessionId:childID,cwd:seed.cwd,isRunning:false,cliSessionId:'target'}
+  const post=api.http.fetch,get=api.mcp.call,list=api.tool.list
+  let deleted=false,writes=0,confirmed=0,allowed=0
+  api.tool.list=async()=>(await list()).map(t=>mode==='schema'&&t.name===tool?
+   {...t,inputSchema:{properties:{session_ids:{}},required:['session_ids']}}:t)
+  api.tool.check=async x=>x.tool===tool?{decision:mode==='denied'?'deny':'ask'}:{decision:'allow'}
+  api.mcp.call=async(group,name,input)=>{
+    if(name==='list_sessions')return {structuredContent:deleted?{sessions:[actual],hasMore:mode==='partial'}:[actual,other]}
+    if(name==='get_session'&&input.session_id===childID)return {structuredContent:other}
+    assert.notEqual(name,'delete_session')
+    return get(group,name,input)
+  }
+  api.http.fetch=async(url,options)=>{
+    if(url.endsWith('/manage/arm'))return {ok:true,text:JSON.stringify({armed:mode!=='no-arm'})}
+    if(!url.endsWith('/manage/confirm'))return post(url,options)
+    const packet=JSON.parse(options.body)
+    assert.equal(packet.key,'key')
+    assert.equal(packet.call,'native-delete')
+    assert.deepEqual(packet.managed,{id:childID,project:'p',action:'delete'})
+    confirmed++
+    return {ok:true,text:JSON.stringify({confirmed:mode!=='expired'})}
+  }
+  if(mode!=='missing-agent')api.agent={call:async cmd=>{
+    writes++
+    assert.deepEqual(cmd,{tool,input:{session_ids:[childID]}})
+    const next=fn=>Object.assign(fn,{origin:{plugin:mode==='foreign'?'engine':'tapit-cc'}})
+    const call={tool,tool_use_id:'native-delete',...cmd.input}
+    const exec=async()=>{
+      const input={session_ids:[mode==='mismatch'?id:childID],sessions:[{sessionId:childID}]}
+      if(mode==='extra')input.session_ids.push(id)
+      if(mode==='cleanup')input.force_worktree_cleanup=true
+      const request={hook_event_name:'PermissionRequest',session_id:mode==='rebound'?'other':'engine',
+        cwd:seed.cwd,tool_name:tool,tool_input:input}
+      for(let i=0;i<(mode==='repeated'?2:1);i++){
+       const r=await hooks['classic.PermissionRequest'](api,request,next(async()=>mode==='prior'?{decision:{behavior:'deny'}}:{}))
+       if(r?.decision?.behavior==='allow')allowed++
+      }
+      deleted=allowed===1&&mode!=='not-deleted'
+      return deleted?{result:{}}:{deny:true}
+    }
+    return hooks['tool.call'](api,call,next(async()=>mode==='missing-pre'?exec():
+      hooks['classic.PreToolUse'](api,{...call,tool_use_id:mode==='wrong-call'?'wrong':call.tool_use_id},next(exec))))
+  }}
+  state.response={refresh:true}
+  await state.poll()
+  state.response={}
+  const offer=(await f.sample()).management?.offers?.[0]
+  const unavailable=mode==='denied'
+  assert.equal(offer?.confirmedDelete===true,!unavailable,mode)
+  const reply=await f.send({op:'manage',management:{action:'delete',confirmed:true,project:'p',session_id:childID}})
+  assert.equal(writes,unavailable||mode==='no-arm'||mode==='missing-agent'?0:1,mode)
+  const expected=['confirmed','schema','repeated','partial','not-deleted'].includes(mode)
+  assert.equal(confirmed,expected||mode==='expired'?1:0,mode)
+  assert.equal(allowed,expected?1:0,mode)
+  assert.equal(reply.ok,['confirmed','schema','repeated'].includes(mode),mode)
+ }
+})
+
+test('rename uses the native title setter and requires the same target and title on readback', async()=>{
+ for(const mode of ['self','other','denied','stale','different','missing-tool']){
+  const f=await settingsFixture({userPlugin:true})
+  const {api,actual,calls,state}=f
+  actual.isRunning=false
+  const other={sessionId:childID,cliSessionId:'other',cwd:seed.cwd,title:'Before',isRunning:false}
+  const target=mode==='self'?actual:other
+  const read=api.mcp.call,post=api.http.fetch
+  const title='改名后 ✨'
+  if(mode!=='missing-tool')calls.push('set_session_title')
+  let writes=0
+  api.tool.check=async({tool})=>({decision:mode==='denied'&&tool.endsWith('__set_session_title')?'deny':'allow'})
+  api.http.fetch=async(url,options)=>{
+    if(!url.endsWith('/manage/arm'))return post(url,options)
+    assert.deepEqual(JSON.parse(options.body).managed,{action:'rename',id:target.sessionId,project:'p',title})
+    return {ok:true,text:'{"armed":true}'}
+  }
+  api.mcp.call=async(group,name,input)=>{
+    if(name==='list_sessions')return {structuredContent:mode==='self'?[actual]:[actual,other]}
+    if(name==='get_session'&&input.session_id===childID)return {structuredContent:{...other}}
+    if(name!=='set_session_title')return read(group,name,input)
+    writes++
+    assert.deepEqual(input,{session_id:target.sessionId,title})
+    if(mode!=='stale')target.title=title
+    if(mode==='different')target.cliSessionId='changed'
+    return {structuredContent:{success:true}}
+  }
+  state.response={refresh:true}
+  await state.poll()
+  state.response={}
+  const entry=(await f.sample()).management?.offers.find(o=>o.id===target.sessionId)
+  const enabled=mode!=='denied'&&mode!=='missing-tool'
+  assert.equal(entry?.rename===true,enabled,mode)
+  const result=await f.send({op:'manage',management:{session_id:target.sessionId,project:'p',action:'rename',title,confirmed:true}})
+  assert.equal(writes,enabled?1:0,mode)
+  assert.equal(result.ok,mode==='self'||mode==='other',mode)
+ }
 })

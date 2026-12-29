@@ -199,6 +199,13 @@ class SessionIndex:
         except (OSError, ValueError, sqlite3.Error):
             return False
 
+    def title_matches(self, sid, title):
+        # Verify the same title the sidebar reads, without writing to the index.
+        with self.db(self.source/"conversation_summaries.db") as conn:
+            rows = conn.execute("SELECT title FROM conversation_summaries WHERE conversation_id=? LIMIT 2",
+                                (sid,)).fetchall()
+        return rows == [(title,)]
+
     def root_row(self, sid):
         # Read only the named target. Ambiguous IDs are rejected even when the
         # other row would be excluded by the catalog filter.

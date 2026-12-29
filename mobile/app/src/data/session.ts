@@ -60,6 +60,7 @@ type Summary = {
   incomplete: boolean
 }
 export interface Thread {
+  can_rename?: boolean
   can_archive?: boolean
   can_delete?: boolean
   created?: boolean
@@ -90,6 +91,7 @@ export type TurnProgress = {
   reply_to?: string
 }
 export type Entry = {
+  replies?: { question: string; answer: string }[]
   uploadNames?: string[]
   files?: import('./replyFiles.ts').FileRef[]
   progress?: TurnProgress
@@ -99,6 +101,13 @@ export type Entry = {
   model?: string
   effort?: string
   truncated?: boolean
+  process?: {
+    kind: 'note' | 'answer' | 'view'
+    turn?: string
+    after?: string
+    viewed?: number
+    previews?: import('./replyFiles.ts').FileRef[]
+  }
   intermediate?: boolean
   sent_at_ms?: number
   duration_ms?: number
@@ -168,6 +177,7 @@ export interface Room {
   live: string
   restoredLive?: string
   action: string
+  steers?: import('./steerEcho.ts').SteerEcho[]
   history: Entry[]
   historyRequest?: { before: number }
   older: boolean
@@ -198,7 +208,7 @@ export interface Room {
   uncertain?: boolean
   receiptKey?: CopyKey
   readonly receipt: string
-  receiptFor?: { turn: string; request?: string; selection?: string }
+  receiptFor?: { turn: string; request?: string; selection?: string; reply?: Entry }
   queue: Queued[]
   paused: boolean
 }

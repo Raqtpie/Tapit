@@ -152,3 +152,22 @@ export function answerBody(form: QuestionForm) {
   }
   return { ...questionRef(form), answers }
 }
+
+// Only a successfully acknowledged form becomes a local receipt. Never
+// infer which question a user answered from adjacent assistant messages.
+export function questionReply(form: QuestionForm): import('./session.ts').Entry {
+  const replies = form.questions.map(({ question, options }, index) => {
+    const { selected, custom } = form.answers[index]
+    const values = selected.map(i => options[i].label)
+    if (custom?.trim()) values.push(custom.trim())
+    return { question, answer: values.join(' · ') }
+  })
+  return { step: -2, role: 'user', sent_at_ms: Date.now(), replies,
+    text: replies.map(r => r.question + '\n' + r.answer).join('\n\n') }
+}
+
+export function answeredInHistory(history: import('./session.ts').Entry[], reply: import('./session.ts').Entry) {
+  return history.some(row => row.role === 'user' && !!row.replies?.length && row.text === reply.text &&
+    row.replies.length === reply.replies?.length &&
+    row.replies.every((pair, i) => pair.question === reply.replies?.[i].question && pair.answer === reply.replies[i].answer))
+}

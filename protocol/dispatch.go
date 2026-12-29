@@ -48,7 +48,8 @@ func HostRequest(body Payload, o Offer) (Payload, bool) {
 		q, ok := v.HostRequest(o)
 		return &q, ok
 	case *SessionHistory:
-		q := &session.History{SessionID: v.SessionID, Before: v.Before, Limit: v.Limit, Wake: v.Wake, IncludeTiming: o.Has("telemetry", "timing")}
+		q := &session.History{SessionID: v.SessionID, Before: v.Before, Limit: v.Limit, Wake: v.Wake,
+			IncludeTiming: o.Has("telemetry", "timing"), IncludeProcess: o.Has("telemetry", "process"), IncludeReplies: o.Has("telemetry", "replies")}
 		return q, o.Has("controls", "session.history")
 	case *StepsRead, *ContextRead, *ChangesRead:
 		return p, o.SupportsExtension(p)
@@ -198,18 +199,28 @@ func projectActions(p Payload, o Offer) Payload {
 	case *session.Snapshot:
 		return projectSessionActions(v, o)
 	case *session.Page:
-		if o.Has("controls", "session.task") && o.Has("controls", "agent.route") {
+		tasks := o.Has("controls", "session.task") && o.Has("controls", "agent.route")
+		replies := o.Has("telemetry", "replies")
+		if tasks && replies {
 			return p
 		}
 		var out *session.Page
 		for i, e := range v.Entries {
-			if e.Progress == nil || !slices.ContainsFunc(e.Progress.Tasks, func(task session.SuggestedTask) bool { return len(task.Actions) > 0 }) {
+			stripActions := !tasks && e.Progress != nil && slices.ContainsFunc(e.Progress.Tasks, func(task session.SuggestedTask) bool { return len(task.Actions) > 0 })
+			stripReplies := !replies && len(e.Replies) > 0
+			if !stripActions && !stripReplies {
 				continue
 			}
 			if out == nil {
 				copyPage := *v
 				copyPage.Entries = slices.Clone(v.Entries)
 				out = &copyPage
+			}
+			if stripReplies {
+				out.Entries[i].Replies = nil
+			}
+			if !stripActions {
+				continue
 			}
 			progress := *e.Progress
 			progress.Tasks = slices.Clone(e.Progress.Tasks)
@@ -237,12 +248,14 @@ func projectSessionActions(s *session.Snapshot, o Offer) *session.Snapshot {
 	}
 	archive := o.Has("controls", "agent.route") && o.Has("controls", "session.archive")
 	del := o.Has("controls", "agent.route") && o.Has("controls", "session.delete")
-	if !archive || !del {
+	rename := o.Has("controls", "agent.route") && o.Has("controls", "session.rename")
+	if !archive || !del || !rename {
 		out.Sessions = slices.Clone(s.Sessions)
 		for i := range out.Sessions {
 			row := &out.Sessions[i]
 			row.CanArchive = row.CanArchive && archive
 			row.CanDelete = row.CanDelete && del
+			row.CanRename = row.CanRename && rename
 		}
 	}
 	return &out

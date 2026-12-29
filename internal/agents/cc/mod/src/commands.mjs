@@ -68,7 +68,7 @@ async function execute($,cmd) {
   }
   if(cmd.op==='history'){
     const taskReports=[],delivered={},widgets={}
-    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets)
+    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets,cmd.process)
     return {page,...(taskReports.length?{taskReports}:{}),...(Object.keys(delivered).length?{delivered}:{}),
       ...(Object.keys(widgets).length?{widgets}:{})}
   }

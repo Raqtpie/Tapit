@@ -1,3 +1,4 @@
+import { pendingSteer } from '../data/steerEcho'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Image, ScrollView, Text, View } from 'react-native'
 import { Directory, File, Paths } from 'expo-file-system'
@@ -26,7 +27,8 @@ export function SentFiles({ names }: { names: string[] }) {
 export function AttachmentStrip({ c, r }: Props) {
   const p = usePalette(), t = useCopy()
   const immediate = useStore(c.store, s => s.preferences.midTurn === 'steer')
-  const visible = !!r.attachments?.length && !r.sendingDraft && (!!r.id || !r.outgoing)
+  const steer = pendingSteer(r)
+  const visible = !!r.attachments?.length && (!steer || !!steer.item) && !r.sendingDraft && (!!r.id || !r.outgoing)
   if (!visible && !r.picking && !r.uploadError) return null
   return <View style={{ gap: 5 }}>
     {r.picking && <ActivityIndicator color={p.muted} />}
@@ -66,7 +68,7 @@ export function UploadStatus({ c,r }: Props) {
 
 // Only opaque references supplied by the authenticated history API are used.
 // Do not turn message text, pasted paths or ordinary URLs into image requests.
-function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
+export function UploadedImage({ c,r,id,uri,open,thumbnail }: Props & FileRef & { open: Open; thumbnail?: string }) {
   const p = usePalette(), t = useCopy()
   const [source, setSource] = useState<string>()
   const [failed, setFailed] = useState(false)
@@ -107,9 +109,9 @@ function UploadedImage({ c,r,id,uri,open }: Props & FileRef & { open: Open }) {
     void load()
     return () => { disposed = true; remove() }
   }, [c, r, id, uri, online])
-  return <Press compact label={t('chat.message.image')} onPress={() => open({uri, ref:{uri,id}})}
-      disabled={!online || (!source && !failed)}
-      style={{ ...u.center, borderRadius: 14, overflow: 'hidden', ...(generated ? {width:'100%', aspectRatio:failed ? undefined : ratio, height:failed ? 48 : undefined} : {width:180, height:failed ? 48 : 166}), backgroundColor:p.bubble }}>
+  return <Press compact label={thumbnail ?? t('chat.message.image')} onPress={() => open({uri, ref:{uri,id}})}
+      disabled={!online || (!thumbnail && !source && !failed)}
+      style={{ ...u.center, borderRadius: thumbnail ? 9 : 14, overflow: 'hidden', ...(thumbnail ? { width: 66, height: 94, borderWidth: 0.5, borderColor: p.border } : generated ? {width:'100%', aspectRatio:failed ? undefined : ratio, height:failed ? 48 : undefined} : {width:180, height:failed ? 48 : 166}), backgroundColor:p.bubble }}>
     {failed ? <Icon icon="image" size={20} color={p.muted} /> : source
       ? <Image source={{uri:source}} style={{width:'100%',height:'100%'}} resizeMode="contain" onLoad={({nativeEvent:{source: img}}) => {
           if (generated && img.width && img.height) setRatio(Math.min(3, Math.max(0.65, img.width / img.height)))

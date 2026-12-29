@@ -6,6 +6,7 @@ import {
   Animated,
   Easing,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -481,7 +482,8 @@ export function Sheet({
     { height } = useWindowDimensions()
   return (
     <Modal statusBarTranslucent transparent animationType="fade" visible onRequestClose={close}>
-      <View style={{ flex: 1, backgroundColor: p.fog, justifyContent: 'flex-end' }}>
+      <KeyboardAvoidingView behavior="padding"
+        style={{ flex: 1, backgroundColor: p.fog, justifyContent: 'flex-end' }}>
         <Pressable onPress={close} accessible={false} style={StyleSheet.absoluteFill} />
         <View
           accessibilityViewIsModal
@@ -513,7 +515,7 @@ export function Sheet({
             {children}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   )
 }

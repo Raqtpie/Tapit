@@ -116,6 +116,14 @@ func TestIsolatedCodexStartAndManage(t *testing.T) {
 		if c.Manage(ctx, invalid) == nil {
 			t.Fatal("unconfirmed mutation")
 		}
+		rename := session.Manage{SessionID: info.ID, Project: p.ID, Confirmed: true, Action: "rename", Title: "新的名称 · " + mode}
+		if !views[0].CanRename || c.Manage(ctx, rename) != nil {
+			t.Fatal("native rename failed")
+		}
+		named, err := peer.managementRow(ctx, id, false)
+		if err != nil || named.Name != rename.Title || len(requests) != 0 {
+			t.Fatal("independent title readback failed")
+		}
 		results := make(chan error, 2)
 		for range 2 {
 			go func() { results <- c.Manage(ctx, query) }()

@@ -10,7 +10,7 @@ async function fixture(t: TestContext, name = 'cc', modes: PermissionMode[] = []
   const device = { device: 'd', name: 'Desktop', pin: '', relay: '' }
   const agent = { name, available: true, capabilities: [
     'agent.route', 'session.list', 'session.start', 'message.send', 'session.history', 'session.read',
-    'permission.start', 'session.archive', 'session.delete', 'session.task', 'attachment.chunks',
+    'permission.start', 'session.archive', 'session.delete', 'session.rename', 'session.task', 'attachment.chunks',
   ] }
   const p: Project = { id: 'p', name: 'Project', can_create: true, start_permissions: modes }
   const sessions: Thread[] = [{ id: 's', title: 'Current', project: p.id, can_archive: true, can_delete: true }]
@@ -448,4 +448,57 @@ test('a turn change, cancellation or refused steer keeps the original file witho
     assert.equal(commands.at(-1).type,dispatched?'message.steer':'attachment.cancel')
     assert.equal(!!r.uncertain,scenario==='unknown')
   }
+})
+
+for (const name of ['cc', 'codex', 'agy']) {
+  test(name + ' rename updates the exact room while keeping history, draft and queue', async t => {
+    const { c, visit, sessions, commands, deferred } = await fixture(t, name)
+    const r = await visit()
+    c.thread(r)!.can_rename = true
+    r.queue = [{ text: 'queued' }]
+    r.draft = 'keep this'
+    const m = c.management
+    m.open(r)
+    m.choose(m.menu!, 'rename')
+    const menu = m.menu!
+    assert.equal(menu.stage, 'rename')
+    for (const title of [' ', ' Current ', 'line\nbreak', 'a'.repeat(257)]) m.rename(menu, title)
+    assert.equal(commands.length, 0)
+    const saved = m.rename(menu, '  新标题 ✨ ')
+    m.rename(menu, 'duplicate')
+    assert.equal(commands.length, 1)
+    assert.equal(commands[0].type, 'session.manage')
+    assert.deepEqual(commands[0].body, { session_id:'s', project:'p', action:'rename', title:'新标题 ✨', confirmed:true })
+    assert.equal(r.title, 'Current')
+    sessions[0].title = '新标题 ✨'
+    deferred.resolve(result(true))
+    await saved
+    assert.equal(c.active, r)
+    assert.equal(r.title, sessions[0].title)
+    assert.equal(c.thread(r)?.title, sessions[0].title)
+    assert.equal(m.menu, undefined)
+    assert.equal(r.draft, 'keep this')
+    assert.deepEqual(r.queue, [{ text: 'queued' }])
+    assert.equal(r.history[0].text, 'first')
+  })
+}
+
+test('a refused or stale rename never removes a room or changes its title', async t => {
+  const { c, visit, commands, deferred } = await fixture(t)
+  const r = await visit()
+  const m = c.management
+  c.thread(r)!.can_rename = true
+  m.open(r)
+  m.choose(m.menu!, 'rename')
+  const menu = m.menu!
+  c.thread(r)!.can_rename = false
+  m.rename(menu, 'stale')
+  assert.equal(commands.length, 0)
+  c.thread(r)!.can_rename = true
+  const pending = m.rename(menu, 'pending')
+  deferred.resolve(result(false, 'not_available'))
+  await pending
+  assert.equal(m.menu?.stage, 'failed')
+  assert.equal(c.active, r)
+  assert.equal(r.title, 'Current')
 })

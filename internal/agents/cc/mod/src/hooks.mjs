@@ -1,4 +1,5 @@
-import { cfg, reviewState } from './state.mjs'
+import { cfg, reviewState, sessionState } from './state.mjs'
+import { deleteTool } from './management.mjs'
 import { validateSteer } from './commands.mjs'
 import { rememberPlan } from './plans.mjs'
 import { appendEffort, renderEffort, submitEffort } from './effort.mjs'
@@ -33,6 +34,8 @@ export function register(on) {
   // native streaming. Only wrap the calls delegated to this plugin. Observe
   // unrelated/parallel calls through the completed batch instead.
   const reviewed=['AskUserQuestion']
+  const nativeDelete=cfg.userPlugin&&!cfg.launch
+  if(nativeDelete)reviewed.push(deleteTool)
   if(cfg.writeRoot||cfg.dynamicDirectories)reviewed.push('Write')
   if(cfg.editRoot||cfg.dynamicDirectories)reviewed.push('Edit')
   if(cfg.commandRoot)reviewed.push('Bash')
@@ -52,14 +55,16 @@ export function register(on) {
       reviewState.promptHooks=true
     }catch{} // The command envelope and initial-step checks still apply.
   }
-  if(reviewState.promptHooks&&(cfg.writeRoot||cfg.editRoot)){
+  if(reviewState.promptHooks&&(cfg.writeRoot||cfg.editRoot||nativeDelete)){
     reviewState.promptHooks=false
     const tools=[]
+    if(nativeDelete)tools.push(deleteTool)
     if(cfg.writeRoot)tools.push('Write')
     if(cfg.editRoot)tools.push('Edit')
     try{
       on('classic.PreToolUse',{tool:tools},onPreTool)
       on('classic.PermissionRequest',{tool_name:tools},onRequest).catch(onRequestFailure)
+      sessionState.deleteHooks=nativeDelete
       reviewState.promptHooks=true
     }catch{} // Without a native prompt callback, leave the decision to Desktop.
   }

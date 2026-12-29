@@ -232,3 +232,17 @@ func TestAsyncReplayCannotResurrectClosedOrUnrelatedItems(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryPairsRepliesWithTheirOriginalQuestions(t *testing.T) {
+	answers := []asyncReply{{ID: asyncID("earlier", "0"), Question: "Archive or delete?", Answer: "Delete"}, {ID: asyncID("earlier", "1"), Question: "Which one?", Answer: "Only the failed one\nkeep the rest"}}
+	data, _ := json.Marshal(answers)
+	reply := item{Type: "userMessage", Content: []struct{ Type, Text string }{{"text", beginReplies + string(data) + endReplies}}}
+	entries := (turn{Items: []item{{Type: "agentMessage", Text: "An unrelated later question?"}, reply}}).appendHistory(nil, selection{})
+	if len(entries) != 2 || entries[0].Text != "Archive or delete?\nDelete\n\nWhich one?\nOnly the failed one\nkeep the rest" || len(entries[0].Replies) != 2 || entries[0].Replies[1].Question != answers[1].Question || entries[0].Replies[1].Answer != answers[1].Answer {
+		t.Fatal(entries)
+	}
+	reply.Content[0].Text = "quoting: " + reply.Content[0].Text
+	if e, _ := textEntry(reply, selection{}); len(e.Replies) > 0 || e.Text != reply.Content[0].Text {
+		t.Fatal("rewrote a user quote")
+	}
+}

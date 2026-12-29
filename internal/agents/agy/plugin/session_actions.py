@@ -287,8 +287,15 @@ class SessionActions:
 
     def manage_session(self, body):
         sid, project, action = body["session_id"], body.get("project"), body.get("action")
-        if (set(body) != {"session_id", "project", "action", "confirmed"} or body["confirmed"] is not True
-                or action not in ("archive", "delete") or not canonical(sid)
+        keys = {"session_id", "project", "action", "confirmed"}
+        if action == "rename":
+            keys.add("title")
+            title = body.get("title")
+            if (not isinstance(title, str) or not title or len(title) > 256 or title.strip() != title
+                    or any(ord(c)<32 or 127<=ord(c)<=159 for c in title)):
+                return
+        if (set(body) != keys or body["confirmed"] is not True
+                or action not in ("archive", "delete", "rename") or not canonical(sid)
                 or not (canonical(project) or project == GENERAL)):
             return
         with self.offers.lock:
@@ -317,9 +324,10 @@ class SessionActions:
                 or not self.private() or self.access.owner_id() != owner or not self.authorized(sid) or self.index.root_row(sid) != row):
             return
         atomic(receipt, {"action": action}, exclusive=True)
-        if action == "archive":
+        if action in ("archive", "rename"):
+            patch = {"title": title} if action == "rename" else {"archived": True}
             result = self.native("UpdateConversationAnnotations", {
-                "cascadeId": sid, "mergeAnnotations": True, "annotations": {"archived": True}})
+                "cascadeId": sid, "mergeAnnotations": True, "annotations": patch})
         else:
             result = self.native("DeleteCascadeTrajectory", {"cascadeId": sid})
         if result != {}:
@@ -331,6 +339,8 @@ class SessionActions:
                 break
             if not now or now[:2] != row[:2] or field(now[3], 4, 2) != trajectory.encode():
                 return
+            if action == "rename" and self.index.title_matches(sid, title):
+                break
             if action == "archive" and field(field(now[3], 15, 2) or b"", 4, 0) == 1:
                 break
             if time.monotonic() >= deadline:

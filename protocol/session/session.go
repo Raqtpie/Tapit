@@ -33,6 +33,7 @@ func (v List) Valid() bool {
 }
 
 type Info struct {
+	CanRename  bool     `json:"can_rename,omitempty"`
 	CanArchive bool     `json:"can_archive,omitempty"`
 	CanDelete  bool     `json:"can_delete,omitempty"`
 	Activity   Activity `json:"activity,omitempty"`

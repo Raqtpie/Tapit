@@ -27,3 +27,11 @@ func TestImageTailBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestViewImageTail(t *testing.T) {
+	index := 4
+	page := session.Page{SessionID: "s", Entries: []session.Entry{{Step: index, Role: "assistant", Process: &session.Process{Kind: "view", Viewed: 1}}}}
+	if err := readImages(strings.NewReader("\nGIF89a"), &page, []imageHeader{{&index, 6}}); err != nil || !page.Valid() || len(page.Entries[0].Outputs) != 1 || len(page.Entries[0].InputImages) != 0 {
+		t.Fatal("missing viewed image", err)
+	}
+}

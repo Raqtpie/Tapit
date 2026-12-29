@@ -76,6 +76,7 @@ type event struct {
 type command struct {
 	Task          *taskReceipt `json:"task,omitempty"`
 	suggested     *taskDispatch
+	Process       bool            `json:"process,omitempty"`
 	InputImages   bool            `json:"inputImages,omitempty"`
 	Management    *session.Manage `json:"management,omitempty"`
 	management    *managementBinding
@@ -385,6 +386,8 @@ func (b *bridge) handle(op string, v event) any {
 		return b.receiveHistoryImage(e, v)
 	case "/manage/arm":
 		return b.armManagement(e, v)
+	case "/manage/confirm":
+		return b.confirmDeletion(e, v)
 	case "/task/arm":
 		return b.armSuggested(e, v)
 	case "/native-stage", "/native-close":

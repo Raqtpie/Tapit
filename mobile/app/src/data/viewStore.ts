@@ -1,3 +1,4 @@
+import { pendingSteer } from './steerEcho.ts'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { createStore } from 'zustand/vanilla'
 import { shallow } from 'zustand/vanilla/shallow'
@@ -24,7 +25,7 @@ function transcript(c: Client) {
     expiredApprovalTurn: r.expiredApprovalTurn,
     desktopApprovalTurn: r.desktopApprovalTurn,
     offersContinuation: c.offersContinuation(r),
-    history: r.history, historyRequest: r.historyRequest, loaded: r.loaded, older: r.older,
+    steers: r.steers, history: r.history, historyRequest: r.historyRequest, loaded: r.loaded, older: r.older,
     taskResult: r.taskResult, outgoingFiles: r.outgoingFiles, attachments: r.attachments, upload: r.upload?.percent,
     cancelling: r.upload?.cancelled, picking: r.picking, uploadError: r.uploadError, sendingDraft: r.sendingDraft,
     live: r.live, outgoing: previewText(r), pending: r.pending, question: r.question,
@@ -39,8 +40,10 @@ function transcript(c: Client) {
 }
 
 function draftView(r?: Room) {
-  const text = r?.sendingDraft || (r && !r.id && r.outgoing) ? '' : r?.draft ?? ''
-  const hasText = !!text.trim() || !!r?.attachments?.length && !r.sendingDraft && !r.outgoing
+  const steer = pendingSteer(r)
+  const sending = r?.sendingDraft || (steer && !steer.item)
+  const text = sending || (r && !r.id && r.outgoing) ? '' : r?.draft ?? ''
+  const hasText = !!text.trim() || !!r?.attachments?.length && !sending && !r.outgoing
   const slash = text.startsWith('/') && !/\s/.test(text) ? text.toLowerCase() : ''
   return { text, hasText, slash, held: !!r?.heldDraft && hasText }
 }
@@ -51,7 +54,8 @@ function formView(r?: Room) {
 }
 
 function queueView(r?: Room) {
-  return r && { items: r.queue, paused: r.paused }
+  const item = pendingSteer(r)?.item
+  return r && { items: item ? r.queue.filter(q => q !== item) : r.queue, paused: r.paused }
 }
 
 function workspace(c: Client) {

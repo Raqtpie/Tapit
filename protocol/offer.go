@@ -141,9 +141,9 @@ func Negotiate(local, peer Offer) Offer {
 var hostFeatures = []struct{ domain, prefix, names string }{
 	{"attachments", "attachment.", "chunks steer"},
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
-	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.task session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
+	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start approval.expiry"},
-	{"telemetry", "session.", "timing activity step context changes"},
+	{"telemetry", "session.", "timing activity step context changes replies process"},
 }
 
 // ClientOffer describes the features understood by the mobile client.

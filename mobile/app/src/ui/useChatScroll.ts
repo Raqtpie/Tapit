@@ -201,7 +201,7 @@ export function useChatScroll(
   }, [controls])
   useEffect(() => {
     controls.layout()
-  }, [controls, turn, r.phase, outgoing, r.history, turnHeight, bottomInset])
+  }, [controls, turn, r.phase, outgoing, r.history, r.steers, turnHeight, bottomInset])
   return {
     list, jump, rows, tail, turnHeight, bottomInset,
     header: historyHeader(r, !!loadOlder, failed),

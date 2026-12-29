@@ -1,5 +1,6 @@
 import type { Client, ClientRuntime } from './client.ts'
 import { confirmedTitle } from './projects.ts'
+import { questionReply } from './questions.ts'
 import { type Json, type Room, refKey, roomKey } from './session.ts'
 import type { Upload } from './uploads.ts'
 
@@ -262,6 +263,8 @@ export class RoomSubmission {
     } else if (answering) {
       this.closedQuestions.set(r, answering.key, answering.turn_id, 'submitted')
       const first = answering.answers[0]
+      if (r.receiptFor && r.agent === 'codex' && this.ctx.catalog.capability(r, 'session.replies'))
+        r.receiptFor.reply = questionReply(answering)
       if (r.receiptFor && answering.questions.length === 1 && !first.custom)
         r.receiptFor.selection = first.selected.map((i) => answering.questions[0].options[i].label).join(' · ')
       r.receiptKey = 'receipt.questionSubmitted'

@@ -77,6 +77,7 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 		return e
 	}
 	presetID, failedID, archiveID, deleteID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	renameID := uuid.NewString()
 	slow := os.Getenv("TAPIT_TEST_AGY_SLOW_START") == "1"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -119,6 +120,11 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 			merges.Add(1)
 			ann := ""
 			switch {
+			case body.CascadeID == renameID && body.Annotations["title"] == "新标题":
+				ann = "\x0a\x09新标题"
+				if _, e := index.Exec("UPDATE conversation_summaries SET title=? WHERE conversation_id=?", body.Annotations["title"], renameID); e != nil {
+					t.Error(e)
+				}
 			case body.CascadeID == archiveID && body.Annotations["archived"] == true:
 				ann = "\x20\x01"
 			case body.CascadeID == presetID && body.Annotations["permissionPreset"] == "AGENT_PERMISSION_PRESET_AUTO":
@@ -200,7 +206,7 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 	if slow {
 		return
 	}
-	for _, name := range []string{"permission.start", "session.archive", "session.delete"} {
+	for _, name := range []string{"permission.start", "session.archive", "session.delete", "session.rename"} {
 		if !slices.Contains(c.Capabilities(), name) {
 			t.Fatal("missing", name)
 		}
@@ -220,18 +226,21 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 	if err != nil || strings.Count(string(argBytes), "\n") != 2 || !strings.Contains(string(argBytes), presetID) || strings.Contains(string(argBytes), failedID) {
 		t.Fatal("wrong recorded prompts", err)
 	}
-	if insert(archiveID) != nil || insert(deleteID) != nil {
+	if insert(renameID) != nil || insert(archiveID) != nil || insert(deleteID) != nil {
 		t.Fatal("fixture")
 	}
 	snapshot, err := c.List(ctx, session.List{Agent: "agy"})
 	if err != nil || len(snapshot.Projects) != 1 || !slices.Equal(snapshot.Projects[0].StartPermissions, []string{"review", "auto"}) {
 		t.Fatal("project options", err)
 	}
-	for action, id := range map[string]string{"archive": archiveID, "delete": deleteID} {
-		if !slices.ContainsFunc(snapshot.Sessions, func(row session.Info) bool { return row.ID == id && row.CanArchive && row.CanDelete }) {
+	for action, id := range map[string]string{"rename": renameID, "archive": archiveID, "delete": deleteID} {
+		if !slices.ContainsFunc(snapshot.Sessions, func(row session.Info) bool { return row.ID == id && row.CanArchive && row.CanDelete && row.CanRename }) {
 			t.Fatal("missing offer", action)
 		}
 		q := session.Manage{SessionID: id, Project: project, Action: action}
+		if action == "rename" {
+			q.Title = "新标题"
+		}
 		if c.Manage(ctx, q) == nil {
 			t.Fatal("missing confirmation accepted")
 		}
@@ -240,7 +249,7 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 			t.Fatal(action, err)
 		}
 	}
-	if merges.Load() != 3 || deletes.Load() != 1 {
+	if merges.Load() != 4 || deletes.Load() != 1 {
 		t.Fatal("unexpected host mutation count")
 	}
 }

@@ -26,7 +26,7 @@ func readImages(src io.Reader, page *session.Page, headers []imageHeader) error 
 	byStep := make(map[int]*session.Entry, len(page.Entries))
 	for i := range page.Entries {
 		e := &page.Entries[i]
-		if e.Role == "user" {
+		if e.Role == "user" || (e.Role == "assistant" && e.Process != nil && e.Process.Kind == "view") {
 			byStep[e.Step] = e
 		}
 	}
@@ -54,6 +54,10 @@ func readImages(src io.Reader, page *session.Page, headers []imageHeader) error 
 			return ErrUnavailable
 		}
 		e := byStep[*h.Step]
+		if e.Role == "assistant" {
+			e.Outputs = append(e.Outputs, session.Output{Data: raw})
+			continue
+		}
 		e.InputImages = append(e.InputImages, session.InputImage{
 			Name: fmt.Sprintf("image-%d.%s", len(e.InputImages)+1, ext),
 			Data: raw,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Image, Modal, Platform, Share, Text, View } from 'react-native'
+import { GalleryImage } from './GalleryImage'
 import { DocumentView, hasDocument } from './Visual'
 import { requireNativeModule } from 'expo'
 import { Directory, File, Paths } from 'expo-file-system'
@@ -29,7 +30,17 @@ function sizeLabel(size: number) {
   return size < 1048576 ? Math.ceil(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB'
 }
 
-export function FileSheet({ client, room, target, close }: Props) {
+export function FileSheet(props: Props) {
+  const { gallery, index = 0 } = props.target
+  const [page, setPage] = useState(index)
+  if (!gallery?.[page]) return <FileContent {...props} />
+  const ref = gallery[page]
+  return <Modal visible presentationStyle="fullScreen" onRequestClose={props.close}>
+    <FileContent key={page + ref.id} {...props} target={{ uri: ref.uri, ref, gallery, index: page }} select={setPage} />
+  </Modal>
+}
+
+function FileContent({ client, room, target, close, select }: Props & { select?: (page: number) => void }) {
   const p = usePalette(),
     t = useCopy(),
     safe = useSafeAreaInsets()
@@ -122,6 +133,27 @@ export function FileSheet({ client, room, target, close }: Props) {
     [loaded?.body, target.uri, isPreviewable, source],
   )
   const syntax = useMemo(() => lines && sourceRuns(lines, name), [lines, name])
+  if (select && target.gallery && target.index !== undefined) {
+    const page = target.index, count = target.gallery.length
+    const move = (delta: number) => {
+      if (!saving && page + delta >= 0 && page + delta < count) select(page + delta)
+    }
+    return <View style={[u.fill, { paddingTop: safe.top, paddingBottom: safe.bottom, backgroundColor: p.canvas }]}>
+      <Heading title={(page + 1) + ' / ' + count} back={close} />
+      {loaded ? <GalleryImage uri={loaded.file.uri} move={move} /> :
+        <View style={[u.fill, u.center]}>
+          {!status && <Text style={[u.note, {color: p.muted}]}>{t('files.loading')} {sizeLabel(received.bytes)} / {sizeLabel(received.size)}</Text>}
+        </View>}
+      {!!status && <Text style={[u.note, {padding: 12, textAlign: 'center', color: status === 'saved' ? p.live : p.warn}]}>
+        {t(messages[status])}
+      </Text>}
+      <View style={[u.line, {justifyContent: 'space-around', paddingVertical: 10}]}>
+        {count > 1 && <Action kind="bare" text={t('timeline.previousImage')} disabled={saving || page === 0} onPress={() => move(-1)} />}
+        <Action kind="soft" text={t(Platform.OS === 'android' ? 'files.save' : 'files.share')} disabled={!loaded || saving} onPress={() => void save()} />
+        {count > 1 && <Action kind="bare" text={t('timeline.nextImage')} disabled={saving || page === count - 1} onPress={() => move(1)} />}
+      </View>
+    </View>
+  }
   if (preview && hasDocument && loaded?.body)
     return (
       <Modal visible presentationStyle="fullScreen" onRequestClose={() => setPreview(false)}>

@@ -224,4 +224,4 @@ class SessionAccess:
                     edit=bool(self.edit_root()),stop_all=self.tree_enabled(),hook_pending=False,
                     read_presets=True,preset_origin=True,switch_presets=bool(self.delegated_modes()),read_models=True,
                     create=create, start_presets=create and annotations and bool(self.delegated_modes()),
-                    archive=annotations, delete=annotations)
+                    archive=annotations, delete=annotations, rename=annotations)

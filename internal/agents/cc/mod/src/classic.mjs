@@ -4,6 +4,7 @@ import { bound, same } from './binding.mjs'
 import { permissionMode } from './permissions.mjs'
 import { reviewPrompt } from './review.mjs'
 import { matches } from './inputs.mjs'
+import { deleteTool, deletionPre, deletionRequest } from './management.mjs'
 
 async function onSubmit($,e,next){
   const token=turnState.pending,p=token?.skill
@@ -33,6 +34,7 @@ async function onSubmit($,e,next){
   return prior
 }
 async function onPreTool($,e,next){
+  if(e.tool===deleteTool)return deletionPre($,e,next)
   const slot=reviewState.toolTrace?.last
   // 2.1.348 passes a ToolCallEnvelope here. If a newer host also
   // supplies session/prompt identity, both must agree.
@@ -42,6 +44,7 @@ async function onPreTool($,e,next){
   return next(e)
 }
 async function onRequest($,e,next){
+  if(e.tool_name===deleteTool)return deletionRequest($,e,next)
   // Capture the slot before yielding. The classic event has no tool_use_id.
   const slot=reviewState.toolTrace?.last,checked=slot?.screen
   const prior=await next(e)

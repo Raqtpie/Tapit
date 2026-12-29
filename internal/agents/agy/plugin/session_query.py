@@ -93,7 +93,7 @@ class SessionQuery:
             label=("Tapit 新会话" if created else "会话 %02d"%pos)if redact else title
             info=dict(id=sid,title=label or "未命名会话",project=project or "",steps=count or 0,created=created)
             if can_manage:
-                info.update(can_archive=True, can_delete=True)
+                info.update(can_archive=True, can_delete=True, can_rename=True)
             if activity:
                 if status=="CASCADE_RUN_STATUS_IDLE" and not busy:
                     info["activity"]="idle"
@@ -185,7 +185,9 @@ class SessionQuery:
 
     def history_page(self, sid, body, history, private, authorized, metadata):
         images = [] if body.get("include_input_images") is True and canonical(sid) else None
-        page = history(self.index.source, sid, body.get("before",0), body.get("limit",0) or 20, self.index.db, images)
+        process = images is not None and body.get("include_process") is True
+        page = history(self.index.source, sid, body.get("before", 0), body.get("limit", 0) or 20,
+                       self.index.db, images, **({"process": True} if process else {}))
         # A long walk or file replacement must not outlive a scope change.
         if not private() or not authorized(sid, cached=not images):
             raise ValueError()
@@ -196,6 +198,8 @@ class SessionQuery:
             if type(count) is not int or count < 0:
                 raise ValueError()
             images = [(idx, data) for idx, data in images if idx < count]
+            page["entries"] = [e for e in page["entries"]
+                               if e.get("process", {}).get("kind") != "view" or e["step"] < count]
             for entry in page["entries"]:
                 if not entry["text"] and entry["step"] >= count:
                     entry["text"] = "[Image]"

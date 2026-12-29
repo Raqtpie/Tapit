@@ -1,5 +1,13 @@
 export type DrawerSide = 'left' | 'right'
 
+// Desktop prompts may end in a line break. Android lays that out as
+// another line. Keep the original entry for copying and editing.
+export function userBubbleText(text: string) {
+  const end = text.trimEnd().length
+  const lineBreak = text.slice(end).search(/[\r\n\u2028\u2029]/)
+  return lineBreak < 0 ? text : text.slice(0, end + lineBreak)
+}
+
 export const drawerWidth = (width: number, side: DrawerSide) =>
   Math.max(1, Math.min(width - 32, side === 'left' ? 304 : 294))
 

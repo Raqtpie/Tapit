@@ -15,11 +15,12 @@ type managementReport struct {
 	Offers []managementOffer
 }
 type managementOffer struct {
-	ID, Project     string
-	Archive, Delete bool
-	seen            time.Time
+	ID, Project             string
+	Archive, Delete, Rename bool
+	ConfirmedDelete         bool
+	seen                    time.Time
 }
-type managementReceipt struct{ ID, Project, Action string }
+type managementReceipt struct{ ID, Project, Action, Title string }
 type managementBinding struct {
 	parent               parentOffer
 	sourceDir, targetDir string
@@ -28,6 +29,7 @@ type managementBinding struct {
 	deadline             time.Time
 	done                 <-chan struct{}
 	armed                bool
+	confirmed            bool
 }
 
 func (b *bridge) observeManagement(e *engine, v event) {
@@ -41,7 +43,13 @@ func (b *bridge) observeManagement(e *engine, v event) {
 	now := time.Now()
 	for _, o := range v.Management.Offers {
 		delete(e.management, o.ID)
-		if o.ID == v.ID || !localID.MatchString(o.ID) || (!o.Archive && !o.Delete) || o.Project == "" ||
+		// Older engines offered deletion after a check of the wrong
+		// argument shape. Only send this job to the updated plug-in.
+		o.Delete = o.Delete && o.ConfirmedDelete
+		if o.ID == v.ID {
+			o.Archive, o.Delete = false, false
+		}
+		if !localID.MatchString(o.ID) || (!o.Archive && !o.Delete && !o.Rename) || o.Project == "" ||
 			b.index[o.ID].Project != o.Project || b.desktopCheckout(o.ID) {
 			continue
 		}
@@ -60,18 +68,21 @@ func managementIdle(e *engine) bool {
 		!e.hasQuestion() && (e.ask == nil || !e.ask.open())
 }
 
-// Caller holds b.mu. The target may be asleep, but the operation must come
-// from a distinct idle Desktop engine. Never wake or repurpose the target.
+// Only renaming can use the target's own idle engine. Archiving and
+// deleting still require an independent engine for the catalog readback.
 func (b *bridge) canManage(id string, e *engine, target, project string, job *command) bool {
-	if id == target || !localID.MatchString(id) || !localID.MatchString(target) || project == "" ||
+	if !localID.MatchString(id) || !localID.MatchString(target) || project == "" ||
 		b.index[target].Project != project || b.dormant[target] != "" || b.desktopCheckout(target) ||
-		b.managing[target] != job || b.managing[id] != nil || !managementIdle(e) || e.job != job ||
+		b.managing[target] != job || id != target && b.managing[id] != nil || !managementIdle(e) || e.job != job ||
 		b.live(id) != e || time.Since(e.seen) > modeTTL {
 		return false
 	}
 	o := e.management[target]
 	if o.Project != project || time.Since(o.seen) > 15*time.Second {
 		return false
+	}
+	if id == target {
+		return o.Rename && (job == nil || job.Management != nil && job.Management.Action == "rename")
 	}
 	if t := b.engines[target]; t != nil && (t.job != nil || t.preparingReview || t.exiting() || t.ask != nil && t.ask.open() ||
 		b.live(target) != nil && !managementIdle(t)) {
@@ -80,13 +91,14 @@ func (b *bridge) canManage(id string, e *engine, target, project string, job *co
 	return true
 }
 
-func (b *bridge) managementChoices(target, project string) (archive, remove bool) {
+func (b *bridge) managementChoices(target, project string) (archive, remove, rename bool) {
 	for id, e := range b.engines {
 		o, ok := e.management[target]
 		if ok && b.canManage(id, e, target, project, nil) {
 			archive = archive || o.Archive
 			remove = remove || o.Delete
-			if archive && remove {
+			rename = rename || o.Rename
+			if archive && remove && rename {
 				break
 			}
 		}
@@ -95,7 +107,7 @@ func (b *bridge) managementChoices(target, project string) (archive, remove bool
 }
 
 func (o managementOffer) allows(action string) bool {
-	return action == "archive" && o.Archive || action == "delete" && o.Delete
+	return action == "archive" && o.Archive || action == "delete" && o.Delete || action == "rename" && o.Rename
 }
 
 func (b *bridge) reserveManagement(ctx context.Context, c *command) bool {
@@ -105,6 +117,9 @@ func (b *bridge) reserveManagement(ctx context.Context, c *command) bool {
 	}
 	var source *engine
 	for id, e := range b.engines {
+		if id == q.SessionID && q.Action != "rename" {
+			continue
+		}
 		if !e.management[q.SessionID].allows(q.Action) || !b.canManage(id, e, q.SessionID, q.Project, nil) {
 			continue
 		}
@@ -130,8 +145,12 @@ func (b *bridge) reserveManagement(ctx context.Context, c *command) bool {
 }
 
 func (b *bridge) currentManagement(e *engine, j *command) bool {
+	return j.management != nil && !j.management.armed && b.validManagement(e, j)
+}
+
+func (b *bridge) validManagement(e *engine, j *command) bool {
 	s, q := j.management, j.Management
-	if s == nil || q == nil || !q.Valid() || s.armed || time.Now().After(s.deadline) || s.parent.epoch != e.startEpoch ||
+	if s == nil || q == nil || !q.Valid() || time.Now().After(s.deadline) || s.parent.epoch != e.startEpoch ||
 		e.sid != j.SID || !b.canManage(j.ID, e, q.SessionID, q.Project, j) || !e.management[q.SessionID].allows(q.Action) ||
 		b.engines[q.SessionID] != s.target || s.target != nil && s.epoch != s.target.startEpoch {
 		return false
@@ -147,7 +166,7 @@ func (b *bridge) currentManagement(e *engine, j *command) bool {
 
 func matchesManagement(j *command, v event) bool {
 	q, m := j.Management, v.Managed
-	return q != nil && m != nil && v.Key == j.Key && q.Project == m.Project && q.SessionID == m.ID && q.Action == m.Action
+	return q != nil && m != nil && v.Key == j.Key && q.Project == m.Project && q.SessionID == m.ID && q.Action == m.Action && q.Title == m.Title
 }
 
 func (b *bridge) armManagement(e *engine, v event) any {
@@ -157,6 +176,19 @@ func (b *bridge) armManagement(e *engine, v event) any {
 	}
 	j.management.armed = true
 	return map[string]bool{"armed": true}
+}
+
+// The native permission prompt may arrive after a timeout or a rebind.
+// Resolve it at most once, only for the original confirmed delete job.
+func (b *bridge) confirmDeletion(e *engine, v event) any {
+	j := e.job
+	if j == nil || !j.taken || !matchesManagement(j, v) || j.Management.Action != "delete" ||
+		!j.Management.Confirmed || !nativeCallID.MatchString(v.Call) || j.management == nil ||
+		!j.management.armed || j.management.confirmed || !b.validManagement(e, j) {
+		return nil
+	}
+	j.management.confirmed = true
+	return map[string]bool{"confirmed": true}
 }
 
 // Only a matching readback of the native change can retire a catalog row.
@@ -170,10 +202,24 @@ func (b *bridge) finishManagement(j *command, v event) bool {
 		return false
 	}
 	if e := b.engines[id]; e != nil {
-		if e != j.management.target || e.startEpoch != j.management.epoch || e.job != nil ||
+		if e != j.management.target || e.startEpoch != j.management.epoch || e.job != nil && (e.job != j || j.Management.Action != "rename") ||
 			e.preparingReview || e.exiting() || e.ask != nil && e.ask.open() || b.live(id) != nil && !managementIdle(e) {
 			return false
 		}
+	}
+	if j.Management.Action == "rename" {
+		row, ok := b.index[id]
+		if !ok {
+			return false
+		}
+		if !b.cfg.Redact {
+			row.Title = j.Management.Title
+		}
+		b.index[id] = row
+		b.indexed = time.Time{}
+		return true
+	}
+	if e := b.engines[id]; e != nil {
 		e.clear()
 		delete(b.engines, id)
 	}

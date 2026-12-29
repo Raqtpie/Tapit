@@ -21,7 +21,7 @@ export type FileDownloadBatch = {
   done: boolean
   file_error?: string
 }
-export type FileTarget = { uri: string; ref?: FileRef }
+export type FileTarget = { uri: string; ref?: FileRef; gallery?: FileRef[]; index?: number }
 
 // Display only native deliveries registered by the computer. Markdown links
 // and arbitrary paths in an assistant reply still require an explicit tap.

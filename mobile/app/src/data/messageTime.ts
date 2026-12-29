@@ -122,16 +122,21 @@ export function replyFooters(messages: readonly Entry[], closeLast: boolean) {
     const row = messages[i]
     if (row.role !== 'assistant' || row.intermediate) continue
     const next = messages[i + 1]
-    if (next ? next.role === 'user' : closeLast) ends.add(row)
+    // Neither a local steer nor an answer to an in-turn question ends the turn.
+    if (next ? next.role === 'user' && next.step >= 0 && !next.replies?.length : closeLast) ends.add(row)
   }
   return ends
 }
 
-// Only final, completed replies have duration_ms in the history protocol.
-// A live or optimistic bubble has a negative step and can never claim completion.
-export function completionLabel(entry: Entry, locale: Locale, latestPhase?: Phase) {
-  if (entry.step < 0 || (latestPhase !== undefined && latestPhase !== 'completed')) return ''
+// A final reply can arrive without timing. Live completion is shown by the
+// turn header until a persisted reply takes over, never by an optimistic row.
+export function completionLabel(entry: Entry, locale: Locale, latestPhase?: Phase, activity = '') {
+  if (entry.role !== 'assistant' || entry.intermediate || entry.step < 0 ||
+      (latestPhase !== undefined && latestPhase !== 'completed')) return ''
   const elapsed = durationValue(entry, locale)
-  if (!elapsed) return ''
-  return formatCopy(langOf(locale), 'time.completedIn', { duration: elapsed })
+  const lang = langOf(locale)
+  if (!elapsed) return [formatCopy(lang, 'phase.completed'), activity].filter(Boolean).join(' · ')
+  return activity
+    ? formatCopy(lang, 'time.completedActivityIn', { activity, duration: elapsed })
+    : formatCopy(lang, 'time.completedIn', { duration: elapsed })
 }

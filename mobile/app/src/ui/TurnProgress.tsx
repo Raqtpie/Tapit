@@ -71,7 +71,7 @@ export function WrapUp({
   latest: boolean
 }) {
   const p = usePalette()
-  const { recap, ask, replies, reply_to } = entry.progress ?? {}
+  const { ask, replies, reply_to } = entry.progress ?? {}
   const show =
     latest &&
     room.agent === 'cc' &&
@@ -81,17 +81,13 @@ export function WrapUp({
     !room.outgoing &&
     !room.pending &&
     !room.question
-  const caption = !entry.progress?.tasks?.length && recap && !entry.text.includes(recap) ? recap : undefined
   const prompt = ask && !entry.text.includes(ask) ? ask : undefined
-  if (!caption && !prompt && !show) return null
+  // A recap paraphrases the visible reply. Only a separate question or
+  // actionable suggestions belong in the additional card.
+  if (!prompt && !show) return null
   const disabled = !client.online || !!room.historyRequest || !client.canPost(room)
   return (
     <View style={[s.card, { backgroundColor: p.surface, borderColor: p.border }]}>
-      {!!caption && (
-        <Text selectable style={[s.body, { color: p.sub }]}>
-          {caption}
-        </Text>
-      )}
       {!!prompt && (
         <Text selectable style={[s.ask, { color: p.text }]}>
           {prompt}

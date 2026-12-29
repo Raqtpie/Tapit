@@ -39,7 +39,48 @@ function imageRows(rows,api,start,end) {
   // not add a prompt if the requested range already began on that row.
   return j>0&&(start===0||inputPrompt(rows[start]))?empty:out
 }
-async function pageImages($,rows,end,limit) {
+// Match only successful, unique main-session calls. Neither filenames
+// nor tool arguments grant access to files. Use only inline result blocks.
+function viewedRows(rows,api,start,end,views) {
+  const calls=new Map(),results=new Map(),seen=new Set()
+  const main=row=>row&&!row.isMeta&&!row.isSynthetic&&!row.agentId&&!row.agent_id&&!row.name
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]
+    if(!main(r))continue
+    if(r.role==='assistant')for(const call of r.toolUses||[]){
+      const id=call?.tool_use_id
+      if(typeof id!=='string'||!id)continue
+      const blocked=calls.has(id)||call.isError||!call.tool||
+        ['mcp__visualize__show_widget','SendUserFile','mcp__ccd_turn__wrap_up','Agent','Task'].includes(call.tool)
+      calls.set(id,blocked?-1:i)
+    }
+    if(r.role==='user')for(const result of r.toolResults||[]){
+      const id=result?.tool_use_id
+      results.set(id,results.has(id)||result?.isError?-1:i)
+    }
+  }
+  const matched=new Map()
+  for(const row of api){
+    if(!main(row)||row.role!=='user'||!Array.isArray(row.content))continue
+    for(const b of row.content){
+      if(b?.type!=='tool_result')continue
+      const id=b.tool_use_id,call=calls.get(id),result=results.get(id)
+      if(seen.has(id)){matched.delete(id);continue}
+      seen.add(id)
+      if(!(call>=0)||result!==undefined&&result<=call||b.is_error||!Array.isArray(b.content))continue
+      const index=result!==undefined&&!rows[result].text?.trim()?result:call
+      if(index<start||index>=end||rows[index].text?.trim())continue
+      const images=b.content.filter(c=>c?.type==='image'&&inlineInput(c)).slice(0,128)
+      if(images.length)matched.set(id,{index,images})
+    }
+  }
+  for(const [id,{index,images}] of matched){
+    const list=views.get(index)?.images||[]
+    views.set(index,{id,images:list.concat(images).slice(0,128)})
+  }
+}
+
+async function pageImages($,rows,end,limit,views) {
   const id=sessionState.me?.id,sid=sessionState.sid,tail=rows[rows.length-1]?.uuid
   if(!id||!sid||!tail||end<1||rows.length>4096)return
   let start=end,n=0,user=false
@@ -48,24 +89,30 @@ async function pageImages($,rows,end,limit) {
     if(inputPrompt(row)&&row.uuid)user=true
     if(row?.text?.trim()&&(row.role==='user'||row.role==='assistant'))n++
   }
-  if(!user)return
+  if(!user&&!views)return
   // Cache only a short-lived negative result. No media, messages or
   // model-request contents are retained after a history read.
   const first=rows[start]?.uuid,last=rows.length-start,prior=sessionState.noImages
-  if(first&&prior&&prior.tail===tail&&prior.first===first&&prior.last===last&&prior.until>bridgeState.ticks)return
+  if(first&&prior&&prior.tail===tail&&prior.first===first&&prior.last===last&&prior.views===!!views&&prior.until>bridgeState.ticks)return
   try{
     if(!await bound($))return
     const api=await $.session.messages({as:'api',last})
     if(!Array.isArray(api)||api.length>4096||sessionState.sid!==sid||sessionState.me?.id!==id)return
-    if(!api.some(r=>r?.role==='user'&&Array.isArray(r.content)&&r.content.some(b=>b?.type==='image'))){
-      sessionState.noImages={first,tail,last,until:bridgeState.ticks+40}
+    const viewed=new Map()
+    if(views)viewedRows(rows,api,start,end,viewed)
+    if(!viewed.size&&!api.some(r=>r?.role==='user'&&Array.isArray(r.content)&&r.content.some(b=>b?.type==='image'))){
+      sessionState.noImages={first,tail,last,views:!!views,until:bridgeState.ticks+40}
       return
     }
     const matched=imageRows(rows,api,start,end)
-    if(!matched.size)return
+    if(!matched.size&&!viewed.size)return
     const check=await $.session.messages({last:1})
     if(!Array.isArray(check)||check.length!==1||check[0]?.uuid!==tail||sessionState.sid!==sid||
        sessionState.me?.id!==id||!await bound($))return
+    for(const [index,v] of viewed){
+      views.set(index,v)
+      matched.set(index,v.images)
+    }
     return matched
   }catch{} // A legacy/denied API view must not take ordinary history down.
 }
@@ -111,4 +158,4 @@ async function sendPageImages($,key,entries,images) {
   }catch{} // Leave a placeholder on partial transfer, never retry a chunk.
 }
 
-export { pageImages, sendPageImages }
+export { pageImages, sendPageImages, viewedRows }

@@ -160,6 +160,17 @@ export class SessionCatalog {
       .sort((a, b) => b.seen! - a.seen!)
       .slice(0, 4)
   }
+  renameConfirmed(r: Room, title: string) {
+    const host = this.client.current
+    if (!host || this.ctx.state.rooms.get(r.key) !== r) return
+    ++this.creationVersion
+    r.title = title
+    r.initialTitle = false
+    this.client.groups = this.client.groups.map(g => g.name === r.agent ? {
+      ...g, sessions: g.sessions.map(s => s.id === r.id && s.project === r.project ? { ...s, title } : s),
+    } : g)
+    this.snapshots.set(host.device, this.client.groups)
+  }
   removeConfirmed(r: Room) {
     const h = this.client.current
     if (!h || this.ctx.state.rooms.get(r.key) !== r) return
@@ -313,9 +324,9 @@ export class SessionCatalog {
     const result = await this.collect(agent, current)
     if (!result || !current() || result.group.partial || result.verify) return
     const offer = result.group.sessions.find(t => t.id === room.id && t.project === room.project)
-    if (!offer || !(offer.can_archive || offer.can_delete)) return
+    if (!offer || !(offer.can_archive || offer.can_delete || offer.can_rename)) return
     const sessions = agent.sessions.map(t => t.id === room.id && t.project === room.project ?
-      { ...t, can_archive: offer.can_archive, can_delete: offer.can_delete } : t)
+      { ...t, can_archive: offer.can_archive, can_delete: offer.can_delete, can_rename: offer.can_rename } : t)
     this.client.groups = this.client.groups.map(g => g === agent ? { ...g, sessions } : g)
     this.snapshots.set(this.client.current!.device, this.client.groups)
     this.client.emit()

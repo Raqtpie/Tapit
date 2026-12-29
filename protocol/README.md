@@ -14,13 +14,19 @@
 | `controls` | 会话、历史、停止、发消息、模型、权限和提问 |
 | `approvals` | 结构化审批、范围、目录层级、网络、变更和电脑端等待状态 |
 | `recovery` | 继续、继续受阻、审批等待超时和新建前准备 |
-| `telemetry` | 会话活动、时间、公开步骤 `step`、只读变更 `changes`、上下文用量 `context` |
+| `telemetry` | 会话活动、时间、公开步骤 `step`、只读变更 `changes`、上下文用量 `context`、历史问答 `replies`、过程记录 `process` |
 | `attachments` | 上传分块 `chunks`、带附件的中途引导 `steer` |
 | `push` | 设备级的 `fcm` 和 `apns`，通过连接的私有握手协商 |
 
 `SessionList.Intent` 默认为普通列表，`start-options` 查询首轮选项，`prepare-start` 只在用户主动准备指定项目时使用。`SessionHistory.Wake` 同样需要明确的用户操作。协商和轮询不会自动请求唤醒。
 
 ## 读取和审批
+
+协商 `telemetry.process` 后，历史中的助手行可带 `process`。类型 `note` 是公开进度，`answer` 仍须结合轮次结束状态判断，`view` 是工具查看的图片。`turn` 和 `after` 是可选的轮次与步骤定位标识。查看记录的 `viewed` 是图片数，`files` 与 `process.previews` 按序对应可用原图和缩略图。两者仅使用当前连接、宿主和会话的文件句柄。原图可能缺失，此时保留查看数量。未协商时宿主沿用旧的历史分页。
+
+协商 `telemetry.replies` 后，Codex 历史中的用户答复可带 `replies` 数组。每项包含原题 `question` 和回答 `answer`。文本字段保留可读的逐题问答，兼容只显示文本的客户端。历史问答不包含可再次提交的请求标识。
+
+会话管理通过 `session.manage` 指定 `session_id`、`project`、`action` 和 `confirmed`。重命名需协商 `controls.session.rename` 和 `agent.route`，目标行需有 `can_rename`。保存时发送 `action=rename` 和新名称 `title`。归档和删除不接受新名称。三种操作均需在宿主回读确认，结果不明时禁止自动重试。
 
 `session.read` 只传 `session_id`、可选的 `turn_id`、`step`、`offset`。偏移按 Unicode 码点计算。`session.read.result` 在 `delta`、`question`、`approval` 中恰选一项，并核对原会话。业务失败另用 `session.result`。
 

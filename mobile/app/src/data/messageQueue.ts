@@ -1,3 +1,4 @@
+import { finishSteer, previewSteer } from './steerEcho.ts'
 import type { Client, ClientRuntime } from './client.ts'
 import type { RoomSubmission } from './roomSubmission.ts'
 import { type Entry, type Pick, type Queued, type Room, type SuggestedTask, type TaskAction, validPick } from './session.ts'
@@ -105,6 +106,7 @@ export class MessageQueue {
     r.noteKey = undefined
     r.receiptKey = undefined
     r.receiptFor = undefined
+    const echo = previewSteer(r, text, item)
     let ids: string[] | undefined
     if (files?.length) {
       const progress = { percent: 0, cancelled: false }
@@ -116,6 +118,7 @@ export class MessageQueue {
       if (r.version !== version || r.upload !== progress) return false
       r.upload = undefined
       if (!ids || progress.cancelled || !current()) {
+        finishSteer(r, echo, false)
         r.action = ''
         if (item) r.paused = true
         if (!current()) r.noteKey = 'note.steerRejected'
@@ -129,9 +132,13 @@ export class MessageQueue {
     const reply = await this.ctx.connection.rpc('message.steer', {
       session_id: session, turn_id: turn, text, ...(ids && { attachments: ids }),
     }, r)
-    if (!reply || version !== r.version) return false
+    if (!reply || version !== r.version) {
+      finishSteer(r, echo, false)
+      return false
+    }
     r.action = ''
     const accepted = reply.type === 'session.result' && reply.body.accepted === true && reply.body.code === 'submitted'
+    finishSteer(r, echo, accepted)
     if (accepted) {
       if (item) r.queue = r.queue.filter(x => x !== item)
       else {

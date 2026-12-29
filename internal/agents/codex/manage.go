@@ -9,7 +9,7 @@ import (
 )
 
 // The v2 initialize response reports the server build, not an RPC inventory.
-// Both operations are in the non-experimental schema of this release line.
+// These operations are in the non-experimental schema of this release line.
 // Never probe a possibly destructive method to find out if it exists.
 func supportsManagement(userAgent string) bool {
 	name, _, _ := strings.Cut(userAgent, " (")
@@ -114,6 +114,16 @@ func (c *client) Manage(ctx context.Context, q session.Manage) error {
 	// No retries or alternate APIs, even if the response is lost. Send only
 	// the original native ID, never side chats, child IDs or filesystem paths.
 	var ack *struct{}
+	if q.Action == "rename" {
+		if err := c.call(ctx, "thread/name/set", object{"threadId": id, "name": q.Title}, &ack); err != nil || ack == nil {
+			return errUnavailable
+		}
+		named, err := c.managementRow(ctx, id, false)
+		if err != nil || named.ID != id || !p.matches(named) || named.ProjectID != p.Native || named.Name != q.Title {
+			return errUnavailable
+		}
+		return nil
+	}
 	err = c.call(ctx, "thread/"+q.Action, object{"threadId": id}, &ack)
 	c.mu.Lock()
 	delete(c.states, id)

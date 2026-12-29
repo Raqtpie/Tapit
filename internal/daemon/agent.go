@@ -281,7 +281,9 @@ func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostReque
 			if err := manager.Manage(ctx, *v); err != nil {
 				return err
 			}
-			f.files.forget(name, v.SessionID)
+			if v.Action != "rename" {
+				f.files.forget(name, v.SessionID)
+			}
 			return nil
 		})
 	case *message.Send, *message.Steer:
@@ -458,7 +460,7 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 					case "session.task":
 						_, implemented = client.(agents.TaskHandler)
 						implemented = implemented && adapter.Name() == "cc"
-					case "session.archive", "session.delete":
+					case "session.archive", "session.delete", "session.rename":
 						_, implemented = client.(agents.SessionManager)
 					default:
 						return false

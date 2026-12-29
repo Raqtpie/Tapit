@@ -667,3 +667,19 @@ test('a late question replay cannot outrun a terminal response after an approval
   assert.equal(c.store.getState().form, undefined)
   assert.equal(writes().length, 0)
 })
+
+test('confirmed Codex replies preserve every question and retire only against the matching reply', async () => {
+  const { questionReply, answeredInHistory } = await import('../src/data/questions.ts')
+  const f = questionForm('key', several())
+  f.answers = [
+    { id: 'choice', selected: [1] }, { id: 'many', selected: [0,1], custom: ' Extra ' },
+    { id: 'free', selected: [], custom: 'First line\nSecond line' },
+  ]
+  const receipt = questionReply(f)
+  assert.deepEqual(receipt.replies, [
+    { question: 'Which one?', answer: 'Second' }, { question: 'Which targets?', answer: 'First · Second · Extra' },
+    { question: 'Why?', answer: 'First line\nSecond line' },
+  ])
+  assert.ok(!answeredInHistory([{ ...receipt, replies: undefined }], receipt))
+  assert.ok(answeredInHistory([{ ...receipt, step: 81 }], receipt))
+})

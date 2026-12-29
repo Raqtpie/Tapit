@@ -1,3 +1,4 @@
+import { finishSteer, pendingSteer, reconcileSteers } from './steerEcho.ts'
 import { uploadLabels } from './uploads.ts'
 import { supportsStartRecovery } from './startRecovery.ts'
 import { parseQuestion } from './questions.ts'
@@ -55,6 +56,7 @@ export class RoomSync {
       }
       this.ctx.actions.trim(r)
       if (r.history.length) r.history = []
+      r.steers = undefined
       r.loaded = r.older = false
       r.live = ''
       r.offset = 0
@@ -65,6 +67,7 @@ export class RoomSync {
   suspendRoom(r: Room) {
     if (this.client.active === r) this.ctx.connection.cancelStream()
     r.sendingDraft = false
+    finishSteer(r, pendingSteer(r), false)
     if (!r.id || r.action === 'message.send' || r.upload) {
       r.outgoingFiles = undefined
       r.outgoing = undefined
@@ -242,6 +245,7 @@ export class RoomSync {
       this.client.emit()
       return
     }
+    const previousHistory = r.history
     const entries = res.body.entries.map(uploadLabels)
     const start = entries[0]?.step
     if (before) {
@@ -270,6 +274,7 @@ export class RoomSync {
           r.noteKey === 'note.historyOlderUnavailable' || r.noteKey === 'note.ccSyncPending' ||
           r.noteKey === 'note.ccHistoryPending')) r.noteKey = undefined
     }
+    reconcileSteers(r, previousHistory, !!before)
     if (before) r.older = !!res.body.more
     if (r === this.client.active) this.ctx.catalog.remember(r)
     this.client.emit()

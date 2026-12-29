@@ -1,6 +1,8 @@
-import { ActivityIndicator, Text, View } from 'react-native'
+import { useState } from 'react'
+import { ActivityIndicator, Text, TextInput, View } from 'react-native'
 import { useStore } from 'zustand'
 import type { Client } from '../data/client'
+import { validNewTitle, type SessionMenu } from '../data/sessionManagement'
 import { useCopy } from '../i18n'
 import { Action, AgentIcon, Sheet, titleOf, u, usePalette } from './design'
 
@@ -15,10 +17,12 @@ export function SessionActions({ c }: { c: Client }) {
   const current = c.management.available(room)
   const actions = menu.actions.filter(a => current.includes(a))
   const deleting = stage === 'delete'
-  const expired = !actions.length || (deleting && !actions.includes('delete')) || room.title !== menu.title
+  const renaming = stage === 'rename'
+  const expired = !actions.length || (deleting && !actions.includes('delete')) ||
+    (renaming && !actions.includes('rename')) || room.title !== menu.title
   const close = () => c.management.close(menu)
   return (
-    <Sheet title={t(deleting && !expired ? 'session.deleteTitle' : 'session.menu')} close={close}>
+    <Sheet title={t(expired ? 'session.menu' : deleting ? 'session.deleteTitle' : renaming ? 'session.rename' : 'session.menu')} close={close}>
       <View style={{ backgroundColor: p.code, borderRadius: 14, padding: 14, gap: 5 }}>
         <Text numberOfLines={3} style={[u.font, { color: p.text, fontWeight: '600' }]}>
           {menu.title || t('chat.untitled')}
@@ -34,10 +38,10 @@ export function SessionActions({ c }: { c: Client }) {
         <Text accessibilityLiveRegion="polite" style={[u.font, { color: p.sub }]}>
           {t(stage === 'failed' ? 'notice.manageUnknown' : 'session.changed')}
         </Text>
-      ) : (
+      ) : renaming ? <Rename c={c} menu={menu} /> : (
         <>
           {deleting && <Text style={[u.font, { color: p.text }]}>{t('session.deleteHint')}</Text>}
-          {!!(room.draft || room.queue.length) && (
+          {!!(room.draft || room.queue.length) && (actions.includes('delete') || actions.includes('archive')) && (
             <Text style={[u.small, { color: p.caution }]}>{t('session.unsent')}</Text>
           )}
           {deleting ? (
@@ -48,6 +52,8 @@ export function SessionActions({ c }: { c: Client }) {
             </View>
           ) : (
             <>
+              {actions.includes('rename') && <Action text={t('session.rename')} kind="soft"
+                onPress={() => void c.management.choose(menu, 'rename')} />}
               {actions.includes('archive') && <Action text={t('session.archive')} kind="soft"
                 onPress={() => void c.management.choose(menu, 'archive')} />}
               {actions.includes('delete') && <Action text={t('session.delete')} kind="danger"
@@ -58,4 +64,24 @@ export function SessionActions({ c }: { c: Client }) {
       )}
     </Sheet>
   )
+}
+
+function Rename({ c, menu }: { c: Client; menu: SessionMenu }) {
+  const [value, setValue] = useState(menu.title)
+  const t = useCopy(), p = usePalette()
+  const save = () => void c.management.rename(menu, value)
+  return <>
+    <TextInput autoFocus selectTextOnFocus value={value} onChangeText={setValue}
+      accessibilityLabel={t('session.newTitle')} placeholder={t('session.newTitle')}
+      placeholderTextColor={p.muted} autoCapitalize="none" autoCorrect={false}
+      returnKeyType="done" onSubmitEditing={save}
+      style={[u.font, { color: p.text, borderColor: p.border, borderWidth: 1,
+        borderRadius: 14, paddingHorizontal: 14, minHeight: 48 }]} />
+    {Array.from(value.trim()).length > 256 &&
+      <Text accessibilityLiveRegion="polite" style={[u.small,{ color: p.caution }]}>{t('session.titleTooLong')}</Text>}
+    <View style={{ ...u.line, gap: 10 }}>
+      <Action text={t('common.cancel')} kind="soft" style={u.fill} onPress={() => c.management.close(menu)} />
+      <Action text={t('session.save')} disabled={!validNewTitle(value,menu.title)} style={u.fill} onPress={save} />
+    </View>
+  </>
 }

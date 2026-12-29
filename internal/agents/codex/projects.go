@@ -307,6 +307,7 @@ func (c *client) List(ctx context.Context, q session.List) (session.Snapshot, er
 		info := c.info(p, t)
 		info.CanArchive = c.manageable(p, t)
 		info.CanDelete = info.CanArchive
+		info.CanRename = info.CanArchive
 		if q.IncludeActivity {
 			info.Activity = c.activity(t, p)
 		}

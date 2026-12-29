@@ -59,28 +59,28 @@ func (*Adapter) Detect() agents.Detection {
 func (a *Adapter) root() string { return filepath.Join(a.Home, "agy") }
 
 type Client struct {
-	PersistentRead                              bool
-	DynamicRead, DynamicWrite                   bool
-	Version                                     string
-	ProjectCount                                int
-	socket                                      string
-	sessionID                                   string
-	StopEnabled, WriteEnabled, CreateEnabled    bool
-	CommandsEnabled, StopAllEnabled             bool
-	NativeCommandEnabled                        bool
-	CommandProject                              string
-	SessionApprovals                            bool
-	OutsideSandbox                              bool
-	SessionReadRoot                             string
-	SessionWriteRoot                            string
-	EditEnabled                                 bool
-	HookPending                                 bool
-	QuestionsEnabled                            bool
-	ReadModels                                  bool
-	ReadSteps, ReadContext, ReadChanges         bool
-	GuideBound                                  bool
-	ReadPresets, SwitchPresets, PresetOrigin    bool
-	StartPresets, ArchiveEnabled, DeleteEnabled bool
+	PersistentRead                                             bool
+	DynamicRead, DynamicWrite                                  bool
+	Version                                                    string
+	ProjectCount                                               int
+	socket                                                     string
+	sessionID                                                  string
+	StopEnabled, WriteEnabled, CreateEnabled                   bool
+	CommandsEnabled, StopAllEnabled                            bool
+	NativeCommandEnabled                                       bool
+	CommandProject                                             string
+	SessionApprovals                                           bool
+	OutsideSandbox                                             bool
+	SessionReadRoot                                            string
+	SessionWriteRoot                                           string
+	EditEnabled                                                bool
+	HookPending                                                bool
+	QuestionsEnabled                                           bool
+	ReadModels                                                 bool
+	ReadSteps, ReadContext, ReadChanges                        bool
+	GuideBound                                                 bool
+	ReadPresets, SwitchPresets, PresetOrigin                   bool
+	StartPresets, ArchiveEnabled, DeleteEnabled, RenameEnabled bool
 }
 
 type reply struct {
@@ -106,6 +106,7 @@ type reply struct {
 		ReadPresets      bool                     `json:"read_presets"`
 		SwitchPresets    bool                     `json:"switch_presets"`
 		StartPresets     bool                     `json:"start_presets"`
+		Rename           bool                     `json:"rename"`
 		Archive          bool                     `json:"archive"`
 		Delete           bool                     `json:"delete"`
 		Managed          bool                     `json:"managed"`
@@ -231,12 +232,13 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 	c.PresetOrigin = c.ReadPresets && r.Data.PresetOrigin
 	c.SwitchPresets = c.ReadPresets && r.Data.SwitchPresets
 	c.StartPresets = c.CreateEnabled && c.SwitchPresets && r.Data.StartPresets
+	c.RenameEnabled = r.Data.Rename
 	c.ArchiveEnabled, c.DeleteEnabled = r.Data.Archive, r.Data.Delete
 	return c, nil
 }
 
 func (c *Client) Capabilities() []string {
-	v := []string{"session.list", "session.history", "message.model", "message.effort", "session.read", "message.send", "session.continue"}
+	v := []string{"session.list", "session.history", "session.process", "message.model", "message.effort", "session.read", "message.send", "session.continue"}
 	if c.GuideBound {
 		v = append(v, "message.steer")
 	}
@@ -269,6 +271,9 @@ func (c *Client) Capabilities() []string {
 		if c.StartPresets && c.SwitchPresets {
 			v = append(v, "permission.start")
 		}
+	}
+	if c.RenameEnabled {
+		v = append(v, "session.rename")
 	}
 	if c.ArchiveEnabled {
 		v = append(v, "session.archive")
@@ -329,6 +334,7 @@ func (c *Client) List(ctx context.Context, v session.List) (session.Snapshot, er
 		}
 		row.CanArchive = row.CanArchive && c.ArchiveEnabled
 		row.CanDelete = row.CanDelete && c.DeleteEnabled
+		row.CanRename = row.CanRename && c.RenameEnabled
 	}
 	return *r.Data.Snapshot, nil
 }
@@ -363,8 +369,9 @@ func (c *Client) History(ctx context.Context, h session.History) (session.Page, 
 	}
 	r, err := c.call(ctx, "history", struct {
 		session.History
-		Images bool `json:"include_input_images"`
-	}{h, true})
+		Images  bool `json:"include_input_images"`
+		Process bool `json:"include_process,omitempty"`
+	}{h, true, h.IncludeProcess})
 	if err != nil {
 		return session.Page{}, err
 	}
@@ -456,7 +463,7 @@ func (c *Client) Start(ctx context.Context, v session.Start) (session.Info, erro
 
 func (c *Client) Manage(ctx context.Context, q session.Manage) error {
 	if !q.Valid() || !q.Confirmed || !c.allowed(q.SessionID) ||
-		q.Action == "archive" && !c.ArchiveEnabled || q.Action == "delete" && !c.DeleteEnabled {
+		q.Action == "archive" && !c.ArchiveEnabled || q.Action == "delete" && !c.DeleteEnabled || q.Action == "rename" && !c.RenameEnabled {
 		return ErrUnavailable
 	}
 	r, err := c.call(ctx, q.Kind(), q)

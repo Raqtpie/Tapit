@@ -1,7 +1,7 @@
 import type { ClientRuntime, Room } from './client.ts'
 import { GENERAL } from './projects.ts'
 
-export type SessionAction = 'archive' | 'delete'
+export type SessionAction = 'rename' | 'archive' | 'delete'
 export type SessionMenu = {
   readonly room: Room
   readonly key: string
@@ -10,7 +10,12 @@ export type SessionMenu = {
   readonly title: string
   readonly epoch: number
   readonly actions: SessionAction[]
-  readonly stage: 'choose' | 'delete' | 'working' | 'failed'
+  readonly stage: 'choose' | 'rename' | 'delete' | 'working' | 'failed'
+}
+
+export function validNewTitle(title: string, previous: string) {
+  const next = title.trim()
+  return !!next && next !== previous && Array.from(next).length <= 256 && !/[\x00-\x1f\x7f-\x9f]/u.test(next)
 }
 
 // Confirmation is scoped to this selection and this connection. No local
@@ -26,7 +31,7 @@ export class SessionManagement {
     if (c.active !== r || !r.id || r.action || r.uncertain || this.menu ||
         !['completed', 'failed', 'cancelled'].includes(r.phase) ||
         !c.capability(r, 'agent.route') || this.available(r).length ||
-        !(c.capability(r, 'session.archive') || c.capability(r, 'session.delete'))) return
+        !(c.capability(r, 'session.rename') || c.capability(r, 'session.archive') || c.capability(r, 'session.delete'))) return
     await this.ctx.catalog.refreshActions(r)
   }
   available(r: Room): SessionAction[] {
@@ -36,6 +41,7 @@ export class SessionManagement {
         r.pending || r.question || r.phase === 'running' || r.phase === 'waiting' || r.phase === 'pending' ||
         !c.capability(r, 'agent.route') || c.permissions.changing(r) || c.modelSettings.changing(r)) return []
     const actions: SessionAction[] = []
+    if (row.can_rename === true && c.capability(r, 'session.rename')) actions.push('rename')
     if (row.can_archive === true && c.capability(r, 'session.archive')) actions.push('archive')
     if (row.can_delete === true && c.capability(r, 'session.delete')) actions.push('delete')
     return actions
@@ -62,8 +68,8 @@ export class SessionManagement {
   }
   choose(m: SessionMenu, action: SessionAction) {
     if (m.stage !== 'choose' || !this.current(m, action)) return
-    if (action === 'delete') {
-      this.menu = { ...m, stage: 'delete' }
+    if (action === 'delete' || action === 'rename') {
+      this.menu = { ...m, stage: action }
       this.ctx.client.emit()
       return
     }
@@ -72,7 +78,11 @@ export class SessionManagement {
   confirmDelete(m: SessionMenu) {
     if (m.stage === 'delete' && this.current(m, 'delete')) return this.execute(m, 'delete')
   }
-  private async execute(m: SessionMenu, action: SessionAction) {
+  rename(m: SessionMenu, title: string) {
+    if (m.stage === 'rename' && this.current(m, 'rename') && validNewTitle(title, m.title))
+      return this.execute(m, 'rename', title.trim())
+  }
+  private async execute(m: SessionMenu, action: SessionAction, title?: string) {
     const c = this.ctx.client, r = m.room
     const pending: SessionMenu = { ...m, stage: 'working' }
     this.menu = pending
@@ -82,13 +92,15 @@ export class SessionManagement {
     c.emit()
     const result = await this.ctx.connection.rpc('session.manage', {
       session_id: m.id, project: m.project || GENERAL, action, confirmed: true,
+      ...(action === 'rename' && { title }),
     }, r)
     if (this.menu !== pending || this.ctx.connection.generation !== m.epoch) return
     r.action = ''
     const accepted = result?.type === 'session.result' && result.body.accepted === true && result.body.code === 'submitted'
     if (accepted) {
       this.menu = undefined
-      this.ctx.catalog.removeConfirmed(r)
+      if (action === 'rename') this.ctx.catalog.renameConfirmed(r, title!)
+      else this.ctx.catalog.removeConfirmed(r)
     } else {
       this.menu = { ...m, stage: 'failed' }
     }

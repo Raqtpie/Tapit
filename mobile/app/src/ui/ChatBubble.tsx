@@ -2,18 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useCopy, uiLocale } from '../i18n.ts'
 import type { Client, Entry, Room } from '../data/client'
-import { clockLabel, completionLabel } from '../data/messageTime'
+import { clockLabel } from '../data/messageTime'
 import { fileTarget, type FileTarget } from '../data/replyFiles'
 import type { TurnStep } from '../data/telemetry'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { DeliveredFiles, SentFiles, UploadedImages } from './Attachments'
-import { CopyFeedback, type MessageHold } from './chatInteraction'
+import { CopyFeedback, userBubbleText, type MessageHold } from './chatInteraction'
 import { AgentIcon, Icon, titleOf, u, usePalette } from './design'
 import { LiveAnswer } from './LiveAnswer'
 import { TaskCard } from './SuggestedTask'
 import { Plan, WrapUp } from './TurnProgress'
 import { InlineVisual } from './Visual'
-import { TurnTimeline } from './TurnTimeline'
+import { TurnTimeline, ActivityImages, type ActivityContext } from './TurnTimeline'
+import type { TimelinePhase } from './timelinePresentation'
 
 export type BubbleActions = {
   openFile: (file: FileTarget) => void
@@ -31,17 +32,19 @@ export function Bubble({
   openEditor,
   openFile,
   steps,
+  timeline,
+  activity,
   onInspect,
   live,
   finalReply = false,
-}: { steps?: TurnStep[]; onInspect?: () => void; live?: { streamKey: string; disabled: boolean; streaming: boolean }; finalReply?: boolean; e: Entry; r: Room; c: Client } & BubbleActions) {
+}: { activity?: ActivityContext; steps?: TurnStep[]; timeline?: TimelinePhase; onInspect?: () => void; live?: { streamKey: string; disabled: boolean; streaming: boolean }; finalReply?: boolean; e: Entry; r: Room; c: Client } & BubbleActions) {
   const t = useCopy()
   const p = usePalette(),
     user = e.role === 'user'
   const [copied, setCopied] = useState(false)
   const locale = uiLocale()
   const clock = user || finalReply ? clockLabel(e.sent_at_ms, locale) : ''
-  const completion = finalReply ? completionLabel(e, locale) : ''
+  const text = user ? userBubbleText(e.text) : e.text
   const toolStyle = ({ pressed }: { pressed: boolean }) => [
     messageStyles.tool,
     { backgroundColor: pressed ? p.inset : undefined },
@@ -59,10 +62,10 @@ export function Bubble({
     <View style={{ alignItems: user ? 'flex-end' : 'flex-start', marginVertical: 8, gap: user ? 3 : 4 }}>
       {user && !!e.files?.length && <UploadedImages c={c} r={r} files={e.files} open={openFile} />}
       {user && !!e.uploadNames?.length && <SentFiles names={e.uploadNames} />}
-      {user && !e.text ? null : user ? (
+      {user && !text ? null : user ? (
         <View
           accessible
-          accessibilityLabel={e.text}
+          accessibilityLabel={text}
           accessibilityHint={t('chat.message.holdToEdit')}
           accessibilityActions={[{ name: 'longpress', label: t('chat.message.editAsDraft') }]}
           onAccessibilityAction={(event) => {
@@ -91,13 +94,24 @@ export function Bubble({
             backgroundColor: p.bubble,
           }}
         >
-          <Text selectable={false} style={{ fontSize: 14, lineHeight: 21, color: p.text }}>
-            {e.text}
-          </Text>
+          {e.replies?.length ? e.replies.map(({ question, answer }, i) => (
+            <View key={i} style={{ marginTop: i ? 12 : 0, gap: 4 }}>
+              <View style={{ borderLeftWidth: 2, borderLeftColor: p.muted, paddingLeft: 8 }}>
+                <Text style={{ fontSize: 13, lineHeight: 19, color: p.sub }}>{userBubbleText(question)}</Text>
+              </View>
+              <Text style={{ fontSize: 14, lineHeight: 21, color: p.text }}>{userBubbleText(answer)}</Text>
+            </View>
+          )) : (
+            <Text selectable={false} style={{ fontSize: 14, lineHeight: 21, color: p.text }}>
+              {text}
+            </Text>
+          )}
         </View>
       ) : (
         <>
-          <TurnTimeline steps={steps} onInspect={onInspect} completion={completion} running={!!steps && c.online && r.phase === 'running'} />
+          {e.process?.kind === 'view' && activity
+            ? <ActivityImages activity={activity} entry={e} />
+            : (!!steps || !!timeline || !!activity?.entries?.length) && <TurnTimeline activity={activity} steps={steps} onInspect={onInspect} phase={timeline} reply={e} />}
           {e.progress?.plan && !(r.phase==='running' && r.currentPlan?.turn===r.turn && e===r.history.at(-1)) && <Plan items={e.progress.plan} inspect={onInspect} />}
           {live
             ? <LiveAnswer {...live} copyCode={copyCode} agent={r.agent} source={e.text} exclude={exclude} imageLabel={t('chat.message.image')} />
@@ -107,7 +121,7 @@ export function Bubble({
           {e.progress && <WrapUp entry={e} room={r} client={c} latest={finalReply && e === r.history.at(-1)} />}
         </>
       )}
-      {!!e.text && (user || finalReply) && <View style={[messageStyles.tools, user && { marginRight: -5 }]}>
+      {!!text && (user || finalReply) && <View style={[messageStyles.tools, user && { marginRight: -5 }]}>
         {!!clock && <Text style={[messageStyles.time, { color: p.muted }]}>{clock}</Text>}
         <Pressable
           accessibilityRole="button"

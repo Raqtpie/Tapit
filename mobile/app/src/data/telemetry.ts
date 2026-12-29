@@ -200,6 +200,8 @@ type Visit = {
   textLength: number
   offset: number
   quietAfter: number
+  processStep?: string
+  processDue?: number
   last?: Poll
   due: Partial<Record<Poll, number>>
   turnFiles: Walk
@@ -367,6 +369,19 @@ export class Telemetry {
               r.currentPlan = active
               r.steps = next
               this.ctx.client.emit()
+            }
+            // Images live in history, not in the telemetry frame. Refresh once
+            // per burst of possible image results, without replacing a page
+            // walk, competing with a send, or polling unchanged tool rows.
+            const event = next?.findLast(s => s.status === 'completed' &&
+              (s.tool === 'read' || s.tool === 'web' || s.tool === 'other'))
+            if (event && r.phase === 'running' && this.current(r) === v && r.loaded &&
+                !r.historyRequest && !r.action && !r.pending && !r.question && !r.outgoing &&
+                r.history.length <= 20 && event.step_id !== v.processStep && Date.now() >= (v.processDue ?? 0) &&
+                this.ctx.catalog.group(r.agent)?.capabilities.includes('session.process')) {
+              v.processStep = event.step_id
+              v.processDue = Date.now() + 4000
+              void this.ctx.client.history(r)
             }
           } else {
             const next = contextFor(r, reply)
