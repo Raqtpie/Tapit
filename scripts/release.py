@@ -76,6 +76,11 @@ def prepare(tag, app):
         subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], check=True)
         release_notes(tag)
         previous = gh("release", "view", "--json", "tagName", "--jq", ".tagName")
+        # Creating a tag in the Releases UI can deliver a push for an already public build.
+        if previous == tag:
+            verify_published(tag)
+            print("published=true")
+            return
         require(version_tuple(tag) > version_tuple(previous), "Version must be newer than Latest")
         prior = json.loads(output("git", "show", f"{previous}:mobile/app/app.json"))["expo"]
         require(app["android"]["versionCode"] > prior["android"]["versionCode"],
@@ -117,6 +122,14 @@ def mac_name(tag):
     return f"tapit-{tag[1:]}-darwin-arm64.tar.gz"
 
 
+def verify_published(tag):
+    data = json.loads(gh("release", "view", tag, "--json", "isDraft,isPrerelease,assets"))
+    expected = {*artifacts(tag[1:], True), mac_name(tag), "SHA256SUMS"}
+    uploaded = {a["name"] for a in data["assets"] if a["state"] == "uploaded" and a["size"] > 0}
+    require(not data["isDraft"] and not data["isPrerelease"] and uploaded == expected
+            and len(data["assets"]) == len(expected), "Existing release is incomplete")
+
+
 def verify_mac(path, tag):
     """Read the expected CLI and its checksums without unpacking or executing the upload."""
     prefix = mac_name(tag)[:-len(".tar.gz")] + "/"
@@ -149,7 +162,7 @@ def read_draft(tag, head):
     require(rid.isdigit(), "Multiple releases for this tag")
     data = json.loads(gh("api", f"{RELEASES}/{rid}"))
     require(data["draft"] and data["target_commitish"] == head and data["name"] == f"Tapit {tag}"
-            and (data["body"] or "").strip() == release_notes(tag),
+            and (data["body"] or "").replace("\r\n", "\n").strip() == release_notes(tag),
             "Refusing to change a published or unrelated release")
     return data
 
