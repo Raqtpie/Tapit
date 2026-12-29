@@ -251,4 +251,4 @@ async function sampleTelemetry($,turn,terminal) {
   return {timeline,context}
 }
 
-export { beginTool, beginToolStep, finishTool, finishToolStep, maxToolSteps, reconcileTools, sampleTelemetry }
+export { localTarget, beginTool, beginToolStep, finishTool, finishToolStep, maxToolSteps, reconcileTools, sampleTelemetry }

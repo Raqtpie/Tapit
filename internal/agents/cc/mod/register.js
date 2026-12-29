@@ -1714,7 +1714,9 @@ async function allowedTargets($,mode) {
 // every field that is present. A different owner is never a pending read.
 async function readCreated($,target,detached=false) {
   const {id,cmd,p,source,until}=target
-  for(let i=0;i<10;i++){
+  // Native worktree setup can publish the new session before its path.
+  const attempts=cmd.worktree?25:10
+  for(let i=0;i<attempts;i++){
     if(i){
       if(await $.clock.now()+100>=until)break
       await $.clock.sleep(100)
@@ -1722,11 +1724,21 @@ async function readCreated($,target,detached=false) {
     if(!await source())throw Error('Source changed')
     const row=await get($,id,true)
     if(!row)continue
-    if(row.sessionId&&row.sessionId!==id||row.isRemote||row.isArchived||row.worktreePath||
-       row.cwd&&!same(row.cwd,p.path)||row.parentSessionId&&row.parentSessionId!==cmd.id||
+    if(row.sessionId&&row.sessionId!==id||row.isRemote||row.isArchived||
+       row.parentSessionId&&row.parentSessionId!==cmd.id||
        row.cliSessionId&&(row.cliSessionId===cmd.sid||target.sid&&row.cliSessionId!==target.sid))throw Error('Target changed')
     if(row.cliSessionId)target.sid=row.cliSessionId
+    if(!cmd.worktree&&(row.worktreePath||row.cwd&&!same(row.cwd,p.path)))throw Error('Unexpected checkout')
     if(!row.sessionId||!row.cwd||(!detached&&!row.parentSessionId)||detached&&row.detached!==true)continue
+    if(cmd.worktree){
+      if(!row.worktreePath)continue
+      const record=localRecord(row)
+      if(!record||same(row.cwd,p.path)||same(row.cwd,sessionState.workspace.path)||
+         target.checkout&&(target.checkout.cwd!==record.cwd||target.checkout.originCwd!==record.originCwd)||
+         !await source())throw Error('Wrong checkout')
+      target.checkout=record
+      return row
+    }
     if(!cmd.firstGate&&cmd.model&&(!row.model||cmd.effort&&!row.effort))continue
     if(descriptor(row)?.project!==p.id||!await source())throw Error('Unconfirmed target')
     return row
@@ -1738,7 +1750,9 @@ async function spawn($, cmd) {
   if(!cfg.create||cfg.launch||!p||creationState.child||turnState.active||turnState.pending||questionState.question||planState.modeFlight||
      (!cmd.firstGate&&!cmd.text?.trim())||!cmd.model&&cmd.effort)throw Error('Unavailable')
   if(cmd.mode&&(!cmd.firstGate||!(await firstModes($,await permissionMode($))).includes(cmd.mode)))throw Error('Unsupported first permission')
-  if(cmd.firstGate&&(!cmd.model&&!cmd.mode||!cfg.userPlugin||!gateID.test(cmd.key)))throw Error('Unsupported first message')
+  if(cmd.firstGate&&(!cmd.model&&!cmd.mode&&!cmd.worktree||!cfg.userPlugin||!gateID.test(cmd.key)))throw Error('Unsupported first message')
+  if(cmd.worktree&&(!cmd.firstGate||!cfg.discoverProjects||cmd.text||cmd.firstTitle||
+     typeof cmd.worktree.base!=='string'||!cmd.worktree.base||!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(cmd.worktree.revision)))throw Error('Invalid worktree start')
   const workspace=sessionState.workspace
   const unchanged=()=>sessionState.workspace===workspace&&cmd.id===sessionState.me?.id&&cmd.sid===sessionState.sid&&
     cfg.projects.includes(p)&&!turnState.active&&!turnState.pending&&!creationState.child&&!creationState.preparing&&!questionState.question&&!planState.modeFlight
@@ -1746,7 +1760,7 @@ async function spawn($, cmd) {
   const source=async()=>unchanged()&&await bound($)&&
     await $.clock.now()<started+(cmd.firstGate?14000:4400)&&unchanged()
   const options={}
-  if(cmd.model||cmd.mode){
+  if(cmd.model||cmd.mode||cmd.worktree){
     const choices=await modelChoices($,!!cmd.firstGate)
     const parent=await identify($)
     const report={}
@@ -1758,6 +1772,10 @@ async function spawn($, cmd) {
        p!==sessionState.workspace&&(cmd.previous!==parent.model||(cmd.previousLevel||'')!==(parent.effort||''))||
        cmd.previous&&cmd.previous!==parent.model||cmd.previousLevel&&cmd.previousLevel!==parent.effort||
        !await bound($)||cmd.sid!==sessionState.sid||cmd.id!==sessionState.me.id||turnState.active||turnState.pending||creationState.child||questionState.question||planState.modeFlight)throw Error('Unsupported start options')
+    if(cmd.worktree){
+      options.use_worktree=true
+      options.source_branch=cmd.worktree.base
+    }
     if(cmd.model)options.model=cmd.model
     if(cmd.effort)options.effort=cmd.effort
   }
@@ -1780,8 +1798,17 @@ async function spawn($, cmd) {
   const id=answer.sessionId||(ids?.length===1?ids[0]:undefined)
   if(typeof id!=='string'||!localID.test(id)||id===cmd.id)throw Error('No new session ID')
   // Only the readbacks may wait. Never re-submit either mutation.
-  const target={id,cmd,p,source,until:started+3200}
-  const row=await readCreated($,target),created=descriptor(row)
+  const target={id,cmd,p,source,until:started+(cmd.worktree?12000:3200)}
+  let row=await readCreated($,target)
+  if(cmd.worktree){
+    // This is only a candidate. The bridge verifies the actual Git checkout
+    // against the reserved project and commit before allowing a detach.
+    const check=await rpc($,'first/worktree',{key:cmd.key,createdCheckout:target.checkout,checkoutSID:target.sid},5100)
+    if(check?.confirmed!==true||!await source())throw Error('Unverified checkout')
+    // Re-read the exact child after the potentially slow Git verification.
+    row=await readCreated($,target,row.detached===true)
+  }
+  const created=cmd.worktree?sidebarEntry(row,p.id):descriptor(row)
   if(cmd.firstGate){
     // Release no user text until the newly created, separate Desktop
     // session has selected the model itself and confirmed its engine.
@@ -1843,28 +1870,30 @@ async function receiveFirst($,e,next) {
     if(!await sameTarget())throw Error('Target changed')
     // Only a positive wait reply permits another read. A lost claim may
     // already have consumed the one-shot handoff. Reserve time for settings.
-    const until=await $.clock.now()+4000
+    const attempts=row.worktreePath?70:40
+    const until=await $.clock.now()+attempts*100
     stage='claim'
     let pick
-    for(let i=0;i<40;i++){
+    for(let i=0;i<attempts;i++){
       if(i&&await $.clock.now()>=until)break
       const requested=await $.clock.now()
-      pick=await rpc($,'first/claim',{key})
+      pick=await rpc($,'first/claim',{key,path:sessionState.discovery?workspace.path:undefined})
       if(pick.wait!==true)break
       if(pick.remainingMs!==undefined){
         if(!Number.isSafeInteger(pick.remainingMs)||pick.remainingMs<=600)break
         deadline=Math.min(deadline,requested+pick.remainingMs-300)
       }
-      if(i===39||await $.clock.now()+100>=Math.min(until,deadline))break
+      if(i===attempts-1||await $.clock.now()+100>=Math.min(until,deadline))break
       await $.clock.sleep(100)
       if(!await sameTarget())throw Error('Target changed')
     }
-    if(pick.wait||!pick.model&&(!pick.permission||pick.effort)||pick.model&&!safeModel(pick.model)||
+    if(pick.wait||!pick.model&&(!pick.permission&&!pick.worktree||pick.effort)||pick.model&&!safeModel(pick.model)||
        pick.effort&&!levels.includes(pick.effort)||!await sameTarget())throw Error('No selection')
     const current=async()=>{
       const status=await get($,'self',true)
       if(!await sameTarget()||status&&(status.sessionId!==row.sessionId||status.cliSessionId&&status.cliSessionId!==sid||
-         descriptor(status)?.project!==workspace.id))throw Error('Target changed')
+         descriptor(status)?.project!==workspace.id||pick.worktree&&(!status.worktreePath||
+           !same(status.worktreePath,workspace.path))))throw Error('Target changed')
       return status
     }
     // Desktop metadata and the running engine publish separately. Only
@@ -1875,7 +1904,7 @@ async function receiveFirst($,e,next) {
         if(i)await $.clock.sleep(80)
         if(!unchanged())throw Error('Target changed')
         const status=await current()
-        if(!status||!status.model)continue
+        if(!status||!status.model||pick.worktree&&status.detached!==true)continue
         const engineModel=await $.session.model()
         if(!await sameTarget()||expected&&status.model!==previous.model&&status.model!==expected||
            expected!==previous.model&&engineModel&&engineModel!==previous.model&&engineModel!==expected||
@@ -1887,7 +1916,7 @@ async function receiveFirst($,e,next) {
     stage='settings'
     let actual=await settled(row,row.model)
     const before=pick.permission?await firstModeState($,actual):undefined
-    if(before&&actual.detached!==true)throw Error('Session not detached')
+    if((before||pick.worktree)&&actual.detached!==true)throw Error('Session not detached')
     if(!pick.model)pick.model=actual.model
     // A just-created target has not yet sent a full heartbeat. The only
     // gateway metadata it can inherit is the exact claim's verified ID
@@ -1910,7 +1939,7 @@ async function receiveFirst($,e,next) {
     const stillSelected=async()=>{
       if(!unchanged())return false
       const fresh=await current()
-      return !!fresh&&(!before||fresh.detached===true)&&fresh.model===actual.model&&fresh.effort===actual.effort&&
+      return !!fresh&&(!before&&!pick.worktree||fresh.detached===true)&&fresh.model===actual.model&&fresh.effort===actual.effort&&
         await $.session.model()===actual.model&&await sameTarget()
     }
     if(actual.model!==pick.model){
@@ -1935,9 +1964,10 @@ async function receiveFirst($,e,next) {
     const mode=before?await applyFirstMode($,before,pick.permission,current,stillSelected):undefined
     if(mode&&(!await stillSelected()||!await verifyFirstMode($,mode)))throw Error('Permission changed')
     stage='release'
-    const result=await rpc($,'first/release',{key,mode,turnEffort,modelState:{model:actual.model,effort:actual.effort}})
+    const result=await rpc($,'first/release',{key,path:pick.worktree?workspace.path:undefined,mode,turnEffort,
+      modelState:{model:actual.model,effort:actual.effort}},pick.worktree?5100:undefined)
     if(!result?.text?.trim()||!await sameTarget())throw Error('Missing first message')
-    if(mode&&(!await verifyFirstMode($,mode)||!await stillSelected()))throw Error('Permission changed')
+    if((mode||pick.worktree)&&(!await stillSelected()||mode&&!await verifyFirstMode($,mode)))throw Error('Settings changed')
     cmd={...pick,key,text:result.text,firstGate:true,firstMode:mode,firstBase:turnEffort?actual.effort:undefined}
     turnState.pending=cmd
     // The engine can receive a follow-up before the next discovery cycle.
@@ -2593,6 +2623,402 @@ function stoppedNotice($,e,next) {
   return next(e)
 }
 
+// src/panel.mjs
+// Only native relay envelopes have event. Text that happens to look like
+// a notification is never proof of an association or a PR's current state.
+const githubPR=/^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,11})$/
+function observePanelEvent($,e,next) {
+  const event=e.event,owner=sessionState.workspace
+  if(!cfg.redact&&!e.agentId&&owner&&sessionState.identified&&sessionState.me&&
+     e.origin?.kind==='task-notification'&&event?.source==='github'&&event.from==='system'&&Array.isArray(event.untrustedKeys)&&
+     !event.untrustedKeys.includes('pr')&&typeof event.data?.pr==='string'){
+    const m=githubPR.exec(event.data.pr)
+    if(m){
+      const merged=event.kind==='pull_request.closed'&&!event.untrustedKeys.includes('outcome')&&event.data.outcome==='merged'
+      const key=sessionState.me.id+'|'+sessionState.sid
+      if(sessionState.panelEvents?.key!==key||sessionState.panelEvents.owner!==owner)sessionState.panelEvents={key,owner,links:new Map()}
+      const links=sessionState.panelEvents.links
+      links.delete(m[0])
+      links.set(m[0],{kind:'pr',url:'https://github.com/'+m[1]+'/pull/'+m[2],status:merged?'merged-event':'event'})
+      if(links.size>24)links.delete(links.keys().next().value)
+    }
+  }
+  return next(e)
+}
+
+function panelLabel(s) {
+  if(typeof s!=='string'||s.length>512||/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(s))return
+  return s.trim()||undefined
+}
+
+// Resolve only an explicit direct relationship. A title, nested sidebar
+// position, or a sibling with the same cwd does not establish one.
+function panelParent(row) {
+  const a=row?.parentSessionId,b=row?.sideChat?.parentSessionId
+  if(a&&b&&a!==b)return
+  const id=a||b
+  if(typeof id==='string'&&localID.test(id)&&id!==row?.sessionId)return id
+}
+async function panelRelations($,self,report) {
+  const response=await host($,'list_sessions',{include_archived:false,limit:2000})
+  const rows=Array.isArray(response)?response:response?.sessions
+  if(!Array.isArray(rows))throw Error('No sidebar')
+  if(rows.length>=2000)report.incomplete=true
+  const byId=new Map()
+  for(const row of rows){
+    const id=row?.sessionId
+    if(typeof id==='string'&&localID.test(id))byId.set(id,byId.has(id)?null:row)
+  }
+  const parent=panelParent(self)
+  if(byId.get(self.sessionId)===null)throw Error('Ambiguous owner')
+  if(parent&&!byId.get(parent))report.incomplete=true
+  for(const [id,row] of byId){
+    if(id===self.sessionId||!row)continue
+    const child=panelParent(row)===self.sessionId
+    if(child===(id===parent))continue
+    if(row.isRemote||row.isArchived||typeof row.cwd!=='string'||!row.cwd.startsWith('/')||
+       row.cwd.length>4096||spareRoot(row.cwd)||row.worktreePath&&row.worktreePath!==row.cwd||
+       row.originCwd!=null&&(typeof row.originCwd!=='string'||row.originCwd.length>4096)||
+       row.cliSessionId!=null&&(typeof row.cliSessionId!=='string'||row.cliSessionId.length>256))continue
+    const side=child&&(row.sideChat===true||!!row.sideChat&&typeof row.sideChat==='object'&&!Array.isArray(row.sideChat))
+    if(report.relations.length>=128){report.incomplete=true;break}
+    report.relations.push({id,cwd:row.cwd,originCwd:row.originCwd,worktreePath:row.worktreePath,
+      sid:row.cliSessionId,kind:child?(side?'side':'child'):'parent',
+      parent:child?self.sessionId:parent,detached:child?row.detached===true:self.detached===true})
+  }
+}
+
+async function panelCopies($,root,report) {
+  const copy=await $.vcs.detect({path:root})
+  if(!copy||copy.vcs!=='git'||typeof copy.root!=='string'||!same(copy.root,root))return
+  report.worktrees.push({path:root,branch:panelLabel(copy.branch)})
+  const others=await $.vcs.list({path:root})
+  if(!Array.isArray(others))return
+  for(const row of others){
+    if(row?.vcs!=='git'||typeof row.path!=='string'||row.path.length>4096||!row.path.startsWith('/')||same(row.path,root))continue
+    if(report.worktrees.length>=64){report.incomplete=true;break}
+    report.worktrees.push({path:row.path,branch:panelLabel(row.branch)})
+  }
+}
+
+async function panelAgents($,root,add,tracked) {
+  const rows=await $.agent.list()
+  if(!Array.isArray(rows))return
+  const all=new Map()
+  for(const a of rows){
+    const id=a?.id
+    if(typeof id==='string'&&/^[A-Za-z0-9_.:-]{1,256}$/.test(id))all.set(id,all.has(id)?null:a)
+  }
+  for(const [id,a] of all){
+    tracked.add(id)
+    if(!a)continue
+    let cursor=id
+    const seen=new Set()
+    while(cursor){
+      const src=all.get(cursor)
+      if(seen.size>=32||seen.has(cursor)||src?.kind!=='local_agent'||src.teammateId||src.spawnedBy||
+         typeof src.cwd!=='string'||!same(src.cwd,root))break
+      seen.add(cursor)
+      cursor=src.parentId
+    }
+    if(cursor)continue
+    const status=['pending','running','waiting','idle','completed','failed','killed','paused'].includes(a.taskStatus)?a.taskStatus:a.status
+    add({kind:'agent',key:id,status:panelLabel(status),title:cfg.redact?'Agent':panelLabel(a.name)||panelLabel(a.label)||panelLabel(a.type)||'Agent',
+      detail:cfg.redact?undefined:panelLabel(a.description)})
+  }
+}
+
+function panelLink(text,add) {
+  // The linked title and URL are revalidated and canonicalized in Go.
+  if(typeof text!=='string')return
+  const links=/https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100}\/(pull|issues)\/[1-9][0-9]{0,11}(?![A-Za-z0-9_])/gi
+  for(const m of text.slice(0,12000).matchAll(links))add({kind:m[1].toLowerCase()==='pull'?'pr':'issue',url:m[0],status:'mentioned'})
+}
+
+async function panelSources($,add,report,tracked) {
+  const rows=await $.session.messages({last:512})
+  if(!Array.isArray(rows))throw Error('No messages')
+  if(rows.length>=512)report.incomplete=true
+  const main=rows.filter(row=>row&&!row.agentId&&!row.agent_id&&!row.isMeta&&!row.isSynthetic&&!row.isSidechain)
+  const results=new Map(),calls=new Set(),duplicates=new Set()
+  for(const row of main){
+    if(row.role==='user'&&Array.isArray(row.toolResults))for(const r of row.toolResults){
+      const id=r?.tool_use_id
+      if(results.has(id)||!calls.has(id))duplicates.add(id)
+      results.set(id,r&&!r.isError&&(r.isError===false||r.result!==undefined||typeof r.text==='string')?r:null)
+    }
+    if(row.role==='assistant'&&Array.isArray(row.toolUses))for(const call of row.toolUses){
+      if(calls.has(call?.tool_use_id))duplicates.add(call?.tool_use_id)
+      calls.add(call?.tool_use_id)
+    }
+  }
+  const lastUser=main.findLastIndex(r=>r.role==='user'&&!r.toolResults?.length)
+  const cards=turnCards(main.slice(Math.max(0,lastUser)))
+  for(const card of cards.values())for(const [i,p] of (card.plan||[]).entries())add({kind:'task',key:'plan-'+i,title:p.text,status:p.state})
+  for(let i=main.length-1;i>=0;i--){
+    const r=main[i]
+    if(r.role!=='assistant')continue
+    panelLink(r.text,add)
+    if(!Array.isArray(r.toolUses))continue
+    for(const use of r.toolUses){
+      const id=use?.tool_use_id
+      const outcome=results.get(id)
+      if(!id||duplicates.has(id)||use.isError||outcome===null||(!outcome&&use.result===undefined))continue
+      const result=outcome?.result??use.result
+      if(use.tool==='Agent'){
+        // Detached jobs may be evicted from agent.list; only the original
+        // Agent tool's own result can still identify them. Never open them.
+        const agent=use.agentId||result?.agentId
+        if(typeof agent==='string'&&!tracked.has(agent)&&/^[A-Za-z0-9_.:-]{1,256}$/.test(agent)&&
+           (!result?.agentId||result.agentId===agent)&&!result?.teammateId){
+          add({kind:'agent',key:agent,title:panelLabel(use.input?.description)||'Agent',
+            status:Number.isSafeInteger(use.durationMs)&&use.durationMs>=0?'completed':undefined})
+        }
+        continue
+      }
+      if(use.agentId||use.agent_id)continue
+      if(use.tool==='Read'){
+        const title=localTarget(result?.file?.filePath??result?.filePath??result?.file_path??use.input?.file_path)
+        if(title)add({kind:'file',title})
+      }else if(use.tool==='WebFetch'){
+        try{
+          const url=new URL(use.input?.url)
+          if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port){
+            add({kind:'web',url:url.origin})
+            panelLink(url.href,add)
+          }
+        }catch{}
+      }else if(use.tool==='Skill'){
+        const name=use.input?.skill
+        if(typeof name==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(name))add({kind:'skill',title:name})
+      }else if(typeof use.tool==='string'&&use.tool.startsWith('mcp__')){
+        const server=use.tool.split('__')[1]
+        if(server&&!server.startsWith('ccd_')&&server!=='visualize'&&/^[A-Za-z0-9_.-]{1,80}$/.test(server))add({kind:'mcp',title:server})
+      }
+    }
+  }
+}
+
+// The summary breakdown estimates locally. Never ask for the full
+// breakdown, which can submit a token-count request per file and tool.
+async function panelMemory($,add) {
+  const files=(await $.session.usage({breakdown:'summary'}))?.context?.breakdown?.memoryFiles
+  if(!Array.isArray(files))return
+  const counts=new Map()
+  for(const file of files){
+    if(!['User','Local','Project','Managed','AutoMem'].includes(file?.type))continue
+    counts.set(file.type,(counts.get(file.type)||0)+1)
+  }
+  for(const [title,n] of counts)add({kind:'memory',title,key:String(n)})
+}
+
+async function readPanel($,self) {
+  const owner=sessionState.workspace,id=sessionState.me?.id,sid=sessionState.sid
+  if(!owner||!id||self.sessionId!==id||self.cliSessionId&&self.cliSessionId!==sid||!await bound($))throw Error('Unbound panel')
+  const report={root:owner.path,relations:[],worktrees:[],items:[]}
+  const seen=new Set(),tracked=new Set()
+  const add=item=>{
+    const key=item.kind+'\0'+(item.kind==='memory'?item.title:item.key||item.url||item.title)
+    if(seen.has(key))return
+    if(report.items.length>=192){report.incomplete=true;return}
+    seen.add(key)
+    report.items.push(item)
+  }
+  if(!cfg.launch)try{await panelRelations($,self,report)}catch{report.incomplete=true}
+  try{await panelCopies($,owner.path,report)}catch{report.incomplete=true}
+  try{await panelAgents($,owner.path,add,tracked)}catch{report.incomplete=true}
+  if(!cfg.redact){
+    try{await panelMemory($,add)}catch{} // Optional on older host builds.
+    const ev=sessionState.panelEvents
+    if(ev?.key===id+'|'+sid&&ev.owner===owner)for(const item of ev.links.values())add(item)
+    try{await panelSources($,add,report,tracked)}catch{report.incomplete=true}
+  }
+  if(owner!==sessionState.workspace||id!==sessionState.me?.id||sid!==sessionState.sid||!await bound($))throw Error('Stale panel')
+  // Private Mod replies are capped at 2 MiB. Include escaped fields and
+  // account for up to three UTF-8 bytes per UTF-16 code unit.
+  for(const [rows,limit] of [[report.relations,192],[report.items,192],[report.worktrees,128]]){
+    let remaining=limit*1024
+    for(let i=0;i<rows.length;i++){
+      remaining-=JSON.stringify(rows[i]).length+1
+      if(remaining<0){rows.length=i;report.incomplete=true;break}
+    }
+  }
+  return report
+}
+
+// src/composer.mjs
+// The registration token never goes to the phone. A reloaded Mod cannot
+// execute an old menu entry just because its command name still exists.
+const slashWord=/^[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/
+const unsafeLabel=/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
+function commandChoice(row) {
+  const name=row?.name,source=row?.source,plugin=row?.plugin
+  if(typeof name!=='string'||name.length>128||!slashWord.test(name)||/^tapit-cc:/i.test(name))return
+  if(source==='builtin'){
+    if(plugin||!['compact','context'].includes(name))return
+  }else if(source==='plugin'){
+    if(typeof plugin!=='string'||!plugin||plugin.includes(':')||!name.startsWith(plugin+':'))return
+  }else if(source!=='user'||plugin||/^(?:compact|context)$/i.test(name))return
+  const description=typeof row.description==='string'?row.description.trim().replace(/\s+/gu,' '):''
+  if(unsafeLabel.test(description)||description.length>512||new TextEncoder().encode(description).length>512)return
+  return {name,source,description,...(plugin?{plugin}:{})}
+}
+async function readCommands($,cmd) {
+  if(cfg.launch)throw Error('No CLI commands')
+  const rows=await $.command.list()
+  if(!Array.isArray(rows))throw Error('No command list')
+  const seen=new Set(),duplicate=new Set(),items=[]
+  for(const r of rows){
+    if(typeof r?.name!=='string')continue
+    const key=r.name.toLowerCase()
+    if(seen.has(key))duplicate.add(key)
+    seen.add(key)
+  }
+  let incomplete=false
+  for(const r of rows){
+    const item=commandChoice(r)
+    if(!item||duplicate.has(item.name.toLowerCase()))continue
+    if(items.length===192){incomplete=true;break}
+    items.push(item)
+  }
+  if(cmd.op==='commands')sessionState.commandRegistration??=cmd.key
+  if(!sessionState.commandRegistration)throw Error('Refresh commands')
+  return {registration:sessionState.commandRegistration,tid:cmd.tid||'',items,incomplete}
+}
+function sameComposer(cmd) {
+  return !!cmd.id&&cmd.id===sessionState.me?.id&&cmd.sid===sessionState.sid&&
+    cmd.project===sessionState.workspace?.id&&sessionState.identified
+}
+function composerIdle(cmd,last) {
+  return sameComposer(cmd)&&turnState.last===last&&(last?.tid||'')===(cmd.tid||'')&&
+    !turnState.active&&!turnState.pending&&!turnState.steering&&!planState.modeFlight&&
+    !creationState.child&&!creationState.preparing&&!reviewState.review&&!reviewState.nativeReview&&!questionState.question
+}
+async function composerReady($,cmd,last,row) {
+  if(!composerIdle(cmd,last)||row.sessionId!==cmd.id||row.isRunning||row.cliSessionId&&row.cliSessionId!==cmd.sid)return false
+  const status=(await $.session.info()).state?.status
+  return (!status||status==='idle')&&await bound($)&&composerIdle(cmd,last)
+}
+function predictionText(answer) {
+  if(!answer?.isAnswered||typeof answer.text!=='string')return ''
+  const text=answer.text.trim()
+  if(!text||text==='NONE'||/^[!／/]/u.test(text)||unsafeLabel.test(text)||
+     text.length>512||new TextEncoder().encode(text).length>512)return ''
+  return text
+}
+async function generatePrediction($,cmd,last) {
+  if(!last||last.state!=='completed'||last.approvalExpired||!cmd.tid||cmd.tid==='idle'||turnState.prediction)
+    throw Error('No completed turn')
+  const stop=turnState.prediction=new AbortController()
+  const timer=$.clock.after(8000,()=>stop.abort())
+  try{
+    const grant=await rpc($,'composer/arm',{key:cmd.key})
+    if(grant?.armed!==true||!composerIdle(cmd,last)||stop.signal.aborted)throw Error('Turn changed')
+    // Preserve the main request's cache prefix. Do not submit a message,
+    // inspect history, change effort, or enable Claude's automatic suggestions.
+    const answer=await $.model.fork({prompt:'Suggest the next short message the user is likely to type, in their own language and style. Reply immediately with just that one line, without quotes, commands, tools or explanation. Do not grant approvals or include private details. If there is no clear next request, return NONE.'},{signal:stop.signal})
+    if(stop.signal.aborted||!composerIdle(cmd,last)||!await composerReady($,cmd,last,await identify($)))
+      throw Error('Stale suggestion')
+    return {prediction:{session_id:cmd.id,project:cmd.project,turn_id:cmd.tid,text:predictionText(answer)}}
+  }finally{
+    timer.cancel()
+    if(turnState.prediction===stop)turnState.prediction=null
+  }
+}
+
+function commandText(text) {
+  if(typeof text!=='string')return ''
+  // A terminal host may style even /context. Keep plain, visible output
+  // only. Neither hidden model context nor arbitrary error objects belong
+  // in the reply to a paired device.
+  const clean=text.replace(/\x1b\[[0-9;]*m/g,'').trim()
+  if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(clean))return ''
+  const bytes=new TextEncoder().encode(clean)
+  if(bytes.length<=4096)return clean
+  let end=4093
+  while((bytes[end]&192)===128)end--
+  return new TextDecoder().decode(bytes.slice(0,end)).trimEnd()+'…'
+}
+// A prompt-based skill can start a turn without returning any command
+// text. Require the plugin's exact command and the observed main turn.
+function commandPrompt(e) {
+  const run=turnState.hostCommand
+  if(!run)return true
+  if(e.command.name!==run.name||e.command.args.trim()!==run.args.trim()||e.turnId||run.prompt||!composerIdle(run.cmd,run.last))return false
+  run.prompt=e.text
+  return true
+}
+function commandTurn(e) {
+  const run=turnState.hostCommand
+  if(!run?.prompt||run.tid||!sameComposer(run.cmd))return
+  // Claude's skill expansion reaches turn.start as a command envelope.
+  const header='<command-message>'+run.name+'</command-message>\n<command-name>/'+run.name+'</command-name>'
+  const args=run.args.trim()
+  if(e.text===run.prompt||e.text===header+'\n<command-args>'+args+'</command-args>'||!args&&e.text===header)run.tid=e.turnId
+}
+// In SDK hosts /compact has no command output, and session.compact() as
+// a direct plugin call is unavailable. Observe only the token counts of
+// this exact manual operation. Never inspect either set of messages.
+async function observeCompact($,e,next) {
+  const run=turnState.hostCommand
+  if(e.agentId||e.trigger!=='manual'||run?.name!=='compact'||run.compacting||
+     (e.instructions||'').trim()!==run.args.trim()||!composerIdle(run.cmd,run.last))return next(e)
+  run.compacting=true
+  const result=await next(e)
+  if(turnState.hostCommand===run&&result?.skip===undefined&&Number.isSafeInteger(result?.tokensBefore)&&
+     Number.isSafeInteger(result.tokensAfter)&&result.tokensBefore>=0&&result.tokensAfter>=0)
+    run.compacted='/compact · '+result.tokensBefore+' → '+result.tokensAfter+' tokens'
+  return result
+}
+async function runHostCommand($,cmd,last) {
+  const commandList=await readCommands($,cmd)
+  if(!await composerReady($,cmd,last,await identify($)))throw Error('Command unavailable')
+  const grant=await rpc($,'composer/arm',{key:cmd.key,commandList})
+  const item=commandList.items.find(c=>c.name===grant?.name)
+  if(grant?.armed!==true||!item||!composerIdle(cmd,last)||item.name==='context'&&cmd.text)throw Error('Command refused')
+  // Never fall back to prompt.submit or to a command of a different origin.
+  const fresh=(await readCommands($,cmd)).items.find(c=>c.name===item.name)
+  if(!fresh||fresh.source!==item.source||fresh.plugin!==item.plugin||fresh.description!==item.description||
+     sessionState.commandRegistration!==commandList.registration||!composerIdle(cmd,last))throw Error('Menu changed')
+  const run=turnState.hostCommand={cmd,last,name:item.name,args:cmd.text||''}
+  try{
+    const answer=await $.command.run({command:run.name,args:run.args})
+    const text=run.compacted||commandText(answer?.text)
+    // A host can resolve command.run before it delivers prompt.submit.
+    // Wait for turn.start to publish its ID to Go before acknowledging it.
+    if(!text&&item.source!=='builtin')
+      for(let i=0;i<45&&!run.tid&&turnState.hostCommand===run;i++)await $.clock.sleep(50)
+    if(turnState.hostCommand!==run||!await bound($)||!sameComposer(cmd))throw Error('Engine changed')
+    if(run.tid)return {commandResult:{name:run.name,tid:run.tid}}
+    if(!text||!composerIdle(cmd,last))throw Error('Unconfirmed command')
+    return {commandResult:{name:run.name,text}}
+  }finally{
+    if(turnState.hostCommand===run)turnState.hostCommand=null
+  }
+}
+async function composerCommand($,cmd,row) {
+  const last=turnState.last
+  if(turnState.hostCommand||!await composerReady($,cmd,last,row))throw Error('Busy')
+  if(cmd.op==='commands'){
+    const commandList=await readCommands($,cmd)
+    if(!composerIdle(cmd,last))throw Error('Session changed')
+    return {commandList}
+  }
+  if(cmd.op==='runCommand'&&cfg.launch)throw Error('No CLI commands')
+  // Keep heartbeats, approval delivery and stop available while the host
+  // resolves the action. Each operation receives one keyed acknowledgement.
+  $.clock.after(1,async()=>{
+    let result={ok:false}
+    try{
+      if(!await composerReady($,cmd,last,await identify($)))throw Error('Session changed')
+      const response=cmd.op==='predict'?await generatePrediction($,cmd,last):await runHostCommand($,cmd,last)
+      result={ok:true,...response}
+    }catch{}
+    if(sameComposer(cmd))await emit($,'ack',{key:cmd.key,...result})
+  })
+  return {deferred:true}
+}
+
 // src/commands.mjs
 function currentSteer(cmd,t) {
   return !cfg.launch&&!!t&&t===turnState.active&&t.state==='running'&&t.tid===cmd.tid&&
@@ -2642,6 +3068,7 @@ async function execute($,cmd) {
     return {}
   }
   const row=await identify($)
+  if(cmd.op==='panel')return {panel:await readPanel($,row)}
   if(cmd.op==='fileAccess'){
     if(typeof cmd.text!=='string'||!cmd.text)throw Error('Missing file')
     const check=await $.tool.check({tool:'Read',input:{file_path:cmd.text}})
@@ -2655,6 +3082,7 @@ async function execute($,cmd) {
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
+  if(['commands','runCommand','predict'].includes(cmd.op))return composerCommand($,cmd,row)
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))
   if(cmd.op==='manage'&&!cfg.launch)return manageDesktop($,cmd)
   if(cmd.op==='create'&&!cfg.launch)return spawn($,cmd)
@@ -2701,7 +3129,7 @@ async function poll($,initialTurn=false) {
   try {
     if(sessionState.discovery&&(!sessionState.workspace||bridgeState.ticks%16===0)){
       const d=sessionState.discovery
-      if(d.retired){bridgeState.timer?.();bridgeState.timer=null;sessionState.workspace=null;return}
+      if(d.retired){stopHeartbeat();sessionState.workspace=null;return}
       if(!sessionState.workspace&&d.attempts++%4!==0)return
       const synced=await syncProjects($,d)
       if(d!==sessionState.discovery||!sessionState.workspace||creationState.preparing)return
@@ -2733,6 +3161,7 @@ async function poll($,initialTurn=false) {
             if(selected&&first.length&&cfg.projects.length>1)selected.startProjects=targets
             if(selected&&full.gated&&first.length){
               selected.firstGate=true
+              if(cfg.discoverProjects)selected.worktree=true
               const modes=await firstModes($,mode)
               if(modes.length)selected.startPermissions=modes
               if(full.omitted&&!selected.effort){
@@ -2769,6 +3198,7 @@ async function poll($,initialTurn=false) {
     if(self!==sessionState.me||engine!==sessionState.sid||pulse?.nativeIdle&&!freshIdle()||
        pulse?.nativePending&&(witness!==reviewState.nativeReview||witness.restored&&turnState.active))return
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
+      canPanel:verified,canCommands:verified&&!cfg.launch,canPredict:verified,
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
       creationNotes:cfg.create&&!cfg.launch&&verified&&mode&&creationState.creation?.version===mode.version&&!planState.modeFlight&&!turnState.pending&&!turnState.active&&!creationState.child&&!questionState.question?creationState.creation.notes:undefined,
@@ -2798,7 +3228,7 @@ async function poll($,initialTurn=false) {
       reviewState.nativeScopes=reviewState.nativeReviews&&heartbeat.nativeScopes===true
       if(pulse?.nativeIdle&&reviewState.nativeReviews)reviewState.nativeIdleSent=true
     }
-    if(heartbeat.retire){bridgeState.timer();sessionState.workspace=null;sessionState.me=null;turnState.pending=null;turnState.active=null;turnState.lastAnswer=null;turnState.observation=null;turnState.metadata.clear();return}
+    if(heartbeat.retire){stopHeartbeat();sessionState.workspace=null;sessionState.me=null;turnState.pending=null;turnState.active=null;turnState.lastAnswer=null;turnState.observation=null;turnState.metadata.clear();return}
     bridgeState.ticks++
     if(creationState.preparing)return
     if(!cfg.launch&&(!sessionState.me||heartbeat.refresh||bridgeState.ticks%40===0)){
@@ -2831,6 +3261,15 @@ async function poll($,initialTurn=false) {
       if(heartbeat.op==='create'&&result.ok&&creationState.child)await detach($)
     }else if(creationState.child&&bridgeState.ticks%4===0)await detach($)
   }catch{planState.exitDisplay=null;reviewState.desktopWaitEnabled=false}finally{bridgeState.busy=false}
+}
+
+// Current engines return a cancellation handle. Older engines return
+// the disposer itself. Neither should keep polling a retired binding.
+function stopHeartbeat() {
+  const timer=bridgeState.timer
+  bridgeState.timer=null
+  if(typeof timer==='function')timer()
+  else timer?.cancel()
 }
 
 function startHeartbeat($) {
@@ -3125,6 +3564,8 @@ function onRequestFailure($,e,next){
 
 // src/session.mjs
 async function onSessionStart($,e,next){
+  turnState.prediction?.abort()
+  turnState.prediction=turnState.hostCommand=sessionState.commandRegistration=undefined
   modelStore.gatewayCache=modelStore.desktopMenu=creationState.preparing=undefined
   modelStore.gatewayLevels=modelStore.usedGateway=modelStore.gatewayRoute=undefined
   taskState.tree=null;taskState.taskSupport=undefined;taskState.stoppedTasks.clear()
@@ -3145,8 +3586,8 @@ async function onSessionStart($,e,next){
   reviewState.desktopWaitEnabled=false
   reviewState.nativeReview=reviewState.restoredTurn=null
   creationState.child=null
-  if(bridgeState.timer)bridgeState.timer()
-  bridgeState.timer=null;sessionState.workspace=null;sessionState.sid=null;sessionState.discovery=null;sessionState.spare=null;bridgeState.ticks=0
+  stopHeartbeat()
+  sessionState.workspace=null;sessionState.sid=null;sessionState.discovery=null;sessionState.spare=null;bridgeState.ticks=0
   sessionState.me=null;turnState.last=null;turnState.lastAnswer=null;turnState.active=null;turnState.pending=null;turnState.observation=null;turnState.metadata.clear()
   const p=findProject(e.cwd)
   if(!p&&cfg.userPlugin&&!cfg.launch&&spareRoot(e.cwd)){
@@ -3185,6 +3626,7 @@ async function onTurnStart($,e,next){
   const warming=sessionState.spare&&!e.agentId
   if(warming&&!await attachSpare($,sessionState.spare))return next(e)
   if(sessionState.workspace&&!e.agentId){
+    turnState.prediction?.abort()
     // A delayed idle sample must never retire this or any later turn.
     reviewState.nativeIdleSent=true
     if(reviewState.nativeReview)await closeNative($,reviewState.nativeReview)
@@ -3221,6 +3663,7 @@ async function onTurnStart($,e,next){
       await poll($,true)
     }else if(sessionState.me){
       await emit($,'turn',{turn:t})
+      commandTurn(e)
       // A marked first prompt may have attached a spare before turn.start.
       if(t.firstKey)await poll($,true)
     }
@@ -3570,8 +4013,11 @@ async function* onStep($,e,next){
       if(e.index===0&&e.model===t.model&&(!t.effort||(t.firstBase||t.effort)===e.effort)&&await bound($)){
         const mode=await verifyFirstMode($,t.firstMode)
         if(t!==turnState.active)throw Error('Turn changed')
-        const ok=await rpc($,'first/step',{key,tid:t.tid,mode,turnEffort:t.firstBase?step.effort:undefined,modelState:{model:e.model,effort:e.effort}})
-        accepted=!!ok&&!ok.retire&&(!mode||!!await verifyFirstMode($,mode))&&turnState.active===t
+        const checkout=sessionState.discovery?.binding?.worktree
+        if(checkout&&((await identify($)).detached!==true||!await bound($)))throw Error('Checkout changed')
+        const ok=await rpc($,'first/step',{key,path:checkout?sessionState.workspace?.path:undefined,tid:t.tid,mode,
+          turnEffort:t.firstBase?step.effort:undefined,modelState:{model:e.model,effort:e.effort}},checkout?5100:undefined)
+        accepted=!!ok&&!ok.retire&&(!checkout||await bound($))&&(!mode||!!await verifyFirstMode($,mode))&&turnState.active===t
       }
     }catch{}
     if(!accepted){
@@ -3663,14 +4109,19 @@ export function register(on) {
   // the three hook parameters here, even for a direct method delegation.
   const first=cfg.create&&cfg.userPlugin&&!cfg.launch
   if(!cfg.launch){
+    try{on('session.receive',observePanelEvent)}catch{} // Optional native relay metadata.
     if(cfg.userPlugin&&cfg.desktopModes)on('prompt.attachment',{type:['plan_mode','plan_mode_reentry','plan_mode_exit']},rememberPlan)
     on('skill.prompt',renderEffort)
+    on('session.compact',{trigger:'manual'},observeCompact)
     on('session.append',{door:['command','prompt']},appendEffort)
   }
   if(!cfg.launch||cfg.stopAll)on('prompt.submit',($,e,next)=>{
     if(!validateSteer(e))return {drop:'The original turn is no longer available.'}
     if(first&&e.origin?.kind==='sdk')return receiveFirst($,e,next)
-    if(e.origin?.kind==='plugin'&&e.origin.name==='tapit-cc'&&e.command)return submitEffort($,e,next)
+    if(e.origin?.kind==='plugin'&&e.origin.name==='tapit-cc'&&e.command){
+      if(!commandPrompt(e))return {drop:'This Tapit command is no longer pending.'}
+      return submitEffort($,e,next)
+    }
     return cfg.stopAll?stoppedNotice($,e,next):next(e)
   })
   if(cfg.stopAll)on('tool.run',{tool:['Bash','Agent']},observeTask)

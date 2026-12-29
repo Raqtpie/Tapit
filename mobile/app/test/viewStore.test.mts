@@ -175,7 +175,7 @@ test('typing only changes the composer text and the edge between empty and nonem
   assert.equal(store.getState().draft.slash, '/mo')
   assert.equal(store.getState().draft.held, false)
   actions.setDraft(r, '/model X')
-  assert.equal(store.getState().draft.slash, '')
+  assert.equal(store.getState().draft.slash, '/model')
   actions.setDraft(r, '')
   assert.equal(ready, 2)
 })

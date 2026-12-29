@@ -23,7 +23,30 @@ export function validNewTitle(title: string, previous: string) {
 export class SessionManagement {
   menu?: SessionMenu
   private readonly ctx: ClientRuntime
+  private agyDrawer?: { room: Room; busy: boolean; last: number }
   constructor(ctx: ClientRuntime) { this.ctx = ctx }
+  watchDrawer(r: Room, selected: string) {
+    if (selected !== 'agy') {
+      if (selected === r.agent) void this.refreshDrawer(r)
+      return
+    }
+    const drawer = this.agyDrawer = { room: r, busy: false, last: -Infinity }
+    void this.refreshProjects()
+    return () => {
+      if (this.agyDrawer === drawer) this.agyDrawer = undefined
+    }
+  }
+  async refreshProjects() {
+    const d = this.agyDrawer
+    if (!d || d.busy || Date.now() - d.last < 9000) return
+    d.busy = true
+    try {
+      await this.ctx.catalog.refreshAGY(d.room, () => this.agyDrawer === d)
+    } finally {
+      d.busy = false
+      d.last = Date.now()
+    }
+  }
   async refreshDrawer(r: Room) {
     const c = this.ctx.client
     // The start receipt precedes the first idle listing. Opening the drawer

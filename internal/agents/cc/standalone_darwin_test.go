@@ -172,6 +172,18 @@ exec /usr/bin/sandbox-exec -D LAB=%s -D SOCKET=%s -f %s/policy %s/engine "$@"
 		t.Fatal("wrong first model", r)
 	}
 	t.Log("first outbound custom model without traits", h.model.Load().Model, h.model.Load().Output.Effort)
+	if _, err := b.Commands(ctx, session.CommandsRead{SessionID: info.ID, Project: q.Project}); err == nil {
+		t.Fatal("advertised commands on a worker with --disable-slash-commands")
+	}
+	value, err := b.Read(ctx, session.Read{SessionID: info.ID, Step: -1})
+	completed, ok := value.(message.Delta)
+	if err != nil || !ok || !completed.Final || completed.TurnID == "idle" {
+		t.Fatal("missing completed CLI turn", err)
+	}
+	prediction, err := b.Predict(ctx, session.Predict{SessionID: info.ID, Project: q.Project, TurnID: completed.TurnID})
+	if err != nil || prediction.Text != "Ready" || h.cliRequests.Load() != 2 {
+		t.Fatal("isolated CLI fork", err)
+	}
 	if err = b.Send(ctx, message.Send{SessionID: info.ID, Text: "Follow up", Model: "magpie-cursor/grok4.7"}); err != nil {
 		t.Fatal(err)
 	}

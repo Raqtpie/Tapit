@@ -1,10 +1,18 @@
 package daemon
 
 import (
+	"context"
+	"testing"
+
+	"tapit/internal/agents"
+	repo "tapit/internal/storage/repository"
 	"tapit/protocol"
 	"tapit/protocol/session"
-	"testing"
 )
+
+func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostRequest, adapters agents.Registry) protocol.Payload {
+	return (&deviceRouter{adapters: adapters}).deviceReply(ctx, db, link, f)
+}
 
 func negotiatedRequest(t *testing.T, id, name string, body protocol.Payload, caps ...string) hostRequest {
 	t.Helper()

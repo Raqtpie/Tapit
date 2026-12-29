@@ -265,7 +265,7 @@ export class Telemetry {
 
   private visible(r: Room) {
     const { client, connection, catalog } = this.ctx
-    return client.active === r && client.online && connection.foreground && !!r.id &&
+    return client.active === r && client.online && connection.foreground && !!r.id && !client.readOnly(r) &&
       r.phase !== 'unknown' && r.phase !== 'waiting' && !r.uncertain &&
       !!catalog.group(r.agent)?.available && catalog.inScope(r)
   }
@@ -362,7 +362,7 @@ export class Telemetry {
           if (this.current(r) !== v) return
           if (job === 'steps') {
             const next = stepsFor(r, reply)
-            const plan = r.agent === 'cc' && r.phase === 'running' && next && reply?.type === 'session.steps'
+            const plan = (r.agent === 'cc' || r.agent === 'codex') && r.phase === 'running' && next && reply?.type === 'session.steps'
               ? planFor(reply.body.plan) : undefined
             const active = plan?.length ? {turn:r.turn,items:plan} : undefined
             if (next !== r.steps || JSON.stringify(active) !== JSON.stringify(r.currentPlan)) {

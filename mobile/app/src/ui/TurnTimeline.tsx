@@ -14,13 +14,13 @@ import { AssistantMarkdown } from './AssistantMarkdown'
 import { UploadedImage } from './Attachments'
 import { activityRows, timelineIdentity, viewFiles, type ActivityRow, type ViewFile } from './turnActivity'
 
-export type ActivityContext = {
+type ActivityContext = {
   c: Client; r: Room; choices: Map<string, boolean>
-  entries?: Entry[]; current: boolean
   open: (file: FileTarget) => void; exclude: () => void
 }
+export type TimelineActivity = { activity?: ActivityContext; entries?: readonly Entry[]; currentTurn?: string }
 type Steps = { steps?: readonly TurnStep[] }
-type Props = Steps & { activity?: ActivityContext; phase?: TimelinePhase; reply?: Entry; onInspect?: () => void }
+type Props = Steps & TimelineActivity & { phase?: TimelinePhase; reply?: Entry; onInspect?: () => void }
 type StepProps = TurnStep & { expanded: boolean; toggle: (id: string, open: boolean) => void }
 
 // A broken activity item must leave the answer and composer usable. Remount
@@ -275,18 +275,17 @@ function Timeline({ rows, phase, summary, onInspect, activity, identity }: Props
 }
 
 export const TurnTimeline = memo(function TurnTimeline(props: Props) {
-  const { activity, reply } = props
   return (
-    <ActivityBoundary key={activity?.current ? activity.r.turn : reply?.step}>
+    <ActivityBoundary key={props.currentTurn ?? props.reply?.step}>
       <TimelineContent {...props} />
     </ActivityBoundary>
   )
 })
 
-function TimelineContent({ steps, phase, reply, onInspect, activity }: Props) {
+function TimelineContent({ steps, phase, reply, onInspect, activity, entries, currentTurn }: Props) {
   const t = useCopy()
   const rows = visibleSteps(steps, phase === 'running') ?? []
-  const details = activityRows(rows, activity?.entries)
+  const details = activityRows(rows, entries)
   const images = details.reduce((sum, row) => row.type === 'images' ? sum + row.count : sum, 0)
   const commands = rows.filter(row => row.tool === 'command' && row.status === 'completed').length
   const counts = images && !activeStep(rows) ? [
@@ -301,7 +300,7 @@ function TimelineContent({ steps, phase, reply, onInspect, activity }: Props) {
       </View>
     ) : null
   }
-  const identity = timelineIdentity(activity, reply, rows[0])
+  const identity = timelineIdentity({ roomKey: activity?.r.key, currentTurn, entries }, reply, rows[0])
   return (
     <Timeline
       key={identity}

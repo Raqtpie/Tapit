@@ -21,10 +21,14 @@ class Submissions:
     def path(self, sid):
         return self.root / ("submission-" + sid)
 
-    def record(self, sid, text, base, steering=False):
+    def record(self, sid, text, base, steering=False, structured=False):
         code = hashlib.sha256(text.strip().encode()).hexdigest()
         with self.lock:
             record = {"hash": code, "base": base, "at": time.time()}
+            if structured:
+                # A native slash command expands on the host. Its visible text
+                # cannot be compared with the input digest in the tool hook.
+                record["structured"] = True
             if steering:
                 record["steering"] = True
             self.atomic(self.path(sid), record)

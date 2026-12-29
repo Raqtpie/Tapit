@@ -25,9 +25,12 @@ from native_question import NativeQuestions
 from presets import Presets
 from session_access import GENERAL, OUTSIDE, SessionAccess, atomic, canonical
 from session_actions import ManagementOffers, SessionActions, submit_message, valid_text
+from session_commands import SessionCommands
 from session_index import SessionIndex, db, retry_read, sealed_snapshot, sqlite_busy
 from session_model import last_input, turn_input
+from session_panel import read_panel
 from session_query import SessionQuery
+from session_worktree import project_workspace, start_worktree
 from submissions import SUBMISSION_TTL, Submissions
 from telemetry import Observations, ReadCache, stream_sample
 
@@ -224,6 +227,7 @@ def maintain_submissions(stopped):
 submissions = Submissions(ROOT, atomic, lambda *args: retry_read(prior_input, *args))
 submission = submissions.path
 offers = ManagementOffers()
+session_commands = SessionCommands()
 read_cache = ReadCache()
 observations = Observations()
 hints = TurnHints(ROOT)
@@ -323,6 +327,8 @@ def _dispatch(req, continued=None):
         return capabilities()
     if op == "list":
         return listing(body)
+    if op == "session.workspace.read":
+        return project_workspace(_actions(), body)
     if op in ("start", "start.preset"):
         attempted = []
         try:
@@ -346,6 +352,8 @@ def _dispatch(req, continued=None):
         return telemetry(op, body, sid)
     if op == "session.manage":
         return manage_session(body)
+    if op in ("session.commands.read", "session.command"):
+        return session_commands.handle(op, body, _actions())
     if op == "model.read":
         return model_settings(sid)
     if op in ("permission.read", "permission.set"):
@@ -355,6 +363,8 @@ def _dispatch(req, continued=None):
             return _index().preset_row(sid, private, authorized)
         value = presets.handle(op, body, lookup, native, delegated_modes, idle_for_switch)
         return {"preset": value} if value else None
+    if op == "session.panel.read":
+        return read_panel(_query(), body, private, authorized)
     if op=="artifact.check":
         return _query().artifact_visible(sid, body)
     if op=="history":
@@ -407,7 +417,7 @@ def _dispatch(req, continued=None):
 
 def dispatch(req):
     op, body = req["op"], req.get("body") or {}
-    if op not in ("send", "continue", "stop", "permission.set", "session.manage", "start", "start.preset"):
+    if op not in ("send", "continue", "stop", "permission.set", "session.manage", "session.command", "start", "start.preset"):
         return _dispatch(req)
     if op in ("start", "start.preset"):
         key = ("start", body.get("project"))
@@ -461,6 +471,8 @@ def steer(body, peer):
 
 class Bridge(RPCHandler):
     def route(self, req):
+        if req.get("op") == "start.worktree":
+            return start_worktree(_actions(), req.get("body"), self)
         if req.get("op") == "message.steer":
             return steer(req["body"], self.connection)
         if req.get("op") == "hook.steer":

@@ -13,8 +13,8 @@ type controlWire struct {
 }
 
 func exchangeBudget(body protocol.Payload) time.Duration {
-	if v, ok := body.(*session.Start); ok && v.Agent == "agy" {
-		return 60 * time.Second
+	if v, ok := body.(*session.Start); ok && (v.Agent == "agy" || v.Worktree != nil) {
+		return v.HostBudget() + 5*time.Second
 	}
 	return 35 * time.Second
 }
@@ -59,6 +59,10 @@ func (w *controlWire) reply(request protocol.Payload, offer protocol.Offer, id s
 		}
 		w.device = protocol.Negotiate(offer, snapshot.Offer)
 		w.agents = negotiated
+	} else if request.Kind() == "device.hello" {
+		// The daemon drops the previous offers even when refresh fails.
+		// Keep queued requests local until the next successful handshake.
+		*w = controlWire{}
 	}
 	r.Body = view
 	return r, nil

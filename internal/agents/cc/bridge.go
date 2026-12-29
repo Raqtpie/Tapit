@@ -24,6 +24,12 @@ type turn struct {
 	ContinuationBlocked bool   `json:"continuationBlocked,omitempty"`
 }
 type event struct {
+	CreatedCheckout                                       *desktopCatalogRow
+	CheckoutSID                                           string
+	Panel                                                 *panelReport
+	CommandList                                           *commandList
+	CommandResult                                         *commandReceipt
+	Prediction                                            *session.Prediction
 	TurnEffort, FirstStage                                string
 	Delivered                                             map[int][]string
 	Widgets                                               map[int][]string
@@ -35,6 +41,9 @@ type event struct {
 	Managed                                               *managementReceipt
 	DesktopRows                                           []desktopCatalogRow `json:"desktopRows,omitempty"`
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
+	CanPanel                                              bool                `json:"canPanel,omitempty"`
+	CanCommands                                           bool                `json:"canCommands,omitempty"`
+	CanPredict                                            bool                `json:"canPredict,omitempty"`
 	DesktopWait                                           bool                `json:"desktopWait,omitempty"`
 	CLIInput                                              json.RawMessage
 	Launch                                                string
@@ -74,6 +83,8 @@ type event struct {
 	peerPID                                               int // Unix transport only. Never supplied by JSON.
 }
 type command struct {
+	Worktree      *session.Worktree `json:"worktree,omitempty"`
+	composer      *composerDispatch
 	Task          *taskReceipt `json:"task,omitempty"`
 	suggested     *taskDispatch
 	Process       bool            `json:"process,omitempty"`
@@ -112,9 +123,13 @@ type command struct {
 func (c *command) modeCall() bool { return c.Op == "enterPlan" || c.Op == "desktopMode" }
 
 type engine struct {
+	prediction    *command
 	taskOffers    map[string]taskOffer
 	management    map[string]managementOffer
 	canSteer      bool
+	canPanel      bool
+	canCommands   bool
+	canPredict    bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
 	sid, project  string
@@ -174,6 +189,10 @@ type bridge struct {
 }
 
 func (e *engine) clear() {
+	if e.prediction != nil {
+		e.prediction.reply <- event{}
+		e.prediction = nil
+	}
 	e.invalidateHistory()
 	e.desktopWait = desktopWaitState{}
 	e.clearPlanExit()
@@ -279,6 +298,9 @@ func (b *bridge) handle(op string, v event) any {
 		e.mode.observe(v.Mode, b.cfg)
 		b.observeManagement(e, v)
 		e.canSteer = !isCLI(v.ID) && v.CanSteer
+		e.canCommands = !isCLI(v.ID) && v.CanCommands
+		e.canPanel = v.CanPanel
+		e.canPredict = v.CanPredict
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {
@@ -382,6 +404,10 @@ func (b *bridge) handle(op string, v event) any {
 		return nil
 	}
 	switch op {
+	case "/first/worktree":
+		return b.confirmStartCheckout(e, v)
+	case "/composer/arm":
+		return b.armComposer(e, v)
 	case "/history/image":
 		return b.receiveHistoryImage(e, v)
 	case "/manage/arm":

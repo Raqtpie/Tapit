@@ -1,5 +1,13 @@
+import { commandZh } from './commands.ts'
+import { predictionZh } from './prediction.ts'
+import { panelZh } from './panel.ts'
+import { worktreeZh } from './worktree.ts'
 // Canonical keys; English stays complete against this key set.
 export const zh = {
+  ...commandZh,
+  ...predictionZh,
+  ...panelZh,
+  ...worktreeZh,
   'common.back': '返回',
   'session.menu': '管理会话',
   'session.rename': '重命名会话',

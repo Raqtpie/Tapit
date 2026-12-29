@@ -7,7 +7,6 @@ import android.os.Build
 import android.provider.MediaStore
 import android.webkit.WebChromeClient
 import expo.modules.kotlin.viewevent.EventDispatcher
-import android.util.Base64
 import android.webkit.MimeTypeMap
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -100,9 +99,13 @@ class OfflineDocument(context: Context, appContext: AppContext) : ExpoView(conte
   fun display(source: String) {
     if (page == source) return
     page = source
-    web.loadData(Base64.encodeToString(source.toByteArray(), Base64.NO_WRAP), "text/html", "base64")
+    // Keep the HTML out of the navigation URL, including the much larger
+    // escaped srcdoc. Never grant this offline document a site's origin.
+    web.loadDataWithBaseURL(null, source, "text/html", "UTF-8", null)
   }
   fun release() {
+    page = null
+    web.stopLoading()
     removeView(web)
     web.destroy()
   }

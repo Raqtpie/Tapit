@@ -105,6 +105,29 @@ type ChangesReader interface {
 	Changes(context.Context, protocol.ChangesRead) (protocol.SessionChanges, error)
 }
 
+// PanelReader exposes only independently authorized chat destinations.
+type PanelReader interface {
+	Panel(context.Context, session.PanelRead) (session.Panel, error)
+}
+
+// CommandHandler rechecks the target and the current command catalog on
+// execution. A command ID is never an instruction to send raw prompt text.
+type CommandHandler interface {
+	Commands(context.Context, session.CommandsRead) (session.Commands, error)
+	RunCommand(context.Context, session.RunCommand) (session.CommandResult, error)
+}
+
+// Predictor must match the completed turn without resuming the session.
+type Predictor interface {
+	Predict(context.Context, session.Predict) (session.Prediction, error)
+}
+
+// WorkspaceReader lists allowed bases. Start must independently verify the
+// selected revision and the resulting worktree before submitting a prompt.
+type WorkspaceReader interface {
+	Workspace(context.Context, session.WorkspaceRead) (session.Workspace, error)
+}
+
 type ModelReader interface {
 	ModelSettings(context.Context, model.Read) (model.Snapshot, error)
 }

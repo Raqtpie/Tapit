@@ -51,7 +51,8 @@ def capture(data, sid, tool, args):
         prompt = data.get("lastUserInput")
         if not isinstance(prompt,str) or not prompt.strip():
             return
-        if not dynamic and (binding.get("steering") or hashlib.sha256(prompt.strip().encode()).hexdigest() == binding["hash"]):
+        if not dynamic and (binding.get("steering") or binding.get("structured")
+                            or hashlib.sha256(prompt.strip().encode()).hexdigest() == binding["hash"]):
             return
     remember = observe_read if read else observe
     remember(scope, sid, turn, data.get("stepIdx"), tool.get("id"), args)

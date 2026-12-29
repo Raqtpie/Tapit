@@ -59,8 +59,18 @@ async function fixture(overrides={},start=true,sourceModule) {
    return {catch(fn){hooks[name+'.catch']=fn}}
  })
  if(!start)return {hooks,posts,api,state}
- await hooks['session.start'](api,{cwd:'/work/lab-copy'},identity)
- assert.equal(state.poll,undefined)
+ if(settings.discoverProjects){
+   api.session.root=async()=>seed.cwd
+   const post=api.http.fetch
+   api.http.fetch=async(url,o)=>{
+     const reply=await post(url,o)
+     if(url.endsWith('/desktop/projects'))reply.text=JSON.stringify({projects:settings.projects,bindings:{[id]:settings.local}})
+     return reply
+   }
+ }else{
+   await hooks['session.start'](api,{cwd:'/work/lab-copy'},identity)
+   assert.equal(state.poll,undefined)
+ }
  await hooks['session.start'](api,{cwd:seed.cwd},identity)
  await state.poll()
  assert.deepEqual(posts.find(x=>x.op==='index').rows,[{id,project:settings.local,title:settings.redact?'':'seed'}])
@@ -878,7 +888,7 @@ async function settingsFixture(options={}){
 const firstKey='aabbccdd-0000-4000-a000-010203040506'
 const nativeIds=['workbuddy/claude-sonnet-5','vendor/claude-opus-5-5','claude-opus-4-6']
 async function nativeFixture(options={}){
- const f=await settingsFixture({userPlugin:true,stopAll:true})
+ const f=await settingsFixture({userPlugin:true,stopAll:true,discoverProjects:options.discoverProjects})
  const {api,actual,calls,row,state}=f
  actual.model=row.value=nativeIds[0]
  actual.effort=options.effort
@@ -3161,6 +3171,100 @@ test('only an actual timed-out, unresolved classic prompt can offer a fresh requ
 // Drive the installed module through both the Desktop parent and the first
 // SDK prompt of a separate child. The recorded RPCs contain only test data.
 const markerPrompt={origin:{kind:'sdk'},text:'[Tapit start '+firstKey+']'}
+test('a native worktree request carries only the marker, is verified before detach and cannot fall back to cwd',async()=>{
+ const path='/work/lab/.claude/worktrees/new'
+ for(const scenario of ['ok','missing','not linked','same path','moved','changed at verify','no gate','no discovery']){
+   const f=await nativeFixture({discoverProjects:scenario!=='no discovery',effort:'high'})
+   const {api,state}=f,post=api.http.fetch,call=api.mcp.call
+   const start={key:firstKey,op:'create',firstGate:scenario!=='no gate',project:'p',
+     worktree:{base:'release/test',revision:'a'.repeat(40)}}
+   const sample=await f.sample()
+   assert.equal(!!sample.modelState.worktree,scenario!=='no discovery')
+   const order=[]
+   api.http.fetch=async(url,o)=>{
+     const result=await post(url,o)
+     if(url.endsWith('/first/worktree')){
+       order.push('verify')
+       if(scenario==='changed at verify')state.child.cwd=state.child.worktreePath=path+'-other'
+       result.text=JSON.stringify({confirmed:scenario!=='not linked'})
+     }
+     return result
+   }
+   api.mcp.call=async(group,op,input)=>{
+     const r=await call(group,op,input)
+     if(op==='start_session'){
+       order.push('start')
+       const cwd=scenario==='same path'?seed.cwd:path
+       Object.assign(state.child,{cwd,originCwd:seed.cwd,worktreePath:scenario==='missing'?undefined:cwd})
+     }
+     if(op==='detach_session'){
+       order.push('detach')
+       if(scenario==='moved')state.child.cwd=state.child.worktreePath=path+'-moved'
+     }
+     return r
+   }
+   const ack=await f.send(start)
+   assert.equal(ack.ok,scenario==='ok',scenario)
+   if(['no gate','no discovery'].includes(scenario)){
+     assert.deepEqual(order,[])
+     continue
+   }
+   const input=f.changes[0].input
+   assert.equal(input.cwd,seed.cwd)
+   assert.equal(input.target,'local')
+   assert.equal(input.prompt,markerPrompt.text)
+   assert.equal(input.title,'Tapit')
+   assert.equal(input.source_branch,start.worktree.base)
+   assert.equal(input.use_worktree,true)
+   assert.equal(input.wake_when_done,false)
+   assert.deepEqual(order,['missing','same path'].includes(scenario)?['start']:
+     ['not linked','changed at verify'].includes(scenario)?['start','verify']:['start','verify','detach'])
+   if(scenario==='ok'){
+     assert.equal(ack.created.project,'p')
+     assert.equal(ack.created.id,childID)
+     assert.deepEqual(f.posts.find(x=>x.op==='worktree').createdCheckout,
+       {id:childID,cwd:path,originCwd:seed.cwd,worktreePath:path})
+   }
+ }
+})
+
+test('a worktree child confirms its own isolated checkout before accepting a marker with inherited settings',async()=>{
+ const path='/work/lab/.claude/worktrees/new'
+ for(const scenario of ['ok','root','attached','moved','rejoined']){
+   const f=await nativeFixture({discoverProjects:true,effort:'high'}),{api,hooks}=f
+   if(scenario!=='root'){
+     Object.assign(f.actual,{cwd:path,worktreePath:path,originCwd:seed.cwd,detached:scenario!=='attached'})
+     api.session.root=async()=>path
+     await hooks['session.start'](api,{cwd:path},identity)
+   }
+   const post=api.http.fetch,events=[]
+   api.http.fetch=async(url,o)=>{
+     if(!url.includes('/first/'))return post(url,o)
+     const op=url.split('/').at(-1),packet=JSON.parse(o.body)
+     events.push([op,packet.path])
+     if(op==='release'&&scenario==='moved')api.session.root=async()=>seed.cwd
+     const r=op==='claim'?{worktree:'true'}:op==='release'?{text:'intended worktree request'}:{}
+     return {ok:true,text:JSON.stringify(r)}
+   }
+   const result=await hooks['prompt.submit'](api,markerPrompt,identity)
+   if(!['ok','rejoined'].includes(scenario)){
+     assert.ok(result.drop,scenario)
+     assert.equal(events.some(([op])=>op==='release'),scenario==='moved')
+     continue
+   }
+   assert.equal(result.text,'intended worktree request')
+   const first={turnId:'one',text:result.text}
+   await hooks['turn.start'](api,first,identity)
+   let sent=0
+   if(scenario==='rejoined')f.actual.detached=false
+   async function* next(){sent++;yield {kind:'text',text:'ok'}}
+   for await(const _ of hooks['turn.step'](api,{...first,index:0,model:f.actual.model,effort:'high'},next)){}
+   assert.equal(sent,scenario==='rejoined'?0:1)
+   assert.deepEqual(events,[['claim',path],['release',path],scenario==='rejoined'?['cancel',undefined]:['step',path]])
+   assert.deepEqual(f.changes,[])
+ }
+})
+
 function gatedStart(f){
  return f.send({key:firstKey,op:'create',firstGate:true,project:'p',model:nativeIds[1],
    effort:'max',firstTitle:'new',previous:f.actual.model,previousLevel:f.actual.effort})

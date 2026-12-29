@@ -11,16 +11,17 @@ import { Heading, Icon, Press, u, usePalette } from './design'
 
 type HeightEvent = { nativeEvent: { height: number } }
 const NativeDocument = Platform.OS === 'android' || Platform.OS === 'ios'
-  ? requireNativeView<ViewProps & { document: string; onHeight?: (e: HeightEvent) => void }>('TapitDocument')
+  ? requireNativeView<ViewProps & { document: string; retryLabel?: string; onHeight?: (e: HeightEvent) => void }>('TapitDocument')
   : undefined
 
 export const hasDocument = !!NativeDocument
 
 export function DocumentView({ body, onHeight }: { body: string; onHeight?: (h: number) => void }) {
-  const p = usePalette()
+  const p = usePalette(), t = useCopy()
   const document = useMemo(() => offlinePage(body, p.dark), [body, p.dark])
   if (!NativeDocument) return null
   return <NativeDocument document={document} style={u.fill}
+    {...(Platform.OS === 'ios' ? { retryLabel: t('common.retry') } : {})}
     onHeight={({ nativeEvent: {height} }) => {
       if (Number.isFinite(height) && height > 0) onHeight?.(Math.max(48, Math.min(520, Math.ceil(height) + 2)))
     }}

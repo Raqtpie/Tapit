@@ -254,4 +254,4 @@ async function attachSpare($,ticket,wait=false) {
   }catch{return false}
 }
 
-export { attachSpare, bound, catalog, creationGrant, creationTool, descriptor, desktopAllowed, findProject, get, host, identify, localID, same, spareRoot, startAllowed, syncProjects }
+export { attachSpare, bound, catalog, creationGrant, creationTool, descriptor, desktopAllowed, findProject, get, host, identify, localID, localRecord, same, sidebarEntry, spareRoot, startAllowed, syncProjects }

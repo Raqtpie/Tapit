@@ -103,7 +103,11 @@ func (c *client) attach(ctx context.Context, id string) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.subscribe(ctx, id, p)
+	s, err := c.subscribe(ctx, id, p)
+	if err == nil && !c.currentCheckout(ctx, id, p) {
+		return nil, errUnavailable
+	}
+	return s, err
 }
 
 // The caller holds the per-thread lock and has checked current membership.
@@ -177,6 +181,12 @@ func (c *client) begin(ctx context.Context, id string, s *state, input []object,
 		return agents.ErrTurnBusy
 	}
 	params := object{"threadId": id, "input": input}
+	if s.project.worktreeRoot != "" {
+		if !c.currentCheckout(ctx, id, s.project) {
+			return agents.ErrPromptNotSubmitted
+		}
+		setCheckout(params, s.project.Dir)
+	}
 	if choice.model != "" {
 		params["model"] = choice.model
 		if choice.effort != "" {
@@ -234,6 +244,9 @@ func (c *client) Steer(ctx context.Context, q message.Steer) error {
 	if err != nil {
 		return agents.ErrPromptNotSubmitted
 	}
+	if err := c.directInput(ctx, id, s.project, true); err != nil || !c.currentCheckout(ctx, id, s.project) {
+		return agents.ErrPromptNotSubmitted
+	}
 	params := object{"threadId": id, "expectedTurnId": q.TurnID, "input": input}
 	var result struct{ TurnID string }
 	if err := c.call(ctx, "turn/steer", params, &result); err != nil || result.TurnID != q.TurnID {
@@ -283,6 +296,9 @@ func (c *client) Send(ctx context.Context, q message.Send) error {
 	if err != nil {
 		return agents.ErrPromptNotSubmitted
 	}
+	if err := c.directInput(ctx, id, s.project, false); err != nil {
+		return err
+	}
 	return c.begin(ctx, id, s, input, selection{q.Model, q.Effort}, q.Fast, nil)
 }
 func (c *client) Start(ctx context.Context, q session.Start) (session.Info, error) {
@@ -300,15 +316,14 @@ func (c *client) Start(ctx context.Context, q session.Start) (session.Info, erro
 	if !c.permitted(ctx, "", q.Model, q.Effort, q.Fast, false) {
 		return zero, errUnavailable
 	}
-	scope, err := c.projectScope(ctx)
-	if err != nil {
-		return zero, err
-	}
-	p, err := c.startProject(ctx, scope, q.Project)
+	p, pin, err := c.startWorkspace(ctx, q)
 	if err != nil {
 		return zero, err
 	}
 	params := object{"cwd": p.Dir, "ephemeral": false, "historyMode": "paginated"}
+	if q.Worktree != nil {
+		setCheckout(params, p.Dir)
+	}
 	if !p.general() {
 		params["projectId"] = p.Native
 	}
@@ -355,6 +370,15 @@ func (c *client) Start(ctx context.Context, q session.Start) (session.Info, erro
 		return zero, err
 	}
 	defer unlock()
+	if q.Worktree != nil {
+		c.mu.Lock()
+		existing := c.states[id] != nil
+		c.mu.Unlock()
+		if existing || !c.verifyCheckout(ctx, pin, *q.Worktree, r.Thread, r.Cwd, r.RuntimeWorkspaceRoots) ||
+			c.rememberWorktree(id, pin) != nil {
+			return zero, agents.ErrStartNotDispatched
+		}
+	}
 	// Another device may have discovered the new thread between
 	// thread/start and acquiring its lock. Keep that live subscription.
 	c.mu.Lock()
@@ -367,6 +391,9 @@ func (c *client) Start(ctx context.Context, q session.Start) (session.Info, erro
 		return zero, errUnavailable
 	}
 	if err := c.begin(ctx, id, s, input, selection{q.Model, q.Effort}, q.Fast, first); err != nil {
+		if q.Worktree != nil && (err == agents.ErrPromptNotSubmitted || err == agents.ErrTurnBusy) {
+			return zero, agents.ErrStartNotDispatched
+		}
 		return zero, err
 	}
 	// turn/start can succeed before thread/list has indexed the new ID.
@@ -381,6 +408,10 @@ func (c *client) Start(ctx context.Context, q session.Start) (session.Info, erro
 	return info, nil
 }
 func (c *client) waitForIndex(ctx context.Context, p project, id string) {
+	if p.worktreeRoot != "" {
+		// Resolve the new pin against its original registration.
+		p.Dir, p.worktreeRoot, p.detached, p.requireID = p.worktreeRoot, "", false, false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 650*time.Millisecond)
 	defer cancel()
 	for delay := 20 * time.Millisecond; ; delay = min(delay*2, 160*time.Millisecond) {
@@ -447,6 +478,9 @@ func (c *client) Continue(ctx context.Context, q session.Continue) error {
 	c.mu.Unlock()
 	if !valid {
 		return errUnavailable
+	}
+	if err := c.directInput(ctx, id, s.project, false); err != nil {
+		return err
 	}
 	return c.begin(ctx, id, s, []object{}, selection{}, nil, nil)
 }
@@ -519,6 +553,9 @@ func (c *client) readState(ctx context.Context, id string) (*state, error) {
 	c.mu.Unlock()
 	if s == nil {
 		return c.attach(ctx, id)
+	}
+	if !c.currentCheckout(ctx, id, s.project) {
+		return nil, errUnavailable
 	}
 	if time.Since(s.checked) > time.Second {
 		p, err := c.validate(ctx, id)

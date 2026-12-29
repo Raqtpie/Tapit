@@ -564,8 +564,8 @@ test('change pages preserve normal relative paths and 40-character Git hashes', 
     assert.deepEqual(r.changes?.[scope]?.files, [{ ...file(path), diff }])
 })
 
-test('the live CC plan copies only bounded display fields on the active turn', async ctx => {
-  const { c, r, state, open } = await setup(ctx, ['session.step'], 'cc')
+for (const agent of ['cc', 'codex']) test(agent + ' live plan copies only bounded fields on the active turn', async ctx => {
+  const { c, r, state, open } = await setup(ctx, ['session.step'], agent)
   state.phase = 'running'
   const item = { text: 'Inspect /tmp/project', state: 'in_progress' }
   const snapshot = (plan: unknown) => frame('session.steps', { session_id: 's', turn_id: 't', steps: [], plan })

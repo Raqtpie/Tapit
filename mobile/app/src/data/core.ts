@@ -23,6 +23,7 @@ const native = requireNativeModule<PushBridge & {
 export const appVersion = native.appVersion
 export const requestCameraPermission = async () => (await native.requestCameraPermission()).granted
 const ui = localData(AsyncStorage)
+export const phonePulls = ui.pulls
 
 async function call(cmd: Json): Promise<Json> {
   const result = JSON.parse(await native.call(JSON.stringify(cmd)))

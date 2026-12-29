@@ -117,10 +117,15 @@ func TestLinkTelemetryRendered(t *testing.T) {
 		t.Fatal("Link did not start")
 	}
 	defer client.Close()
-	for _, capability := range []string{"session.step", "session.context", "session.changes", "message.steer"} {
+	for _, capability := range []string{"session.step", "session.context", "session.changes", "message.steer", "session.panel"} {
 		if !slices.Contains(client.Capabilities(), capability) || slices.Contains((&Client{}).Capabilities(), capability) {
 			t.Fatal("unexpected capability", capability)
 		}
+	}
+	panel, err := client.Panel(ctx, session.PanelRead{SessionID: sid, Project: project})
+	if err != nil || !panel.Incomplete || len(panel.Items) != 1 || panel.Items[0].Kind != "environment" ||
+		panel.Items[0].Title != "sample project" {
+		t.Fatal("expected a partial panel from an older index without raw summaries", panel, err)
 	}
 	steps, err := client.Steps(ctx, protocol.StepsRead{SessionID: sid, TurnID: "0"})
 	if err != nil || len(steps.Steps) != 4 || steps.Steps[0].Summary != "one.go" || steps.Steps[0].Tool != "write" || steps.Steps[0].DurationMS != nil {

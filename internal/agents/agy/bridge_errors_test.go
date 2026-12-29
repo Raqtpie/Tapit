@@ -67,3 +67,56 @@ func TestLinkStartBudgetAndReasons(t *testing.T) {
 		})
 	}
 }
+
+// A failed handshake must finish unwinding the per-project start operation
+// before the same client can submit its next start. A socket close alone is
+// asynchronous. Require an explicit refusal and the peer's terminal reply.
+func TestWorktreeRefusalConsumesTerminalReply(t *testing.T) {
+	dir, err := os.MkdirTemp("", "agy-refuse-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	c := &Client{socket: filepath.Join(dir, "bridge.sock")}
+	l, err := net.Listen("unix", c.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		conn, e := l.Accept()
+		if e != nil {
+			done <- e
+			return
+		}
+		defer conn.Close()
+		dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
+		var request struct{ Op string }
+		if e = dec.Decode(&request); e == nil && request.Op == "start.worktree" {
+			e = enc.Encode(map[string]any{"verify_worktree": map[string]string{"phase": "bind"}})
+		}
+		var response map[string]any
+		if e == nil {
+			e = dec.Decode(&response)
+		}
+		if e == nil && (len(response) != 1 || response["verified"] != false) {
+			e = errors.New("expected worktree refusal")
+		}
+		if e == nil {
+			// In Link this frame is sent only after Operations.enter exits.
+			e = enc.Encode(map[string]any{"ok": false, "error": "worktree_unverified"})
+		}
+		done <- e
+	}()
+	rejected := errors.New("checkout mismatch")
+	receipt, err := c.exchange(ctx, "start.worktree", nil, func(worktreeCheck) error { return rejected })
+	if peerErr := <-done; peerErr != nil {
+		t.Fatalf("refusal was not delivered: %v", peerErr)
+	}
+	if !errors.Is(err, rejected) || receipt.Error != "worktree_unverified" || receipt.OK {
+		t.Fatalf("refusal lost cause or terminal receipt: %v, %s", err, receipt.Error)
+	}
+}

@@ -10,9 +10,9 @@ import (
 )
 
 var (
-	Version = "0.1.2"
-	AGY     = "0.1.2"
-	CC      = "0.1.2"
+	Version = "0.2.0"
+	AGY     = "0.2.0"
+	CC      = "0.2.0"
 )
 
 func Validate(v string) bool {

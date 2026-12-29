@@ -2,7 +2,11 @@ import { useStore } from 'zustand'
 import { useCopy, uiLocale } from '../i18n.ts'
 import { changeBranch, DetailsTelemetry, type OpenChanges } from './Diff'
 import { ProjectList } from './ProjectList'
+import type { DrawerBack } from './ChatDrawerHost'
+import { SessionPanel } from './SessionPanel'
+import type { FileTarget } from '../data/replyFiles'
 import { permissionDetails } from './Permissions'
+import { parseSlash } from '../data/slashCommands'
 import { clockLabel } from '../data/messageTime'
 import { modelInfo, modelLabel } from './modelPresentation'
 import { latestAssistant } from './conversationPreview'
@@ -112,6 +116,9 @@ export function Drawer({
   r,
   close,
   left,
+  back,
+  showDetails,
+  openFile,
   width,
   progress,
   jump,
@@ -120,6 +127,9 @@ export function Drawer({
 }: {
   openChanges: OpenChanges
   left: boolean
+  back: DrawerBack
+  showDetails?: boolean
+  openFile: (file: FileTarget) => void
   width: number
   progress: Animated.Value
   jump: (v: Jump) => void
@@ -134,31 +144,9 @@ export function Drawer({
   const tx = React.useMemo(() => progress.interpolate({ inputRange: [0, 1], outputRange: [left ? -width : width, 0] }), [progress, left, width])
   const fog = React.useMemo(() => progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.92] }), [progress])
   const pending = c.all.filter((x) => x.phase === 'pending').length
-  const m = modelInfo(c, r, p.dark)
-  const ccDesktop = r.agent === 'cc' && !!r.id && !c.isCLI(r)
-  const inherited = (r.agent === 'agy' || ccDesktop) && r.pick ? c.hostModel(r) : undefined
   useEffect(() => {
-    if (left) void c.management.refreshDrawer(r)
-    if (!left) void c.permissions.read(r)
-    if (!left && (r.agent === 'agy' || ccDesktop)) void c.modelSettings.read(r)
-  }, [c, r, left, ccDesktop, left && r.phase])
-  const desktopModel = inherited && c.availableModels(r).find(x => x.id === inherited.model)
-  const reported = latestAssistant(r.history, 'model')?.model
-  const reportedModel = c.availableModels(r).find(x => x.id === reported)
-  const details = [
-    [t('drawer.details.device'), c.current?.name],
-    [t('drawer.details.agent'), titleOf(r.agent)],
-    [t('drawer.details.project'), c.projectName(r)],
-    ...(changeBranch(r) ? [[t('changes.branch'), changeBranch(r)]] : []),
-    [t('drawer.details.selection'), m.label],
-    ...(inherited ? [[
-      t(ccDesktop ? 'drawer.details.desktopSelection' : r.id && c.thread(r)?.steps !== 0 ? 'drawer.details.submittedModel' : 'drawer.details.startDefault'),
-      modelLabel(desktopModel?.name || inherited.model, inherited.effort) +
-        (ccDesktop && !inherited.effort && desktopModel?.efforts.length ? ' · ' + t('model.default') : ''),
-    ]] : []),
-    [t('drawer.details.reportedModel'), r.agent === 'codex' ? '—' : left ? undefined : reportedModel?.name || reported],
-    ...permissionDetails(c, r),
-  ]
+    if (left && c.online) return c.management.watchDrawer(r, name)
+  }, [c, r, left, name, c.online, left && r.phase])
   const multiAgents = c.groups.length > 1
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
@@ -360,65 +348,84 @@ export function Drawer({
             </View>
           </>
         ) : (
-          <>
-            <View style={{ ...u.line, minHeight: 42, paddingLeft: 16, paddingRight: 10, paddingBottom: 6 }}>
-              <Text style={[u.h2, u.fill, { color: p.text, fontSize: 15 }]}>{t('chat.details')}</Text>
-              <Press compact hitSlop={8} style={u.ic} label={t('common.close')} onPress={close}>
-                <View
-                  style={{
-                    ...u.center,
-                    width: 26,
-                    height: 26,
-                    borderRadius: 13,
-                    backgroundColor: p.inset,
-                  }}
-                >
-                  <Icon icon="close" size={13} color={p.sub} />
-                </View>
-              </Press>
-            </View>
-            <Divider />
-            <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }}>
-              <Card style={{ padding: 13, gap: 10, borderColor: p.border, borderWidth: 1 }}>
-                {details.map(([k, v]) => (
-                  <View key={k} style={u.line}>
-                    <Text style={[u.small, { color: p.muted }]}>{k}</Text>
-                    <Text
-                      selectable
-                      style={[u.small, u.fill, { fontWeight: '500', textAlign: 'right', color: p.text }]}
-                    >
-                      {v || '—'}
-                    </Text>
-                  </View>
-                ))}
-              </Card>
-              <DetailsTelemetry c={c} r={r} open={openChanges} />
-              {!!r.id && (
-                <Action
-                  text={t('common.resync')}
-                  kind="soft"
-                  style={{ minHeight: 38, borderRadius: 11 }}
-                  onPress={() => {
-                    close()
-                    void c.refresh()
-                  }}
-                />
-              )}
-              {c.canStopRelated(r) ? (
-                <Action
-                  text={t('drawer.details.stopWithRelated')}
-                  kind="danger"
-                  style={{ minHeight: 38, borderRadius: 11 }}
-                  onPress={stop}
-                />
-              ) : null}
-            </ScrollView>
-          </>
+          <SessionPanel key={r.key} c={c} r={r} close={close} back={back}
+            openFile={openFile} openChanges={openChanges} showDetails={showDetails}>
+            <SessionDetails c={c} r={r} close={close} openChanges={openChanges} stop={stop} />
+          </SessionPanel>
         )}
       </Animated.View>
     </View>
   )
 }
+
+function SessionDetails({ c, r, close, stop, openChanges }: Props & {
+  stop: () => void
+  openChanges: OpenChanges
+}) {
+  const p = usePalette(), t = useCopy()
+  const m = modelInfo(c, r, p.dark)
+  const ccDesktop = r.agent === 'cc' && !!r.id && !c.isCLI(r)
+  const inherited = (r.agent === 'agy' || ccDesktop) && r.pick ? c.hostModel(r) : undefined
+  useEffect(() => {
+    void c.permissions.read(r)
+    if (r.agent === 'agy' || ccDesktop) void c.modelSettings.read(r)
+  }, [c, r, ccDesktop])
+  const desktopModel = inherited && c.availableModels(r).find(x => x.id === inherited.model)
+  const reported = latestAssistant(r.history, 'model')?.model
+  const reportedModel = c.availableModels(r).find(x => x.id === reported)
+  const details = [
+    [t('drawer.details.device'), c.current?.name],
+    [t('drawer.details.agent'), titleOf(r.agent)],
+    [t('drawer.details.project'), c.projectName(r)],
+    ...(changeBranch(r) ? [[t('changes.branch'), changeBranch(r)]] : []),
+    [t('drawer.details.selection'), m.label],
+    ...(inherited ? [[
+      t(ccDesktop ? 'drawer.details.desktopSelection' : r.id && c.thread(r)?.steps !== 0 ? 'drawer.details.submittedModel' : 'drawer.details.startDefault'),
+      modelLabel(desktopModel?.name || inherited.model, inherited.effort) +
+        (ccDesktop && !inherited.effort && desktopModel?.efforts.length ? ' · ' + t('model.default') : ''),
+    ]] : []),
+    [t('drawer.details.reportedModel'), r.agent === 'codex' ? '—' : reportedModel?.name || reported],
+    ...permissionDetails(c, r),
+  ]
+  return (
+    <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }}>
+      <Card style={{ padding: 13, gap: 10, borderColor: p.border, borderWidth: 1 }}>
+        {details.map(([k, v]) => (
+          <View key={k} style={u.line}>
+            <Text style={[u.small, { color: p.muted }]}>{k}</Text>
+            <Text
+              selectable
+              style={[u.small, u.fill, { fontWeight: '500', textAlign: 'right', color: p.text }]}
+            >
+              {v || '—'}
+            </Text>
+          </View>
+        ))}
+      </Card>
+      <DetailsTelemetry c={c} r={r} open={openChanges} />
+      {(!!r.id || c.worktree.supported(r)) && (
+        <Action
+          text={t(r.id ? 'common.resync' : 'common.refresh')}
+          kind="soft"
+          style={{ minHeight: 38, borderRadius: 11 }}
+          onPress={() => {
+            close()
+            void c.refresh()
+          }}
+        />
+      )}
+      {c.canStopRelated(r) ? (
+        <Action
+          text={t('drawer.details.stopWithRelated')}
+          kind="danger"
+          style={{ minHeight: 38, borderRadius: 11 }}
+          onPress={stop}
+        />
+      ) : null}
+    </ScrollView>
+  )
+}
+
 export function Queue({ c, r, edit }: { c: Client; r: Room; edit: (item: Queued) => void }) {
   const { turn, version } = r
   const queue = useStore(c.store, (s) => s.queue)
@@ -511,12 +518,16 @@ export function MessageEditor({ c, r, item, close }: Props & { item: Queued | En
   const t = useCopy()
   const p = usePalette()
   const [value, change] = useState(item.text)
+  const [literal, keep] = useState<{ item: Queued; value: string; version: number }>()
   const [height, measure] = useState(100)
   const safe = useSafeAreaInsets()
   const history = 'role' in item
   const stamp = history ? clockLabel(item.sent_at_ms, uiLocale()) : ''
   const title = history ? t('editor.titleMessage') : t('editor.titleQueued')
-  const action = !history
+  const { version } = r
+  const command = !history && !!parseSlash(value)
+  const needsChoice = command && (literal?.item !== item || literal.value !== value || literal.version !== version)
+  const action = needsChoice ? t('slash.keep') : !history
     ? t('editor.save')
     : r.draft
       ? t('editor.appendDraft')
@@ -524,7 +535,10 @@ export function MessageEditor({ c, r, item, close }: Props & { item: Queued | En
   const apply = () => {
     if (history) {
       if (!c.fillDraft(r, value)) return
-    } else if (!editQueued(r, item, value)) return
+    } else if (needsChoice) {
+      keep({ item, value, version })
+      return
+    } else if (!editQueued(r, item, value, literal)) return
     close()
   }
   return (
@@ -571,7 +585,7 @@ export function MessageEditor({ c, r, item, close }: Props & { item: Queued | En
               autoFocus
               value={value}
               accessibilityLabel={t('editor.inputA11y')}
-              onChangeText={change}
+              onChangeText={next => { keep(undefined); change(next) }}
               multiline
               textAlignVertical="top"
               onContentSizeChange={(e) => measure(Math.round(e.nativeEvent.contentSize.height))}
@@ -587,6 +601,7 @@ export function MessageEditor({ c, r, item, close }: Props & { item: Queued | En
                 height: Math.max(100, Math.min(height, 230)),
               }}
             />
+            {command && <Text style={[u.note, { color: p.sub }]}>{t('slash.queue')}</Text>}
             {history && (
               <Text style={{ fontSize: 12.5, lineHeight: 19, color: p.sub }}>
                 {r.draft ? t('editor.appendHint') : t('editor.fillHint')}
@@ -597,7 +612,7 @@ export function MessageEditor({ c, r, item, close }: Props & { item: Queued | En
               <Action
                 text={action}
                 style={{ flex: 1.55, borderRadius: 14 }}
-                disabled={!value.trim() || (history ? !!r.action : !r.queue.includes(item))}
+                disabled={!value.trim() || (history ? !!r.action : !r.queue.includes(item) || (command && !r.paused))}
                 onPress={apply}
               />
             </View>

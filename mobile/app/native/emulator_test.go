@@ -290,5 +290,12 @@ func TestAndroidLab(t *testing.T) {
 	if err != nil || len(links) != 1 {
 		t.Fatal("registration failed")
 	}
-	daemon.Manage(ctx, db, host, relay.Client{}, labAgents())
+	registry := labAgents()
+	if os.Getenv("TAPIT_LAB_SESSION_TOOLS") == "1" {
+		registry = sessionToolsLab()
+		if os.Getenv("TAPIT_LAB_VISUAL") == "1" {
+			registry = visualLab(t)
+		}
+	}
+	daemon.Manage(ctx, db, host, relay.Client{}, registry)
 }

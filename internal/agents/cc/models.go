@@ -18,6 +18,7 @@ type modelReport struct {
 	Model, Effort string
 	Writable      bool
 	FirstGate     bool
+	Worktree      bool
 	GatewayRoute  bool
 	// A level omitted for an inherited one-turn override is still available
 	// to a new session that explicitly applies it before its first turn.
@@ -37,6 +38,7 @@ func (e *engine) observeModels(v event) {
 			state.StartProjects = slices.Clone(sample.StartProjects)
 			state.FirstGate = sample.FirstGate && v.CreateTargets != nil && offered(rows, sample.Model, "")
 			if state.FirstGate {
+				state.Worktree = sample.Worktree
 				for _, m := range desktopModes {
 					if slices.Contains(sample.StartPermissions, m) {
 						state.StartPermissions = append(state.StartPermissions, m)
@@ -398,6 +400,9 @@ func (b *bridge) chooseParent(q session.Start) parentOffer {
 	var best parentOffer
 	priority := -1
 	consider := func(p parentOffer) {
+		if q.Worktree != nil && !b.offersWorktree(b.live(p.id), q.Project) {
+			return
+		}
 		if q.Permission != "" && !b.offersStartMode(b.live(p.id), q.Project, q.Permission) {
 			return
 		}

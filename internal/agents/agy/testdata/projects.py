@@ -133,6 +133,81 @@ with tempfile.TemporaryDirectory() as tmp:
         assert dispatch("start",agent="agy",project=a,text="demo")is None
     print("PASS project scoping, masking, paging, metadata stripping, model variants and creation mismatch")
 
+    # A project can precede both the first conversation and its SQLite index.
+    # Keep the same worker and registration throughout creation and deletion.
+    with tempfile.TemporaryDirectory() as catalog:
+        base = Path(catalog).resolve()
+        directory = base/"projects"
+        directory.mkdir()
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        def add(pid, **props):
+            (directory/(pid+".json")).write_text(json.dumps(dict(
+                id=pid, name="empty", projectResources={"resources": []}, **props)))
+        with patch.object(w, "project_directory", return_value=directory), patch.object(w, "SOURCE", base):
+            (root/"scope.json").write_text(json.dumps(dict(discover_projects=True,discover_create=True)))
+            empty = dispatch("list", agent="agy")["snapshot"]
+            assert empty["projects"] == [] and empty["sessions"] == [] and not empty["more"]
+            caps = dispatch("capabilities")
+            assert caps["create"] and caps["read_worktree"] and caps["project_count"] == 0
+            assert dispatch("list", agent="agy", project=first) is None
+            add(first, environments={"environments":[]})
+            index = base/"conversation_summaries.db"
+            def snapshot():
+                page = dispatch("list", agent="agy", include_start_default=True)["snapshot"]
+                assert page["sessions"] == [] and not page["more"]
+                assert "projectResources" not in json.dumps(page) and "environments" not in json.dumps(page)
+                return {p["id"]:p.get("can_create", False) for p in page["projects"]}
+            assert snapshot() == {first:False} and not index.exists()
+            with sqlite3.connect(index) as db:
+                assert snapshot() == {first:False}
+                db.execute("CREATE TABLE conversation_summaries(conversation_id,project_id,title,source,nesting_depth,killed,step_count,status,last_modified_time,not_fully_idle)")
+            assert snapshot() == {first:True}
+            add(second)
+            assert snapshot() == {first:True, second:True}
+            add(first, archived=True)
+            assert snapshot() == {second:True}
+            (directory/(second+".json")).unlink()
+            assert snapshot() == {}
+            # General and fixed grants don't implicitly become discovery grants.
+            add(second)
+            (root/"scope.json").write_text(json.dumps(dict(projects=[dict(id=first,name="explicit",can_create=False)],
+                                                         general=dict(id="@general",can_create=True))))
+            assert snapshot() == {first:False,"@general":True}
+            assert dispatch("list",agent="agy",project=second) is None
+            assert not dispatch("capabilities")["read_worktree"]
+            assert dispatch("start",agent="agy",project=second,text="test") is None
+            # Match an existing three-project plus general installation.
+            # An explicit update to the fixed list is visible to this same
+            # worker but never changes the grant to automatic discovery.
+            fixed = [dict(id=pid, name="same name", can_create=True) for pid in (a, b, c)]
+            def write_fixed():
+                cfg = dict(projects=fixed, general=dict(id="@general", can_create=True))
+                (root/"scope.json").write_text(json.dumps(cfg))
+            write_fixed()
+            original = {a:True, b:True, c:True, "@general":True}
+            assert snapshot() == original
+            assert dispatch("list",agent="agy",project=second) is None
+            fixed.append(dict(id=second, name="empty", can_create=False))
+            write_fixed()
+            add(first)
+            assert snapshot() == {**original, second:False}
+            assert dispatch("capabilities")["project_count"] == 4
+            assert dispatch("list",agent="agy",project=first) is None
+            assert dispatch("start",agent="agy",project=second,text="test") is None
+            (root/"scope.json").write_text(json.dumps({}))
+            assert dispatch("list", agent="agy") is None
+            # A broken or redirected existing index is never an empty catalog.
+            (root/"scope.json").write_text(json.dumps(dict(discover_projects=True)))
+            index.unlink()
+            index.symlink_to(root/"conversation_summaries.db")
+            try:
+                dispatch("list", agent="agy")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("accepted symlinked conversation index")
+    print("PASS empty and newly created Desktop projects, absent or initializing index, stable explicit grants")
+
     # Only a new unfiltered registration follows new Desktop projects.
     with tempfile.TemporaryDirectory() as catalog:
         directory = Path(catalog).resolve()/"projects"

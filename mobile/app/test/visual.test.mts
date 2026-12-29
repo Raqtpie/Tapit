@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { offlinePage } from '../src/data/visual.ts'
+import { isVisualizationPath, offlinePage } from '../src/data/visual.ts'
 
 test('SVG and interactive HTML live inside the offline document, not in its parent', () => {
   const code = '<svg><text>本节完</text></svg><script>document.title="updated"</script>'
@@ -19,4 +19,13 @@ test('the preview keeps quotes, entities and nested markup inside srcdoc', () =>
   assert.equal(page.match(/<iframe/g)?.length, 1)
   assert.equal(page.match(/<\/iframe>/g)?.length, 1)
   assert.ok(page.includes('&amp;amp;') && page.includes('data-mode=&quot;light&quot;'))
+})
+
+test('inline HTML accepts the host visual folder and only the matching dated thread', () => {
+  assert.ok(isVisualizationPath('/test/visualizations/demo.html','codex:abc'))
+  assert.ok(isVisualizationPath('C:\\test\\visualizations\\demo.html','codex:abc'))
+  assert.ok(isVisualizationPath('/h/.codex/visualizations/2026/12/29/abc/demo.html','codex:abc'))
+  assert.ok(!isVisualizationPath('/h/.codex/visualizations/2026/12/29/other/demo.html','codex:abc'))
+  assert.ok(!isVisualizationPath('/h/visualizations/other/data.html','codex:abc'))
+  assert.ok(!isVisualizationPath('/h/visualizations/demo.js','codex:abc'))
 })

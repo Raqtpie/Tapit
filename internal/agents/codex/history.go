@@ -221,9 +221,20 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 		return out, err
 	}
 	defer unlock()
-	s, err := c.attach(ctx, id)
-	if err != nil {
-		return out, err
+	// Agent previews are isolated from subscriptions, approvals, and file grants.
+	p := c.knownRelation(id)
+	preview := p.relation != nil && p.relation.kind == "agent"
+	var s *state
+	if preview {
+		if err := c.checkRelation(ctx, p); err != nil {
+			return out, err
+		}
+		s = p.relation.preview
+	} else {
+		s, err = c.attach(ctx, id)
+		if err != nil {
+			return out, err
+		}
 	}
 	if q.Limit == 0 {
 		q.Limit = 20
@@ -272,8 +283,10 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 				c.mu.Lock()
 				choice := s.choices[t.ID]
 				c.mu.Unlock()
-				images.load(ctx, t)
-				if q.IncludeProcess {
+				if !preview {
+					images.load(ctx, t)
+				}
+				if !preview && q.IncludeProcess {
 					images.processTurn(ctx, t)
 				}
 				walk.remaining = t.appendHistory(walk.remaining, choice)
@@ -306,7 +319,7 @@ func (c *client) History(ctx context.Context, q session.History) (session.Page, 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.states[id] != s {
+	if preview && c.relations[id].relation != p.relation || !preview && c.states[id] != s {
 		return session.Page{}, errUnavailable
 	}
 	if out.More {

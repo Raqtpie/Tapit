@@ -1,3 +1,4 @@
+import { parseSlash } from './slashCommands.ts'
 import { pendingSteer } from './steerEcho.ts'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { createStore } from 'zustand/vanilla'
@@ -21,6 +22,7 @@ function transcript(c: Client) {
   if (!r) return
   return {
     key: r.key, title: r.title, phase: r.phase, turn: r.turn, action: r.action,
+    readOnly: c.readOnly(r), related: c.relatedItem(r), checkingRelated: c.checkingRelated(r),
     currentPlan:r.currentPlan, steps: r.steps, context: r.context, changes: r.changes,
     expiredApprovalTurn: r.expiredApprovalTurn,
     desktopApprovalTurn: r.desktopApprovalTurn,
@@ -33,6 +35,7 @@ function transcript(c: Client) {
     status: c.status, issue: c.issue, groups: c.groups, host: c.current?.name,
     language: currentLang(), catalogVersion: c.catalogVersion,
     model: c.modelSettings.snapshot(r), modelChanging: c.modelSettings.changing(r),
+    worktree: c.worktree.snapshot(r),
     policy: c.permissions.snapshot(r), startPermission: r.startPermission, nextPermission: r.nextPermission, changing: c.permissions.changing(r),
     planExit: c.permissions.planExitConfirmation(r),
     policyNotice: c.permissions.notice(r), queueLength: r.queue.length,
@@ -44,8 +47,9 @@ function draftView(r?: Room) {
   const sending = r?.sendingDraft || (steer && !steer.item)
   const text = sending || (r && !r.id && r.outgoing) ? '' : r?.draft ?? ''
   const hasText = !!text.trim() || !!r?.attachments?.length && !sending && !r.outgoing
-  const slash = text.startsWith('/') && !/\s/.test(text) ? text.toLowerCase() : ''
-  return { text, hasText, slash, held: !!r?.heldDraft && hasText }
+  const query = parseSlash(text)?.query ?? ''
+  const asText = r?.commandAsText?.query === query ? r.commandAsText : undefined
+  return { text, hasText, asText, slash: asText ? '' : query, held: !!r?.heldDraft && hasText }
 }
 
 function formView(r?: Room) {
@@ -94,8 +98,19 @@ function actions(c: Client, update: (patch: Partial<Views>) => void) {
     setDraft(r: Room, text: string) {
       if (!c.canEdit(r) || text === r.draft) return
       r.heldDraft = false
+      // Continuing the same literal path/sentence is safe. Replacing its
+      // first word or starting a new draft requires another explicit choice.
+      if (r.commandAsText && (!r.draft || r.commandAsText.query !== parseSlash(text)?.query))
+        r.commandAsText = undefined
       r.draft = text
       update({ draft: draftView(r) })
+    },
+    keepCommandText(r: Room, draft: Views['draft'], version: number) {
+      if (!c.canEdit(r) || r.version !== version || c.store.getState().draft !== draft ||
+          !draft.slash || r.draft !== draft.text) return false
+      r.commandAsText = { query: draft.slash }
+      update({ draft: draftView(r) })
+      return true
     },
     pauseForEdit(r: Room, item: Queued) {
       if (!c.canEdit(r) || !r.queue.includes(item)) return false
@@ -103,8 +118,10 @@ function actions(c: Client, update: (patch: Partial<Views>) => void) {
       update({ queue: queueView(r) })
       return true
     },
-    editQueued(r: Room, item: Queued, value: string) {
+    editQueued(r: Room, item: Queued, value: string, literal?: { item: Queued; value: string; version: number }) {
       if (!c.canEdit(r) || !r.queue.includes(item) || !value.trim()) return false
+      if (parseSlash(value) && (!r.paused || literal?.item !== item ||
+          literal.version !== r.version || literal.value !== value)) return false
       r.queue = r.queue.map((old) => old === item ? { ...old, text: value.trim() } : old)
       update({ queue: queueView(r) })
       return true

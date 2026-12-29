@@ -37,7 +37,7 @@ export class RoomSync {
     if (now < this.nextSweep) return
     this.nextSweep = now + sweepInterval
     for (const r of this.rooms.values()) {
-      if (r === this.client.active || !r.id || r.action || r.historyRequest || r.uncertain ||
+      if (r === this.client.active || this.ctx.related.keeps(r) || !r.id || r.action || r.historyRequest || r.uncertain ||
           r.draft || r.attachments?.length || r.pick || r.nextPermission || r.queue.length || r.outgoing || r.question || r.pending ||
           this.ctx.actions.suspendedQuestions.has(r) ||
           r.phase === 'running' || r.phase === 'pending' || r.phase === 'waiting') {
@@ -56,6 +56,7 @@ export class RoomSync {
       }
       this.ctx.actions.trim(r)
       if (r.history.length) r.history = []
+      r.readingOffset = undefined
       r.steers = undefined
       r.loaded = r.older = false
       r.live = ''
@@ -65,6 +66,7 @@ export class RoomSync {
     }
   }
   suspendRoom(r: Room) {
+    this.client.prediction.leave(r)
     if (this.client.active === r) this.ctx.connection.cancelStream()
     r.sendingDraft = false
     finishSteer(r, pendingSteer(r), false)
@@ -103,14 +105,20 @@ export class RoomSync {
     void this.client.permissions.read(r, force)
     void this.client.modelSettings.read(r, force)
   }
-  leaveActive(keepDraft = false) {
+  leaveActive(keepDraft = false, navigating = false) {
+    const r = this.client.active
+    if (r && (navigating || this.ctx.related.contains(r))) {
+      this.readTickets.delete(r)
+      r.historyRequest = undefined
+    }
+    if (!navigating) this.ctx.related.clear()
     this.ctx.connection.cancelStream()
     this.ctx.catalog.startRecovery.clear()
     this.client.modelSettings.clear()
     this.client.permissions.clear()
-    const r = this.client.active
     this.client.active = undefined
     if (!r) return
+    this.client.prediction.leave(r)
     if (r.phase === 'completed' || r.phase === 'cancelled' || r.phase === 'failed')
       this.idleSince.set(r, Date.now())
     r.expiredApprovalTurn = undefined
@@ -129,15 +137,26 @@ export class RoomSync {
       if (r.uncertain) this.ctx.noticeKey = 'note.creationUnconfirmed'
     }
   }
-  open(r: Room, fromPush = false) {
+  open(r: Room, fromPush = false, navigation?: 'related' | 'return') {
     if (!this.ctx.catalog.inScope(r)) return
-    if (this.client.active !== r) this.leaveActive(fromPush)
+    // A cached link is not a catalog entry, even while it's on the back stack.
+    if (!navigation && this.ctx.related.contains(r) && !this.ctx.catalog.thread(r)) return
+    if (this.client.active !== r) this.leaveActive(fromPush, !!navigation)
+    if (!navigation) r.readingOffset = undefined
     this.idleSince.delete(r)
     this.client.active = r
     if (r.id) r.seen = Date.now()
     this.client.emit()
-    if (this.client.online && r.id) void this.sync(r, !fromPush)
-    else if (this.client.online && (this.ctx.catalog.isCLI(r) ||
+    if (this.client.online && r.id) {
+      if (navigation === 'return' && r.loaded && r.turn && r.phase !== 'pending' &&
+          !r.action && !r.uncertain && !r.historyRequest) {
+        // Keep previously paged history and the reading position. A changed
+        // turn will fetch a new head through the normal incremental read.
+        ++r.version
+        void this.read(r)
+        this.refreshSettings(r)
+      } else void this.sync(r, !navigation && !fromPush)
+    } else if (this.client.online && (this.ctx.catalog.isCLI(r) ||
       (this.ctx.catalog.capability(r, 'message.start-default') && !supportsStartRecovery(this.ctx.catalog.group(r.agent))))) void this.ctx.catalog.refreshModels(r)
   }
   back() {
@@ -174,6 +193,10 @@ export class RoomSync {
     if (r.version !== version) return
     await this.read(r, true)
     if (r.version !== version) return
+    if (this.ctx.related.contains(r)) {
+      await this.ctx.related.afterLoad(r)
+      if (r.version !== version || this.client.active !== r) return
+    }
     if (queuedTurn !== undefined && queuedTurn !== r.turn) r.paused = true
     if (r.uncertain && r.loaded && r.phase !== 'unknown') {
       r.noteKey = 'note.resynced'
@@ -209,7 +232,7 @@ export class RoomSync {
       // A smaller head can still fit when an unusually large page could not be encoded.
       limit: repairing && !desktopCC ? (misses > 1 ? 5 : 10) : 20,
       before,
-      ...(r.agent === 'cc' && wake ? { wake: true } : {}),
+      ...(r.agent === 'cc' && wake && !this.ctx.related.contains(r) && !this.client.readOnly(r) ? { wake: true } : {}),
     }, r)
     if (r.historyRequest !== request) return
     r.historyRequest = undefined
@@ -240,6 +263,7 @@ export class RoomSync {
         // A missed read is not evidence that the transcript was lost. Keep
         // existing rows and show the loading indicator for a transient miss.
         if (before) r.noteKey = 'note.historyOlderUnavailable'
+        else if (this.ctx.related.historyOnly(r)) r.noteKey = 'note.stateUnavailable'
         else if (misses) r.noteKey = 'note.historyIncomplete'
       }
       this.client.emit()
@@ -285,6 +309,7 @@ export class RoomSync {
   async read(r: Room, force = false) {
     if (
       r !== this.client.active ||
+      this.ctx.related.historyOnly(r) ||
       r.action ||
       !this.ctx.connection.handle ||
       !r.id ||
@@ -505,6 +530,8 @@ export class RoomSync {
     // After a submitted send, waiting -> running is the expected next turn.
     const completedHere = !force && previous === 'running' && next === 'completed' &&
       !changedTurn && !!turn && turn !== 'idle'
+    const suggest = force || changedTurn || previous !== next
+      ? this.client.prediction.observe(r, force, completedHere) : undefined
     if (r.queue.length && ((changedTurn && previous !== 'waiting' && previous !== 'unknown') ||
         (b.final && !completedHere))) r.paused = true
     if (r === this.client.active && !force && (changedTurn || previous !== next) && (b.final || changedTurn)) {
@@ -517,6 +544,7 @@ export class RoomSync {
       if (this.ctx.actions.canPost(r)) await this.ctx.actions.advance(r)
       else r.paused = true
     }
+    if (suggest && this.ctx.connection.foreground && this.readTickets.get(r) === ticket) suggest()
     this.client.emit()
   }
   // Frequent deltas continually move lastSync. A failed head read needs its

@@ -35,6 +35,11 @@ func (b *bridge) pollCommand(e *engine, v event) any {
 		}
 	}
 	if e.job != nil && !e.job.taken && !e.job.preparing {
+		if e.job.Op == "runCommand" && !b.currentComposer(e, e.job) {
+			e.job.reply <- event{}
+			e.job = nil
+			return struct{}{}
+		}
 		if e.job.Op == "task" && !b.currentSuggested(e, e.job) {
 			e.job.reply <- event{}
 			e.job = nil
@@ -72,10 +77,22 @@ func (b *bridge) pollCommand(e *engine, v event) any {
 			e.job = nil
 			return struct{}{}
 		}
-		if e.job.Op == "create" && !b.canStart(e, *e.job) {
-			e.job.reply <- event{localErr: agents.ErrStartNotDispatched}
-			e.job = nil
-			return struct{}{}
+		if job := e.job; job.Op == "create" {
+			valid := b.canStart(e, *job)
+			if valid && job.Worktree != nil {
+				job.preparing = true
+				valid = b.checkReservedBase(job)
+				job.preparing = false
+				if job != e.job {
+					return struct{}{}
+				}
+				valid = valid && b.canStart(e, *job)
+			}
+			if !valid {
+				job.reply <- event{localErr: agents.ErrStartNotDispatched}
+				e.job = nil
+				return struct{}{}
+			}
 		}
 		if e.job.Op == "stopAll" && (!e.stopAll || e.current.State != "running" || e.current.TID != e.job.TID) {
 			e.job.reply <- event{}
@@ -129,7 +146,7 @@ func (b *bridge) pollCommand(e *engine, v event) any {
 		}
 		if out.FirstGate {
 			b.starts.FirstGate++
-			if !b.cfg.Redact && out.Mode == "" {
+			if !b.cfg.Redact && out.Mode == "" && out.Worktree == nil {
 				out.FirstTitle = session.FirstTitle(out.Text)
 			}
 			out.Text = ""
@@ -142,12 +159,26 @@ func (b *bridge) pollCommand(e *engine, v event) any {
 		r.taken = true
 		return r.command
 	}
+	if p := e.prediction; p != nil && !p.taken {
+		if !b.currentComposer(e, p) {
+			p.reply <- event{}
+			e.prediction = nil
+			return struct{}{}
+		}
+		p.taken = true
+		return *p
+	}
 
 	return nil
 }
 
 func (b *bridge) acknowledge(e *engine, v event) any {
-
+	if p := e.prediction; p != nil && p.taken && p.Key == v.Key {
+		v.OK = v.OK && p.composer.armed && b.currentComposer(e, p)
+		p.reply <- v
+		e.prediction = nil
+		return struct{}{}
+	}
 	if r := e.history; r != nil && r.taken && r.Key == v.Key {
 		if v.OK && r.InputImages && r.Op == "history" {
 			v.historyImages = r.images.ready
@@ -165,8 +196,12 @@ func (b *bridge) acknowledge(e *engine, v event) any {
 	if e.job.Op == "task" && v.OK {
 		v.OK = matchedTaskReceipt(e.job, v)
 	}
+	if e.job.Op == "runCommand" && v.OK {
+		v.OK = b.commandAccepted(e, e.job, v.CommandResult)
+	}
 	if e.job.FirstGate && v.OK {
 		if v.Created == nil || v.Created.ID == e.job.ID || !localID.MatchString(v.Created.ID) ||
+			e.job.Worktree != nil && (e.job.start == nil || e.job.start.checkout == nil || e.job.start.checkout.id != v.Created.ID) ||
 			v.Created.Project != e.job.Project || !b.accepts(*v.Created) || b.created[v.Created.ID] != "" {
 			return nil
 		}
@@ -273,6 +308,14 @@ func (b *bridge) call(ctx context.Context, id string, c command) (event, error) 
 	}
 	c.ID = id
 	c.SID = e.sid
+	if c.Op == "runCommand" {
+		c.TID = e.current.TID
+		c.composer.epoch = e.startEpoch
+		if !b.currentComposer(e, &c) {
+			b.mu.Unlock()
+			return event{}, errInactive
+		}
+	}
 	c.Key = uuid.NewString()
 	c.reply = make(chan event, 1)
 	e.job = &c
@@ -294,6 +337,9 @@ func (b *bridge) call(ctx context.Context, id string, c command) (event, error) 
 		b.mu.Unlock()
 	}()
 	timeout := commandTimeout
+	if c.Op == "runCommand" {
+		timeout = composerTimeout
+	}
 	if c.start != nil {
 		timeout = time.Until(c.start.deadline)
 	}

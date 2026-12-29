@@ -38,7 +38,7 @@ func (c *client) WakeStatus(ctx context.Context, sessionID string) (string, appr
 	if err != nil {
 		return "", approval.Ref{}, false, err
 	}
-	if p.inferred() || !slices.Contains(c.Capabilities(), "approval.decision") {
+	if p.inferred() || p.worktreeRoot != "" || !slices.Contains(c.Capabilities(), "approval.decision") {
 		return "", approval.Ref{}, false, nil
 	}
 	c.mu.Lock()

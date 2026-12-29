@@ -47,6 +47,9 @@ type notification struct {
 func (c *client) event(raw packet) (work func()) {
 	// Ignore account, login, hidden reasoning, and unrelated tool events.
 	switch raw.Method {
+	case "turn/plan/updated":
+		c.observePanelPlan(raw.Params)
+		return
 	case "thread/settings/updated":
 		c.observeSettings(raw.Params)
 		return
@@ -156,6 +159,11 @@ func (c *client) event(raw packet) (work func()) {
 
 func absent(file string) bool { _, err := os.Lstat(file); return os.IsNotExist(err) }
 func (c *client) approval(proj project, i item, p packet, v notification) *request {
+	// A checkout is a conversation target only. Command, network and file
+	// approvals granted to its original directory stay with that directory.
+	if proj.worktreeRoot != "" {
+		return nil
+	}
 	// An existing Desktop thread can run outside the registered roots.
 	// Its working directory must not become a new file approval root.
 	if proj.inferred() || proj.detached && (p.Method != "item/commandExecution/requestApproval" || v.AdditionalPermissions != nil) {

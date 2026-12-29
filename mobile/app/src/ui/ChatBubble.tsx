@@ -13,7 +13,8 @@ import { LiveAnswer } from './LiveAnswer'
 import { TaskCard } from './SuggestedTask'
 import { Plan, WrapUp } from './TurnProgress'
 import { InlineVisual } from './Visual'
-import { TurnTimeline, ActivityImages, type ActivityContext } from './TurnTimeline'
+import { isVisualizationPath } from '../data/visual'
+import { TurnTimeline, ActivityImages, type TimelineActivity } from './TurnTimeline'
 import type { TimelinePhase } from './timelinePresentation'
 
 export type BubbleActions = {
@@ -34,10 +35,12 @@ export function Bubble({
   steps,
   timeline,
   activity,
+  entries,
+  currentTurn,
   onInspect,
   live,
   finalReply = false,
-}: { activity?: ActivityContext; steps?: TurnStep[]; timeline?: TimelinePhase; onInspect?: () => void; live?: { streamKey: string; disabled: boolean; streaming: boolean }; finalReply?: boolean; e: Entry; r: Room; c: Client } & BubbleActions) {
+}: { steps?: TurnStep[]; timeline?: TimelinePhase; onInspect?: () => void; live?: { streamKey: string; disabled: boolean; streaming: boolean }; finalReply?: boolean; e: Entry; r: Room; c: Client } & BubbleActions & TimelineActivity) {
   const t = useCopy()
   const p = usePalette(),
     user = e.role === 'user'
@@ -53,7 +56,7 @@ export function Bubble({
   useEffect(() => feedback.cancel, [feedback])
   const visual = (uri: string, title?: string) => {
     const {ref} = fileTarget(e, uri)
-    if (r.agent !== 'codex' || !ref || !/[/\\]visualizations[/\\][^/\\]+\.html$/i.test(uri)) return null
+    if (r.agent !== 'codex' || !ref || !isVisualizationPath(uri, r.id)) return null
     return <InlineVisual key={uri} room={r} client={c} file={ref} title={title} open={openFile} exclude={exclude}/>
   }
   const copy = () => feedback.copy(() => c.copy(e.text), setCopied)
@@ -111,7 +114,8 @@ export function Bubble({
         <>
           {e.process?.kind === 'view' && activity
             ? <ActivityImages activity={activity} entry={e} />
-            : (!!steps || !!timeline || !!activity?.entries?.length) && <TurnTimeline activity={activity} steps={steps} onInspect={onInspect} phase={timeline} reply={e} />}
+            : (!!steps || !!timeline || !!entries?.length) && <TurnTimeline activity={activity} entries={entries}
+                currentTurn={currentTurn} steps={steps} onInspect={onInspect} phase={timeline} reply={e} />}
           {e.progress?.plan && !(r.phase==='running' && r.currentPlan?.turn===r.turn && e===r.history.at(-1)) && <Plan items={e.progress.plan} inspect={onInspect} />}
           {live
             ? <LiveAnswer {...live} copyCode={copyCode} agent={r.agent} source={e.text} exclude={exclude} imageLabel={t('chat.message.image')} />

@@ -40,17 +40,27 @@ func (b *bridge) MayReadFile(ctx context.Context, sid, path string) bool {
 }
 
 func (b *bridge) queryTranscript(ctx context.Context, q session.History, path string) (event, error) {
+	cmd := command{Op: "history", Process: q.IncludeProcess, InputImages: true, Limit: q.Limit, Before: q.Before}
+	if path != "" {
+		cmd = command{Op: "fileAccess", Text: path}
+	}
+	return b.queryRead(ctx, q.SessionID, "", cmd)
+}
+
+// queryRead is the per-engine read slot. Never wake a session or take the write
+// slot for a read. Bind both registration and project before queuing it.
+func (b *bridge) queryRead(ctx context.Context, sessionID, projectID string, cmd command) (event, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	e := b.live(q.SessionID)
-	if e == nil || ctx.Err() != nil {
+	e := b.live(sessionID)
+	if e == nil || (projectID != "" && e.project != projectID) || ctx.Err() != nil {
 		return event{}, errInactive
 	}
 	sid, project, epoch, pid := e.sid, e.project, e.startEpoch, e.native.pid
 	current := func() bool {
-		return ctx.Err() == nil && b.live(q.SessionID) == e && e.sid == sid &&
+		return ctx.Err() == nil && b.live(sessionID) == e && e.sid == sid &&
 			e.project == project && e.startEpoch == epoch && e.native.pid == pid
 	}
 	for e.history != nil {
@@ -65,18 +75,12 @@ func (b *bridge) queryTranscript(ctx context.Context, q session.History, path st
 			return event{}, errInactive
 		}
 	}
-	if run := b.cli.running[q.SessionID]; run != nil {
+	if run := b.cli.running[sessionID]; run != nil {
 		run.used = time.Now()
 	}
-	r := &historySlot{
-		command: command{Op: "history", Process: path == "" && q.IncludeProcess, InputImages: path == "", ID: q.SessionID, SID: sid, Key: uuid.NewString(),
-			Limit: q.Limit, Before: q.Before, reply: make(chan event, 1)},
-		released: make(chan struct{}),
-	}
-	if path != "" {
-		r.Op = "fileAccess"
-		r.Text = path
-	}
+	cmd.ID, cmd.SID, cmd.Key = sessionID, sid, uuid.NewString()
+	cmd.reply = make(chan event, 1)
+	r := &historySlot{command: cmd, released: make(chan struct{})}
 	e.history = r
 	b.mu.Unlock()
 	var result event

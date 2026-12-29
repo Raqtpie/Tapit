@@ -41,9 +41,13 @@ type project struct {
 	ID, Name, Dir, Native string
 	multi, requireID      bool
 	// An existing thread's host-reported cwd is not a project registration.
-	detached bool
+	detached     bool
+	worktreeRoot string
+	relation     *threadRelation
 }
 type settings struct {
+	// Private Tapit metadata. Never supplied by an App Server or phone.
+	worktreeDir                       string
 	DiscoverProjects                  bool   `json:",omitempty"`
 	DynamicDirectories                bool   `json:",omitempty"`
 	SessionReadIdentity               string `json:",omitempty"`
@@ -77,6 +81,7 @@ func (a *Adapter) config() (settings, error) {
 	if err != nil || json.Unmarshal(data, &s) != nil || !filepath.IsAbs(s.Socket) || s.Generation == "" || (!s.DiscoverProjects && len(s.Projects) == 0) {
 		return s, errUnavailable
 	}
+	s.worktreeDir = filepath.Join(a.Home, "codex-worktrees-"+uuid.NewSHA1(uuid.NameSpaceURL, []byte(s.Generation)).String())
 	return s, nil
 }
 func directory(name string) (string, error) {
@@ -392,7 +397,13 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 func (c *client) Close() error { return nil }
 func (c *client) Capabilities() []string {
 	caps := []string{"session.list", "session.history", "session.process", "session.replies", "session.read", "message.send", "message.steer", "message.model", "message.effort", "session.stop", "session.continue"}
-	caps = append(caps, "session.step", "session.context", "session.changes")
+	caps = append(caps, "session.step", "session.context", "session.changes", "session.panel")
+	if c.management {
+		caps = append(caps, "session.commands", "session.predict")
+	}
+	if c.cfg.Create && c.cfg.worktreeDir != "" {
+		caps = append(caps, "session.worktree")
+	}
 	caps = append(caps, "permission.read", "question.answer", "model.read", "model.set", "model.fast")
 	if c.cfg.PermissionSwitch {
 		caps = append(caps, "permission.set")

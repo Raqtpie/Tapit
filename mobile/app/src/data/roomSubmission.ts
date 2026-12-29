@@ -51,6 +51,9 @@ export class RoomSubmission {
 
   async submit(r: Room, kind: string, body: Json, fromQueue = false, files?: Upload[]) {
     if (r.action || this.client.active !== r || !this.ctx.catalog.capability(r, kind)) return
+    const sameWorkspace = () => kind !== 'session.start' ||
+      (body.agent === r.agent && body.project === r.project && this.ctx.worktree.matches(r, body.worktree))
+    if (!sameWorkspace()) return
     const known =
       kind === 'session.start' ? new Set(this.ctx.catalog.group(r.agent)?.sessions.map((t) => t.id)) : undefined
     const answering = kind === 'question.answer' ? r.question : undefined
@@ -80,11 +83,11 @@ export class RoomSubmission {
       r.upload = progress
       r.action = 'attachment.upload'
       this.client.emit()
-      const ids = await this.client.uploads.transfer(r, files, progress, version)
+      const ids = await this.client.uploads.transfer(r, files, progress, version, sameWorkspace)
       if (r.version !== version || r.upload !== progress) return 'upload_failed'
       r.upload = undefined
       if (!ids || progress.cancelled || this.client.active !== r || !this.ctx.catalog.capability(r, kind) ||
-          (!r.id && this.client.permissions.invalidStart(r))) {
+          !sameWorkspace() || (!r.id && this.client.permissions.invalidStart(r))) {
         r.action = ''
         r.sendingDraft = false
         r.outgoing = undefined
@@ -159,6 +162,7 @@ export class RoomSubmission {
     if (kind === 'session.start' && !r.id && reply.type === 'session.result' &&
         reply.body.accepted === false && (reply.body.code === 'start_not_dispatched' || reply.body.code === 'not_available')) {
       // Refresh the offer only. The user owns the next submission.
+      if (body.worktree) this.ctx.worktree.invalidate(r)
       r.uncertain = false
       r.receiptKey = 'receipt.startNotDispatched'
       this.client.emit()

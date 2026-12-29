@@ -20,7 +20,7 @@ export function useChatScroll(
   useLayoutEffect(() => { load.current = loadOlder }, [loadOlder])
   const [failed, setFailed] = useState<Entry[]>()
   const [jump, setJump] = useState(false)
-  const [paused, setPaused] = useState(false)
+  const [paused, setPaused] = useState(r.readingOffset !== undefined)
   const [viewport, setViewport] = useState(0)
   const [sent, setSent] = useState<SentTurn>()
   const { turn } = r
@@ -40,6 +40,8 @@ export function useChatScroll(
     let check: ReturnType<typeof setTimeout> | undefined
     let jumping = false
     let height = 0, content = 0, offset = 0
+    let restore = r.readingOffset
+    if (restore !== undefined) pos.older()
     const distance = () => Math.max(0, content - height - offset)
     const update = () => {
       setPaused(!pos.following)
@@ -50,12 +52,29 @@ export function useChatScroll(
       if (check !== undefined) clearTimeout(check)
       frame = check = undefined
       jumping = false
+      restore = undefined
     }
     // Use the native end (including the footer), not an estimate based on item heights.
     const bottom = (animated: boolean) => {
       if (pos.following) list.current?.getScrollResponder()?.scrollToEnd({ animated })
     }
     const layout = () => {
+      // Related chats remount their parent's list. Wait for both native
+      // dimensions and let a new gesture take precedence over restoration.
+      if (restore !== undefined && height && content) {
+        if (frame === undefined) frame = requestAnimationFrame(() => {
+          frame = undefined
+          if (restore === undefined) return
+          offset = Math.min(restore, Math.max(0, content - height))
+          list.current?.scrollToOffset({ offset, animated: false })
+          if (offset === restore) restore = undefined
+          pos.distance = distance()
+          update()
+        })
+        if (check !== undefined) clearTimeout(check)
+        check = setTimeout(() => { restore = undefined }, 140)
+        return
+      }
       if (!pos.following || jumping) return
       // Coalesce streaming layouts without postponing a pending frame.
       if (frame === undefined) frame = requestAnimationFrame(() => {
@@ -174,6 +193,7 @@ export function useChatScroll(
       older,
       retryOlder: () => { void page(true) },
       dispose: () => {
+        r.readingOffset = pos.following ? undefined : restore ?? Math.max(0, offset)
         cancel()
         pages.dispose()
       },

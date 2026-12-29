@@ -1,7 +1,15 @@
+import { commandEn } from './commands.ts'
+import { predictionEn } from './prediction.ts'
+import { panelEn } from './panel.ts'
+import { worktreeEn } from './worktree.ts'
 import type { CopyKey } from './zh.ts'
 
 // English stays complete against the canonical Chinese key set.
 export const en: Record<CopyKey, string> = {
+  ...commandEn,
+  ...predictionEn,
+  ...panelEn,
+  ...worktreeEn,
   'common.back': 'Back',
   'session.menu': 'Manage chat',
   'session.archive': 'Archive chat',

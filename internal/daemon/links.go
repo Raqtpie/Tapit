@@ -22,6 +22,13 @@ import (
 
 const refreshInterval = 250 * time.Millisecond
 
+// Shared by all authenticated peers of one daemon, including reconnects.
+type deviceRouter struct {
+	adapters    agents.Registry
+	pushEnabled bool
+	predictions sync.Map // in-flight predictionTarget keys only, never results
+}
+
 // Manage holds one relay slot per active phone. It reconciles local changes
 // even when another CLI process updates SQLite. No persistent state on the relay.
 func Manage(ctx context.Context, store repo.Store, identity tls.Certificate, rc relay.Client, adapter agents.Registry) {
@@ -38,6 +45,7 @@ func Manage(ctx context.Context, store repo.Store, identity tls.Certificate, rc 
 	if rc.Home != "" {
 		group.Go(func() { sweepUploadCache(ctx) })
 	}
+	router := &deviceRouter{adapters: adapter, pushEnabled: gateway != nil}
 	active := map[repo.Link]context.CancelFunc{}
 	storeFailed := false
 	defer func() {
@@ -66,7 +74,7 @@ func Manage(ctx context.Context, store repo.Store, identity tls.Certificate, rc 
 				if _, ok := active[link]; !ok {
 					run, stop := context.WithCancel(ctx)
 					active[link] = stop
-					group.Go(func() { watch(run, store, identity, rc, link, adapter, gateway != nil) })
+					group.Go(func() { router.watch(run, store, identity, rc, link) })
 				}
 			}
 		}
@@ -85,7 +93,7 @@ func Manage(ctx context.Context, store repo.Store, identity tls.Certificate, rc 
 	}
 }
 
-func watch(ctx context.Context, store repo.Store, host tls.Certificate, rc relay.Client, l repo.Link, adapter agents.Registry, pushEnabled bool) {
+func (r *deviceRouter) watch(ctx context.Context, store repo.Store, host tls.Certificate, rc relay.Client, l repo.Link) {
 	if l.Relay == "" {
 		return
 	}
@@ -95,7 +103,7 @@ func watch(ctx context.Context, store repo.Store, host tls.Certificate, rc relay
 		raw, err := rc.Stream(ctx, l.Relay, l.Channel, relay.Daemon, nil)
 		if err == nil {
 			stop := context.AfterFunc(ctx, func() { raw.Close() })
-			err = serveConnectedPeer(ctx, store, host, raw, l, adapter, pushEnabled)
+			err = r.serveConnectedPeer(ctx, store, host, raw, l)
 			stop()
 			raw.Close()
 		}
@@ -116,9 +124,9 @@ func watch(ctx context.Context, store repo.Store, host tls.Certificate, rc relay
 }
 
 func servePeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link, adapter agents.Registry) error {
-	return serveConnectedPeer(ctx, db, host, raw, link, adapter, false)
+	return (&deviceRouter{adapters: adapter}).serveConnectedPeer(ctx, db, host, raw, link)
 }
-func serveConnectedPeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link, adapter agents.Registry, pushEnabled bool) error {
+func (r *deviceRouter) serveConnectedPeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link) error {
 	conn, err := security.AcceptControl(ctx, raw, host, link.PeerPin)
 	if err != nil {
 		return err
@@ -129,14 +137,13 @@ func serveConnectedPeer(ctx context.Context, db repo.Store, host tls.Certificate
 	if conn.ConnectionState().NegotiatedProtocol != security.ControlALPN {
 		return errors.New("control protocol not negotiated")
 	}
-	peer := controlPeer{conn: conn, db: db, link: link, adapters: adapter, pushEnabled: pushEnabled}
+	peer := controlPeer{conn: conn, db: db, link: link, deviceRouter: r}
 	return peer.serve(ctx)
 }
 
 func requestTimeout(body protocol.Payload) time.Duration {
-	// AGY can spend up to 50 seconds opening and verifying a new session.
-	if start, ok := body.(*session.Start); ok && start.Agent == "agy" {
-		return 55 * time.Second
+	if start, ok := body.(*session.Start); ok {
+		return start.HostBudget()
 	}
 	return 33 * time.Second
 }
@@ -149,6 +156,8 @@ func failedReceipt(request protocol.Payload) session.Result {
 	switch request.(type) {
 	case *session.Start:
 		code = "creation_not_confirmed"
+	case *session.RunCommand:
+		code = "rejected_or_unknown"
 	case *model.Set:
 		code = "model_unconfirmed"
 	case *permission.Set:

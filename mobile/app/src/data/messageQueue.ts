@@ -2,12 +2,13 @@ import { finishSteer, previewSteer } from './steerEcho.ts'
 import type { Client, ClientRuntime } from './client.ts'
 import type { RoomSubmission } from './roomSubmission.ts'
 import { type Entry, type Pick, type Queued, type Room, type SuggestedTask, type TaskAction, validPick } from './session.ts'
+import { isCommandDraft } from './slashCommands.ts'
 import { draftText } from './uploads.ts'
 import { utf8Length } from './utf8.ts'
 
 function appendMessage(client: Client, r: Room, paused: boolean) {
   const text = draftText(r)
-  if (!text || r.heldDraft || r.picking) return false
+  if (!text || r.heldDraft || r.picking || isCommandDraft(r)) return false
   if (utf8Length(text) > 16384) {
     r.noteKey = 'note.messageTooLarge'
     client.emit()
@@ -33,9 +34,11 @@ function waitingForDecision(c: Client, r: Room) {
 // locally for that visit, even if the desktop finishes before the tap arrives.
 export function pendingQueueAction(c: Client, r: Room) {
   const target = waitingForDecision(c, r)
-  if (!target || !draftText(r) || r.heldDraft) return
+  if (!target || !draftText(r) || r.heldDraft || isCommandDraft(r)) return
   const { version, turn } = r
+  const { asText } = c.store.getState().draft
   return () => r.version === version && r.turn === turn && waitingForDecision(c, r) === target &&
+    c.store.getState().draft.asText === asText &&
     appendMessage(c, r, true)
 }
 
@@ -59,26 +62,30 @@ export class MessageQueue {
       this.ctx.catalog.capability(r, r.id ? 'message.send' : 'session.start') &&
       !this.ctx.catalog.draftPickUnavailable(r) &&
       !this.client.permissions.invalidStart(r) &&
+      !this.ctx.worktree.invalidStart(r) &&
       (!r.id || (r.loaded && ['completed', 'failed', 'cancelled'].includes(r.phase)))
     )
   }
   canEdit(r: Room) {
-    return this.client.active === r && !r.action && !r.sendingDraft && this.ctx.catalog.inScope(r)
+    return this.client.active === r && !this.client.readOnly(r) && !r.action && !r.sendingDraft && this.ctx.catalog.inScope(r)
   }
   fillDraft(r: Room, text: string) {
     if (!this.canEdit(r) || !text.trim()) return false
     const separator = r.draft && !r.draft.endsWith('\n') ? '\n' : ''
+    r.commandAsText = undefined
     r.draft += separator + text
     r.heldDraft = true
     this.client.emit()
     return true
   }
   canSteer(r: Room, item?: Queued) {
+    if (!item && (isCommandDraft(r) ||
+        ((r.agent === 'cc' || r.agent === 'agy') && r.draft.trimStart().startsWith('/')))) return false
     return !r.action && !r.picking && this.steerTarget(r, item)
   }
   private steerTarget(r: Room, item?: Queued) {
     const files = item ? item.attachments : r.attachments
-    return (!item || r.queue.includes(item)) && (!files?.length ||
+    return (!!item || !r.heldDraft) && (!item || r.queue.includes(item)) && (!files?.length ||
       this.client.uploads.supported(r) && this.ctx.catalog.capability(r, 'attachment.steer')) &&
       this.client.active === r && this.client.online && !!r.id && !!r.turn && r.turn !== 'idle' &&
       r.phase === 'running' && !r.uncertain && !r.pending && !r.question &&
@@ -172,7 +179,7 @@ export class MessageQueue {
       this.client.active === r &&
       r.phase === 'running' &&
       !this.client.desktopApprovalPending(r) &&
-      !!draftText(r) &&
+      !!draftText(r) && !isCommandDraft(r) &&
       !r.heldDraft &&
       !r.action &&
       !r.uncertain &&
@@ -226,9 +233,10 @@ export class MessageQueue {
     this.client.emit()
   }
   async send(r: Room, suggestion?: {entry: Entry; label: string}) {
+    if (!suggestion && isCommandDraft(r)) return
     const text = suggestion ? suggestion.label : draftText(r)
     const origin = suggestion?.entry.progress?.reply_to
-    const current = () => !suggestion ? draftText(r) === text :
+    const current = () => !suggestion ? !isCommandDraft(r) && draftText(r) === text :
       r.agent === 'cc' && !!origin && !!r.id && r.phase === 'completed' &&
       !r.outgoing && !r.pending && !r.question && !r.historyRequest &&
       r.history.at(-1) === suggestion.entry && suggestion.entry.role === 'assistant' &&
@@ -240,6 +248,7 @@ export class MessageQueue {
       this.client.emit()
       return
     }
+    const worktree = this.ctx.worktree.snapshot(r)?.selected
     const readiness = !r.id && this.ctx.catalog.startRecovery.pending(r)
     if (readiness) {
       // A fast tap may precede the first project-specific read. Never use
@@ -258,7 +267,8 @@ export class MessageQueue {
         }
       }
       if (this.client.active !== r || r.id || r.version !== version || r.draft !== draft ||
-          r.pick !== pick || r.startPermission !== startPermission || !this.canPost(r)) {
+          r.pick !== pick || r.startPermission !== startPermission || !this.canPost(r) ||
+          !this.ctx.worktree.matches(r, worktree)) {
         this.client.emit()
         return
       }
@@ -291,6 +301,7 @@ export class MessageQueue {
     await this.submission.submit(r, r.id ? 'message.send' : 'session.start', {
       ...(r.id ? { session_id: r.id } : { agent: r.agent, project: r.project }),
       ...(!r.id && r.startPermission && { permission: r.startPermission }),
+      ...(!r.id && worktree && { worktree }),
       text,
       ...(origin && {suggestion:origin}),
       ...options,

@@ -43,7 +43,7 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 58 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
+	if len(caps) != 62 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
 		t.Fatalf("host mapping lost capabilities: %d", len(caps))
 	}
 	peer := Offer{Controls: Group{Version: 4, Features: []string{"session.read", "experimental", "session.list"}},

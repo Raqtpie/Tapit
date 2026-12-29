@@ -91,7 +91,7 @@ func (t *fileTable) registerDeliveries(sid string, e *session.Entry, extra *int)
 
 var fileMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table))
 var visualLink = regexp.MustCompile("(?m)^[ ]{0,3}\\x{e200}visualize\\x{e202}(\\{[^\\r\\n]+\\})\\x{e201}[ \\t]*$")
-var inlineVisual = regexp.MustCompile(`(?m)^ {0,3}::codex-(?:inline|live)-vis\{path="([^"\r\n]+)"[^\r\n]*\}[ \t]*$`)
+var inlineVisual = regexp.MustCompile(`(?m)^ {0,3}::codex-(?:inline|live)-vis\{(?:file|path)="([^"\r\n]+)"[^\r\n]*\}[ \t]*$`)
 
 func localPath(raw string) string {
 	p := replyPath(raw, runtime.GOOS == "windows")

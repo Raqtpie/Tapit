@@ -10,11 +10,16 @@ export * from './session.ts'
 import { Connection } from './connection.ts'
 import { PushSync } from './push.ts'
 import { Uploads } from './uploads.ts'
+import { WorktreeSync } from './worktree.ts'
+import { SlashCommands } from './slashCommands.ts'
 import { SessionManagement } from './sessionManagement.ts'
 import { SessionCatalog } from './sessionCatalog.ts'
 import { RoomSync } from './roomSync.ts'
 import { ApprovalQueue } from './approvalQueue.ts'
 import { Telemetry, type ChangeScope } from './telemetry.ts'
+import { PanelSync, type PanelItem } from './panel.ts'
+import { RelatedSessions } from './related.ts'
+import { PredictionSync } from './prediction.ts'
 
 // Each client gets a separate set of services. Only Client is exposed to views.
 export class ClientRuntime {
@@ -26,10 +31,14 @@ export class ClientRuntime {
   readonly push: PushSync
   readonly catalog: SessionCatalog
   readonly management: SessionManagement
+  readonly slashCommands: SlashCommands
   readonly uploads: Uploads
+  readonly worktree: WorktreeSync
   readonly state: RoomSync
   readonly actions: ApprovalQueue
   readonly telemetry: Telemetry
+  readonly panel: PanelSync
+  readonly related: RelatedSessions
   constructor(client: Client, io: Bridge) {
     this.client = client
     this.io = io
@@ -37,10 +46,14 @@ export class ClientRuntime {
     this.push = new PushSync(this)
     this.catalog = new SessionCatalog(this)
     this.management = new SessionManagement(this)
+    this.slashCommands = new SlashCommands(this)
     this.uploads = new Uploads(this)
+    this.worktree = new WorktreeSync(this)
     this.state = new RoomSync(this)
     this.actions = new ApprovalQueue(this)
     this.telemetry = new Telemetry(this)
+    this.panel = new PanelSync(this)
+    this.related = new RelatedSessions(this)
   }
 }
 
@@ -48,6 +61,8 @@ export class Client {
   private readonly ctx: ClientRuntime
   readonly modelSettings = new ModelSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room))
   readonly permissions = new PermissionSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room))
+  readonly prediction = new PredictionSync(this, (type, body, room) => this.ctx.connection.rpc(type, body, room),
+    () => this.ctx.connection.generation)
   readonly store: ViewStore
   private systemLocale?: string
   desktops: Desktop[] = []
@@ -102,12 +117,17 @@ export class Client {
   }
   subscribe = (listener: () => void) => this.store.subscribe(listener)
   emit() {
+    this.ctx.worktree.reconcile()
     this.ctx.telemetry.reconcile()
+    this.ctx.panel.reconcile()
     publishViews(this.store, this)
   }
   get push() { return this.ctx.push }
+  get panel() { return this.ctx.panel }
   get uploads() { return this.ctx.uploads }
+  get worktree() { return this.ctx.worktree }
   get management() { return this.ctx.management }
+  get slashCommands() { return this.ctx.slashCommands }
   get online() {
     return this.status === 'online'
   }
@@ -140,6 +160,7 @@ export class Client {
     this.ctx.connection.setPolling(false)
     this.ctx.connection.disconnect()
     this.ctx.telemetry.reconcile()
+    this.ctx.panel.reconcile()
   }
   async scan(ticket?: string) {
     return (await this.ctx.io.call({ op: 'scan', ticket })) as { pin: string; relay: string }
@@ -169,6 +190,7 @@ export class Client {
       this.ctx.state.rooms.delete(key)
     }
     if (d === this.current) {
+      this.ctx.related.clear()
       this.active = undefined
       this.current = undefined
       this.groups = []
@@ -236,13 +258,13 @@ export class Client {
     return !!r.id || r.agent !== 'cc' || this.availableModels(r).length > 0
   }
   clearUnavailablePick(r: Room) {
-    if (this.active !== r || r.action || r.uncertain || r.noteKey !== 'note.modelsUpdated') return
+    if (this.active !== r || this.readOnly(r) || r.action || r.uncertain || r.noteKey !== 'note.modelsUpdated') return
     r.pick = undefined
     r.noteKey = undefined
     this.emit()
   }
   async choose(r: Room, pick?: Pick) {
-    if (r !== this.active || this.modelSettings.changing(r) || this.permissions.changing(r) || r.action) return
+    if (r !== this.active || this.readOnly(r) || this.modelSettings.changing(r) || this.permissions.changing(r) || r.action) return
     // A CC CLI selection belongs only to the next send. Clearing it needs no
     // host write, even if a refresh stopped advertising the selected model.
     const clearCLI = !pick && this.isCLI(r)
@@ -293,9 +315,22 @@ export class Client {
   get unreadKnown() { return this.ctx.catalog.unreadKnown }
   setForeground(value: boolean) { return this.ctx.connection.setForeground(value) }
   connect() { return this.ctx.connection.connect() }
-  refresh() { return this.ctx.connection.refresh() }
+  async refresh() {
+    const retryWorkspace = this.worktree.retryAfterRefresh()
+    await this.ctx.connection.refresh()
+    if (retryWorkspace) await retryWorkspace()
+  }
   open(r: Room) { this.ctx.push.cancelRoute(); return this.ctx.state.open(r) }
-  back() { this.ctx.push.cancelRoute(); return this.ctx.state.back() }
+  openRelatedSession(item: PanelItem, source: Room) { return this.ctx.related.open(item, source) }
+  relatedItem(r: Room) { return this.ctx.related.item(r) }
+  relatedSource(r: Room) { return this.ctx.related.source(r) }
+  checkingRelated(r: Room) { return this.ctx.related.checking(r) }
+  readOnly(r: Room) { return this.ctx.related.readOnly(r) }
+  back() {
+    this.ctx.push.cancelRoute()
+    if (!this.ctx.related.back()) this.ctx.state.back()
+  }
+  backToList() { this.ctx.push.cancelRoute(); this.ctx.state.back() }
   newRoom(g: Group, p: Project) { this.ctx.push.cancelRoute(); return this.ctx.catalog.newRoom(g, p) }
   isCLI(r: Room) { return this.ctx.catalog.isCLI(r) }
   refreshModels(r: Room) { return this.ctx.catalog.refreshModels(r) }
