@@ -1,6 +1,6 @@
 import { bridgeState, cfg, creationState, modelStore, planState, questionState, sessionState, turnState } from './state.mjs'
 import { emit, rpc } from './transport.mjs'
-import { attachSpare, bound, creationGrant, creationTool, descriptor, get, host, identify, localID, same, spareRoot, startAllowed, syncProjects } from './binding.mjs'
+import { attachSpare, bound, creationGrant, creationTool, descriptor, get, host, identify, localID, localRecord, same, sidebarEntry, spareRoot, startAllowed, syncProjects } from './binding.mjs'
 import { applyFirstMode, firstModeState, firstModes, permissionMode, verifyFirstMode } from './permissions.mjs'
 import { startHeartbeat } from './heartbeat.mjs'
 import { levels, magpieAlias, safeModel } from './catalog.mjs'
@@ -43,7 +43,9 @@ async function allowedTargets($,mode) {
 // every field that is present. A different owner is never a pending read.
 async function readCreated($,target,detached=false) {
   const {id,cmd,p,source,until}=target
-  for(let i=0;i<10;i++){
+  // Native worktree setup can publish the new session before its path.
+  const attempts=cmd.worktree?25:10
+  for(let i=0;i<attempts;i++){
     if(i){
       if(await $.clock.now()+100>=until)break
       await $.clock.sleep(100)
@@ -51,11 +53,21 @@ async function readCreated($,target,detached=false) {
     if(!await source())throw Error('Source changed')
     const row=await get($,id,true)
     if(!row)continue
-    if(row.sessionId&&row.sessionId!==id||row.isRemote||row.isArchived||row.worktreePath||
-       row.cwd&&!same(row.cwd,p.path)||row.parentSessionId&&row.parentSessionId!==cmd.id||
+    if(row.sessionId&&row.sessionId!==id||row.isRemote||row.isArchived||
+       row.parentSessionId&&row.parentSessionId!==cmd.id||
        row.cliSessionId&&(row.cliSessionId===cmd.sid||target.sid&&row.cliSessionId!==target.sid))throw Error('Target changed')
     if(row.cliSessionId)target.sid=row.cliSessionId
+    if(!cmd.worktree&&(row.worktreePath||row.cwd&&!same(row.cwd,p.path)))throw Error('Unexpected checkout')
     if(!row.sessionId||!row.cwd||(!detached&&!row.parentSessionId)||detached&&row.detached!==true)continue
+    if(cmd.worktree){
+      if(!row.worktreePath)continue
+      const record=localRecord(row)
+      if(!record||same(row.cwd,p.path)||same(row.cwd,sessionState.workspace.path)||
+         target.checkout&&(target.checkout.cwd!==record.cwd||target.checkout.originCwd!==record.originCwd)||
+         !await source())throw Error('Wrong checkout')
+      target.checkout=record
+      return row
+    }
     if(!cmd.firstGate&&cmd.model&&(!row.model||cmd.effort&&!row.effort))continue
     if(descriptor(row)?.project!==p.id||!await source())throw Error('Unconfirmed target')
     return row
@@ -67,7 +79,9 @@ async function spawn($, cmd) {
   if(!cfg.create||cfg.launch||!p||creationState.child||turnState.active||turnState.pending||questionState.question||planState.modeFlight||
      (!cmd.firstGate&&!cmd.text?.trim())||!cmd.model&&cmd.effort)throw Error('Unavailable')
   if(cmd.mode&&(!cmd.firstGate||!(await firstModes($,await permissionMode($))).includes(cmd.mode)))throw Error('Unsupported first permission')
-  if(cmd.firstGate&&(!cmd.model&&!cmd.mode||!cfg.userPlugin||!gateID.test(cmd.key)))throw Error('Unsupported first message')
+  if(cmd.firstGate&&(!cmd.model&&!cmd.mode&&!cmd.worktree||!cfg.userPlugin||!gateID.test(cmd.key)))throw Error('Unsupported first message')
+  if(cmd.worktree&&(!cmd.firstGate||!cfg.discoverProjects||cmd.text||cmd.firstTitle||
+     typeof cmd.worktree.base!=='string'||!cmd.worktree.base||!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(cmd.worktree.revision)))throw Error('Invalid worktree start')
   const workspace=sessionState.workspace
   const unchanged=()=>sessionState.workspace===workspace&&cmd.id===sessionState.me?.id&&cmd.sid===sessionState.sid&&
     cfg.projects.includes(p)&&!turnState.active&&!turnState.pending&&!creationState.child&&!creationState.preparing&&!questionState.question&&!planState.modeFlight
@@ -75,7 +89,7 @@ async function spawn($, cmd) {
   const source=async()=>unchanged()&&await bound($)&&
     await $.clock.now()<started+(cmd.firstGate?14000:4400)&&unchanged()
   const options={}
-  if(cmd.model||cmd.mode){
+  if(cmd.model||cmd.mode||cmd.worktree){
     const choices=await modelChoices($,!!cmd.firstGate)
     const parent=await identify($)
     const report={}
@@ -87,6 +101,10 @@ async function spawn($, cmd) {
        p!==sessionState.workspace&&(cmd.previous!==parent.model||(cmd.previousLevel||'')!==(parent.effort||''))||
        cmd.previous&&cmd.previous!==parent.model||cmd.previousLevel&&cmd.previousLevel!==parent.effort||
        !await bound($)||cmd.sid!==sessionState.sid||cmd.id!==sessionState.me.id||turnState.active||turnState.pending||creationState.child||questionState.question||planState.modeFlight)throw Error('Unsupported start options')
+    if(cmd.worktree){
+      options.use_worktree=true
+      options.source_branch=cmd.worktree.base
+    }
     if(cmd.model)options.model=cmd.model
     if(cmd.effort)options.effort=cmd.effort
   }
@@ -109,8 +127,17 @@ async function spawn($, cmd) {
   const id=answer.sessionId||(ids?.length===1?ids[0]:undefined)
   if(typeof id!=='string'||!localID.test(id)||id===cmd.id)throw Error('No new session ID')
   // Only the readbacks may wait. Never re-submit either mutation.
-  const target={id,cmd,p,source,until:started+3200}
-  const row=await readCreated($,target),created=descriptor(row)
+  const target={id,cmd,p,source,until:started+(cmd.worktree?12000:3200)}
+  let row=await readCreated($,target)
+  if(cmd.worktree){
+    // This is only a candidate. The bridge verifies the actual Git checkout
+    // against the reserved project and commit before allowing a detach.
+    const check=await rpc($,'first/worktree',{key:cmd.key,createdCheckout:target.checkout,checkoutSID:target.sid},5100)
+    if(check?.confirmed!==true||!await source())throw Error('Unverified checkout')
+    // Re-read the exact child after the potentially slow Git verification.
+    row=await readCreated($,target,row.detached===true)
+  }
+  const created=cmd.worktree?sidebarEntry(row,p.id):descriptor(row)
   if(cmd.firstGate){
     // Release no user text until the newly created, separate Desktop
     // session has selected the model itself and confirmed its engine.
@@ -172,28 +199,30 @@ async function receiveFirst($,e,next) {
     if(!await sameTarget())throw Error('Target changed')
     // Only a positive wait reply permits another read. A lost claim may
     // already have consumed the one-shot handoff. Reserve time for settings.
-    const until=await $.clock.now()+4000
+    const attempts=row.worktreePath?70:40
+    const until=await $.clock.now()+attempts*100
     stage='claim'
     let pick
-    for(let i=0;i<40;i++){
+    for(let i=0;i<attempts;i++){
       if(i&&await $.clock.now()>=until)break
       const requested=await $.clock.now()
-      pick=await rpc($,'first/claim',{key})
+      pick=await rpc($,'first/claim',{key,path:sessionState.discovery?workspace.path:undefined})
       if(pick.wait!==true)break
       if(pick.remainingMs!==undefined){
         if(!Number.isSafeInteger(pick.remainingMs)||pick.remainingMs<=600)break
         deadline=Math.min(deadline,requested+pick.remainingMs-300)
       }
-      if(i===39||await $.clock.now()+100>=Math.min(until,deadline))break
+      if(i===attempts-1||await $.clock.now()+100>=Math.min(until,deadline))break
       await $.clock.sleep(100)
       if(!await sameTarget())throw Error('Target changed')
     }
-    if(pick.wait||!pick.model&&(!pick.permission||pick.effort)||pick.model&&!safeModel(pick.model)||
+    if(pick.wait||!pick.model&&(!pick.permission&&!pick.worktree||pick.effort)||pick.model&&!safeModel(pick.model)||
        pick.effort&&!levels.includes(pick.effort)||!await sameTarget())throw Error('No selection')
     const current=async()=>{
       const status=await get($,'self',true)
       if(!await sameTarget()||status&&(status.sessionId!==row.sessionId||status.cliSessionId&&status.cliSessionId!==sid||
-         descriptor(status)?.project!==workspace.id))throw Error('Target changed')
+         descriptor(status)?.project!==workspace.id||pick.worktree&&(!status.worktreePath||
+           !same(status.worktreePath,workspace.path))))throw Error('Target changed')
       return status
     }
     // Desktop metadata and the running engine publish separately. Only
@@ -204,7 +233,7 @@ async function receiveFirst($,e,next) {
         if(i)await $.clock.sleep(80)
         if(!unchanged())throw Error('Target changed')
         const status=await current()
-        if(!status||!status.model)continue
+        if(!status||!status.model||pick.worktree&&status.detached!==true)continue
         const engineModel=await $.session.model()
         if(!await sameTarget()||expected&&status.model!==previous.model&&status.model!==expected||
            expected!==previous.model&&engineModel&&engineModel!==previous.model&&engineModel!==expected||
@@ -216,7 +245,7 @@ async function receiveFirst($,e,next) {
     stage='settings'
     let actual=await settled(row,row.model)
     const before=pick.permission?await firstModeState($,actual):undefined
-    if(before&&actual.detached!==true)throw Error('Session not detached')
+    if((before||pick.worktree)&&actual.detached!==true)throw Error('Session not detached')
     if(!pick.model)pick.model=actual.model
     // A just-created target has not yet sent a full heartbeat. The only
     // gateway metadata it can inherit is the exact claim's verified ID
@@ -239,7 +268,7 @@ async function receiveFirst($,e,next) {
     const stillSelected=async()=>{
       if(!unchanged())return false
       const fresh=await current()
-      return !!fresh&&(!before||fresh.detached===true)&&fresh.model===actual.model&&fresh.effort===actual.effort&&
+      return !!fresh&&(!before&&!pick.worktree||fresh.detached===true)&&fresh.model===actual.model&&fresh.effort===actual.effort&&
         await $.session.model()===actual.model&&await sameTarget()
     }
     if(actual.model!==pick.model){
@@ -264,9 +293,10 @@ async function receiveFirst($,e,next) {
     const mode=before?await applyFirstMode($,before,pick.permission,current,stillSelected):undefined
     if(mode&&(!await stillSelected()||!await verifyFirstMode($,mode)))throw Error('Permission changed')
     stage='release'
-    const result=await rpc($,'first/release',{key,mode,turnEffort,modelState:{model:actual.model,effort:actual.effort}})
+    const result=await rpc($,'first/release',{key,path:pick.worktree?workspace.path:undefined,mode,turnEffort,
+      modelState:{model:actual.model,effort:actual.effort}},pick.worktree?5100:undefined)
     if(!result?.text?.trim()||!await sameTarget())throw Error('Missing first message')
-    if(mode&&(!await verifyFirstMode($,mode)||!await stillSelected()))throw Error('Permission changed')
+    if((mode||pick.worktree)&&(!await stillSelected()||mode&&!await verifyFirstMode($,mode)))throw Error('Settings changed')
     cmd={...pick,key,text:result.text,firstGate:true,firstMode:mode,firstBase:turnEffort?actual.effort:undefined}
     turnState.pending=cmd
     // The engine can receive a follow-up before the next discovery cycle.

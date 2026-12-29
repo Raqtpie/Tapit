@@ -1,6 +1,8 @@
-import { cfg, reviewState, sessionState } from './state.mjs'
+import { observePanelEvent } from './panel.mjs'
+import { bridgeState, cfg, reviewState, sessionState, turnState } from './state.mjs'
 import { deleteTool } from './management.mjs'
 import { validateSteer } from './commands.mjs'
+import { clearPromptSuggestion, commandPrompt, observeCompact, observePromptSuggestion } from './composer.mjs'
 import { rememberPlan } from './plans.mjs'
 import { appendEffort, renderEffort, submitEffort } from './effort.mjs'
 import { receiveFirst } from './creation.mjs'
@@ -16,14 +18,26 @@ export function register(on) {
   // the three hook parameters here, even for a direct method delegation.
   const first=cfg.create&&cfg.userPlugin&&!cfg.launch
   if(!cfg.launch){
+    try{
+      on('prompt.edit',clearPromptSuggestion)
+      on('prompt.change',clearPromptSuggestion)
+      on('prompt.suggest',observePromptSuggestion)
+      bridgeState.canPromptSuggestion=true
+    }catch{} // Older hosts may not expose native prompt suggestions.
+    try{on('session.receive',observePanelEvent)}catch{} // Optional native relay metadata.
     if(cfg.userPlugin&&cfg.desktopModes)on('prompt.attachment',{type:['plan_mode','plan_mode_reentry','plan_mode_exit']},rememberPlan)
     on('skill.prompt',renderEffort)
+    on('session.compact',{trigger:'manual'},observeCompact)
     on('session.append',{door:['command','prompt']},appendEffort)
   }
   if(!cfg.launch||cfg.stopAll)on('prompt.submit',($,e,next)=>{
+    turnState.promptHint=undefined
     if(!validateSteer(e))return {drop:'The original turn is no longer available.'}
     if(first&&e.origin?.kind==='sdk')return receiveFirst($,e,next)
-    if(e.origin?.kind==='plugin'&&e.origin.name==='tapit-cc'&&e.command)return submitEffort($,e,next)
+    if(e.origin?.kind==='plugin'&&e.origin.name==='tapit-cc'&&e.command){
+      if(!commandPrompt(e))return {drop:'This Tapit command is no longer pending.'}
+      return submitEffort($,e,next)
+    }
     return cfg.stopAll?stoppedNotice($,e,next):next(e)
   })
   if(cfg.stopAll)on('tool.run',{tool:['Bash','Agent']},observeTask)

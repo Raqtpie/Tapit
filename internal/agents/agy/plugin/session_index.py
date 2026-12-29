@@ -108,6 +108,25 @@ class SessionIndex:
     source: Path
     db: Callable = db
 
+    @contextlib.contextmanager
+    def catalog(self, allow_empty):
+        """A fresh Desktop profile can create projects before its first chat."""
+        path = self.source / "conversation_summaries.db"
+        if allow_empty:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+                    raise
+                yield None
+                return
+        with self.db(path) as conn:
+            # Keep locked, corrupt, symlinked or incompatible indexes as errors.
+            if allow_empty and not conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
+                yield None
+            else:
+                yield conn
+
     def metadata(self, sid):
         with self.db(self.source / "conversation_summaries.db") as conn:
             rows = conn.execute("SELECT "+indexed_project(conn)+""",status,step_count,not_fully_idle

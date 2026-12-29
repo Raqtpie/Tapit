@@ -97,7 +97,9 @@ class SessionActions:
         if not host_root(live, sid, project, 0, trajectory) or check() != mode:
             raise ValueError()
 
-    def new_session(self, body, attempted=None):
+    def new_session(self, body, attempted=None, worktree=None):
+        if ("worktree" in body) != (worktree is not None):
+            raise LinkFailure("worktree_unverified")
         projects,redact=self.access.scope()
         project=body.get("project")
         item=projects.get(project)
@@ -121,19 +123,22 @@ class SessionActions:
             if (entry.get("id")!=project or entry.get("archived") or entry.get("sidecar") is not None
                     or checked.get("failedIds")):
                 raise LinkFailure("project_unavailable")
-            request["projectEnvConfig"]={"projectId":project,"defaultProjectEnvironment":{}}
+            if worktree is None:
+                request["projectEnvConfig"]={"projectId":project,"defaultProjectEnvironment":{}}
         # The desktop allocates using a native enum; agentapi sends using its
         # concrete model ID. Both must identify the exact same available variant.
         model, request["requestedModel"] = self.select_model(body)
         with self.index.db(self.index.source/"conversation_summaries.db")as conn:
             # Only IDs are needed to exclude reuse. No private titles or bodies.
-            if project==GENERAL or mode:
+            if project==GENERAL or mode or worktree is not None:
                 prior={r[0]for r in conn.execute("SELECT conversation_id FROM conversation_summaries")}
             else:
                 prior={r[0]for r in conn.execute("SELECT conversation_id FROM conversation_summaries WHERE project_id=?",(project,))}
         if (not self.private() or self.access.owner_id()!=owner or self.access.scope()[0].get(project)!=item
                 or mode and mode not in self.access.delegated_modes()):
             raise LinkFailure("scope_changed")
+        if worktree is not None:
+            request["projectEnvConfig"] = worktree.prepare(self, owner, item)
         result=self.native("StartCascade",request)
         if not isinstance(result,dict):
             raise LinkFailure("start_unconfirmed")
@@ -143,6 +148,8 @@ class SessionActions:
             raise LinkFailure("start_unconfirmed")
         if project==GENERAL and (result.get("projectId") not in (None,"",OUTSIDE) or result.get("projectEnvConfig")):
             raise LinkFailure("session_unverified")
+        if worktree is not None:
+            worktree.check_start(result)
         result=self.native("GetConversationMetadata",{"conversationId":sid})
         # Once the host allocates an ID, never retry creation or submission automatically.
         # A catalog change during allocation must not silently redirect the prompt.
@@ -150,6 +157,8 @@ class SessionActions:
             raise LinkFailure("model_changed")
         if not self.index.fresh_session(sid, project, result):
             raise LinkFailure("session_unverified")
+        if worktree is not None:
+            worktree.check_session(self, sid, result, result["trajectoryId"], host_root)
         if not self.private() or self.access.owner_id()!=owner or self.access.scope()[0].get(project)!=item:
             raise LinkFailure("scope_changed")
         # Serialize with send, permission.set and session.manage even before the
@@ -173,7 +182,10 @@ class SessionActions:
                     except Exception as exc:
                         raise LinkFailure("preset_unverified") from exc
                 if project != GENERAL:
-                    atomic(self.access.root/("created-"+sid), {"project": project, "at": time.time()})
+                    receipt = {"project": project, "at": time.time()}
+                    if worktree is not None:
+                        receipt["worktree"] = worktree.confirm(self, sid, result, host_root)
+                    atomic(self.access.root/("created-"+sid), receipt)
                 if attempted is not None:
                     attempted.append(True)
                 sent = self.send(sid, text, model, base="new")

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.0 · Unreleased
+
+- Open the right drawer for a conversation summary. Side chats, child sessions, agents and forks have separate sections. Supported chats open on their own thread, with separate drafts. The title still opens chat details.
+- Review associated worktrees, Git branches, pull requests, sources, tasks and files when the desktop makes them available.
+- Type / or ／ to search shortcuts and supported host commands above the keyboard. Review arguments before running a command or choose to keep a path as plain text.
+- Show a draft hint only when Codex or Claude delivers an existing suggestion for the current turn. Tapit does not ask a model to generate one.
+- Use the + menu in a new chat to start an isolated worktree from a local branch. Tapit checks the starting commit and target directory before sending your first message.
+- Refresh the Antigravity project list when the drawer opens. Project discovery includes authorized folders with no conversation history.
+- On Mac, updating the managed Codex worker no longer restarts Codex Desktop in the background. Choose when to quit Desktop and run the manual restart.
+- Improved large offline HTML previews on Android, shared the WebKit resource filter across iOS previews and reduced timeline redraws while text streams.
+- Open a reply file without saving a separate copy. Android can open an APK in the system installer for confirmation. iOS offers Quick Look for supported files.
+
+### 中文
+
+- 从右侧抽屉查看摘要，侧边会话、子会话、子智能体和聊天分支分别展示。可对话的目标有独立的消息和草稿。点标题仍可打开详情。
+- 查看桌面提供的工作树、Git 分支、PR、来源、任务和交付文件。
+- 输入 / 或 ／ 在键盘上方搜索快捷操作和受支持的宿主命令。支持填写参数、确认执行，也能把路径作为普通文字保留。
+- 仅在收到 Codex 或 Claude 当前回合的原生输入建议时显示灰字，点「填入」可编辑。Tapit 不主动请求模型生成建议。
+- 新对话中可从「＋」菜单开启独立工作树并选择起始分支。发送首条消息前核对提交与目录。
+- 打开侧栏时更新 Antigravity 项目。在自动发现模式下，没有历史会话的授权项目也可显示。
+- Mac 不再为更新托管的 Codex Worker 自动重启桌面应用。用户自行选择退出桌面和执行手动重启的时机。
+- 改进 Android 大体积离线 HTML 预览，修正并复用 iOS 离线拦截规则，减少流式输出时历史时间线的重复渲染。
+- 回复中的文件可以直接打开，也可单独保存。Android 支持打开 APK 并在系统安装界面确认，iOS 支持用快速查看预览兼容文件。
+
 ## [0.1.2](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2) · 2026-12-29
 
 - Fixed an Android crash that could occur when opening or scrolling through an active Codex, Claude Code, or Antigravity conversation. Tool steps can now appear before the first progress message.

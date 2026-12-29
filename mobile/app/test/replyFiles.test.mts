@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   deliveredName,
   fileTarget,
+  replyOpenAction,
   fileName, downloadWindow,
   lineRange,
   sourceWindow,
@@ -11,6 +12,26 @@ import {
   type FileBlock,
   type FileDownloadBatch,
 } from '../src/data/replyFiles.ts'
+
+test('only an Android APK gets the explicit installer action', () => {
+  for (const uri of ['/work/app.apk', 'tapit-output:///build%20%231.APK', 'C:\\files\\app.Apk']) {
+    const name = fileName(uri)
+    assert.equal(replyOpenAction(name, 'android'), 'installer')
+    assert.equal(replyOpenAction(name, 'ios'), undefined)
+  }
+  for (const name of ['note.apk.txt', 'bundle.apks', 'image.png', 'report.pdf', 'table.xlsx', 'archive.zip']) {
+    assert.equal(replyOpenAction(name, 'android'), 'viewer')
+    assert.equal(replyOpenAction(name, 'ios'), 'quickLook')
+  }
+})
+
+test('the offline document sandbox is never replaced by an external open action', () => {
+  for (const platform of ['android', 'ios']) {
+    for (const name of ['', 'demo.HTM', 'page.html', 'app.apk.html', 'widget.xhtml', 'chart.SVG', 'plot.svgz']) {
+      assert.equal(replyOpenAction(name, platform), undefined)
+    }
+  }
+})
 
 test('only native delivered handles qualify for an automatic attachment preview', () => {
   const parse=(uri:string)=>deliveredName({id:'opaque',uri})

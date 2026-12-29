@@ -29,7 +29,8 @@ var workerModules = []string{
 	"sidecars/link/link_rpc.py", "sidecars/link/session_access.py", "sidecars/link/session_index.py",
 	"sidecars/link/session_query.py", "sidecars/link/session_actions.py",
 }
-var bundle = slices.Concat(legacyBundle, workerModules)
+var sessionModules = []string{"sidecars/link/session_commands.py", "sidecars/link/session_worktree.py", "sidecars/link/session_panel.py"}
+var bundle = slices.Concat(legacyBundle, workerModules, sessionModules)
 var fullBundle = append(slices.Clone(bundle), telemetryPath)
 
 // Older installations may predate telemetry or the worker split. A group can
@@ -39,7 +40,7 @@ func installedBundle(source, actual, version string) ([]string, error) {
 	names := fullBundle
 	if version != release.AGY {
 		names = slices.Clone(legacyBundle)
-		for _, group := range [][]string{workerModules, {telemetryPath}} {
+		for _, group := range [][]string{workerModules, sessionModules, {telemetryPath}} {
 			for _, name := range group {
 				_, left := os.Lstat(filepath.Join(source, name))
 				_, right := os.Lstat(filepath.Join(actual, name))

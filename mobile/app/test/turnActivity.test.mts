@@ -19,21 +19,30 @@ function step(n: number, tool='command'): TurnStep {
 }
 
 test('tool steps before the first process entry keep their identity as the turn fills in', () => {
-  const r = { key: 'room', turn: 't' }
+  const roomKey = 'room', currentTurn = 't'
   const { tail } = projectActivity([user], 'running', true)
   const first = { ...step(1), status: 'running' as const }
   assert.deepEqual(tail, [])
   assert.equal(activityRows([first], tail).length, 1)
-  const key = timelineIdentity({ r, current: true, entries: tail }, undefined, first)
+  const key = timelineIdentity({ roomKey, currentTurn, entries: tail }, undefined, first)
   assert.equal(key, JSON.stringify(['room', 't']))
   for (const entries of [undefined, [note], [image(1)]]) {
-    assert.equal(timelineIdentity({ r, current: true, entries }, undefined, first), key)
+    assert.equal(timelineIdentity({ roomKey, currentTurn, entries }, undefined, first), key)
   }
-  const next = { ...r, turn: 'next' }
-  assert.notEqual(timelineIdentity({ r: next, current: true, entries: [] }), key)
-  assert.equal(timelineIdentity({ r: next, current: false, entries: [] }, answer), key)
-  assert.equal(timelineIdentity({ r: next, current: false }, { ...answer, process: undefined }),
+  assert.notEqual(timelineIdentity({ roomKey, currentTurn: 'next', entries: [] }), key)
+  assert.equal(timelineIdentity({ roomKey, entries: [] }, answer), key)
+  assert.equal(timelineIdentity({ roomKey }, { ...answer, process: undefined }),
     JSON.stringify(['room', answer.step]))
+})
+
+test('a current timeline retains its turn snapshot when the same room advances', () => {
+  const room = { key: 'room', turn: 'first' }
+  const current = { roomKey: room.key, currentTurn: room.turn }
+  const reply = { ...answer, process: undefined }
+  room.turn = 'second'
+  assert.equal(timelineIdentity(current, reply), JSON.stringify(['room', 'first']))
+  assert.notEqual(timelineIdentity(current, reply), timelineIdentity({ roomKey: room.key, currentTurn: room.turn }, reply))
+  assert.equal(timelineIdentity({ roomKey: room.key, currentTurn: '' }, reply), JSON.stringify(['room', '']))
 })
 
 test('only public process rows fold into the same final answer without changing pagination', () => {

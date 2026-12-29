@@ -34,8 +34,11 @@ async function* onStep($,e,next){
       if(e.index===0&&e.model===t.model&&(!t.effort||(t.firstBase||t.effort)===e.effort)&&await bound($)){
         const mode=await verifyFirstMode($,t.firstMode)
         if(t!==turnState.active)throw Error('Turn changed')
-        const ok=await rpc($,'first/step',{key,tid:t.tid,mode,turnEffort:t.firstBase?step.effort:undefined,modelState:{model:e.model,effort:e.effort}})
-        accepted=!!ok&&!ok.retire&&(!mode||!!await verifyFirstMode($,mode))&&turnState.active===t
+        const checkout=sessionState.discovery?.binding?.worktree
+        if(checkout&&((await identify($)).detached!==true||!await bound($)))throw Error('Checkout changed')
+        const ok=await rpc($,'first/step',{key,path:checkout?sessionState.workspace?.path:undefined,tid:t.tid,mode,
+          turnEffort:t.firstBase?step.effort:undefined,modelState:{model:e.model,effort:e.effort}},checkout?5100:undefined)
+        accepted=!!ok&&!ok.retire&&(!checkout||await bound($))&&(!mode||!!await verifyFirstMode($,mode))&&turnState.active===t
       }
     }catch{}
     if(!accepted){

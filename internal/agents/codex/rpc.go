@@ -37,9 +37,12 @@ type client struct {
 	ws         *websocket.Conn
 	done       chan struct{}
 
-	mu       sync.Mutex
-	requests map[string]pendingCall
-	states   map[string]*state
+	mu            sync.Mutex
+	requests      map[string]pendingCall
+	states        map[string]*state
+	worktrees     map[string]worktreeBinding
+	relations     map[string]project // untrusted navigation hints, revalidated on every target lookup
+	commandNonces map[string]string  // one outstanding slash menu per thread
 
 	// Serialize paired devices only when operating on the same thread.
 	sessions sessionLocks
@@ -78,6 +81,7 @@ func dial(ctx context.Context, s settings) (*client, error) {
 	}
 	conn.SetReadLimit(16 << 20)
 	c := &client{instance: uuid.NewString(), cfg: s, file: info, ws: conn, done: make(chan struct{}), requests: map[string]pendingCall{}, states: map[string]*state{}}
+	c.worktrees = s.loadWorktrees()
 	go c.receive()
 	init := object{"clientInfo": object{"name": "tapit", "title": "Tapit", "version": release.Version}, "capabilities": object{"experimentalApi": true}}
 	var hello struct{ CodexHome, UserAgent string }
@@ -114,7 +118,8 @@ func (c *client) callMarked(ctx context.Context, method string, params any, out 
 	}
 	if c.cfg.Managed {
 		switch method {
-		case "thread/start", "thread/resume", "thread/settings/update", "turn/start", "turn/steer", "thread/name/set", "thread/archive", "thread/delete":
+		case "thread/start", "thread/resume", "thread/settings/update", "turn/start", "turn/steer", "thread/name/set", "thread/archive", "thread/delete",
+			"thread/compact/start", "review/start":
 			unlock, err := lockDispatch(c.cfg.Socket)
 			if err != nil {
 				return errUnavailable

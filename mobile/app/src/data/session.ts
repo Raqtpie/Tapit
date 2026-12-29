@@ -118,6 +118,7 @@ export type Page = {
   body: { session_id: string; entries: Entry[]; more?: boolean }
 }
 type Delta = {
+  prompt_suggestion?: string
   approval_expired?: boolean
   continuation_blocked?: boolean
   desktop_approval_pending?: boolean
@@ -131,6 +132,10 @@ type Delta = {
   text: string
 }
 export type Reply =
+  | { type: 'session.panel'; body: import('./panel.ts').Panel }
+  | { type: 'session.workspace'; body: import('./worktree.ts').Workspace }
+  | { type: 'session.commands'; body: import('./slashCommands.ts').CommandList }
+  | { type: 'session.command.result'; body: import('./slashCommands.ts').CommandResult }
   | { type: 'session.file.block'; body: import('./replyFiles.ts').FileBlock }
   | Page
   | { type: 'session.steps'; body: { session_id: string; turn_id: string; steps: TurnStep[]; plan?: TurnProgress['plan'] } }
@@ -158,6 +163,7 @@ export type Reply =
   | { type: 'question.request'; body: QuestionRequest }
   | { type: 'message.delta'; body: Delta }
 export interface Room {
+  readingOffset?: number
   currentPlan?: { turn:string; items: NonNullable<TurnProgress['plan']> }
   steps?: TurnStep[]
   context?: SessionContext
@@ -185,6 +191,7 @@ export interface Room {
   noteKey?: CopyKey
   readonly note: string
   draft: string
+  commandAsText?: { query: string }
   pick?: Pick
   startPermission?: PermissionMode
   sendingDraft?: boolean

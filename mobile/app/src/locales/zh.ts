@@ -1,5 +1,14 @@
+import { commandZh } from './commands.ts'
+import { panelZh } from './panel.ts'
+import { worktreeZh } from './worktree.ts'
 // Canonical keys; English stays complete against this key set.
 export const zh = {
+  ...commandZh,
+  'chat.hint.fill': '填入',
+  'chat.hint.fillA11y': '填入草稿，稍后手动发送。建议内容为「{text}」',
+  'chat.hint.dismiss': '隐藏建议',
+  ...panelZh,
+  ...worktreeZh,
   'common.back': '返回',
   'session.menu': '管理会话',
   'session.rename': '重命名会话',
@@ -115,9 +124,12 @@ export const zh = {
   'files.share': '保存或分享',
   'files.saved': '已保存到下载',
   'files.open': '打开文件',
+  'files.installer': '打开安装包',
+  'files.installHint': '只安装来源可信的应用。安装前需在系统中确认。',
+  'files.installError': '无法打开系统安装界面。也可以用文件管理器打开已保存的安装包。',
   'files.loading': '正在读取',
   'files.unavailable': '电脑未能提供这个文件。请核对原文件和会话权限。',
-  'files.openError': '无法打开文件，可先保存到手机。',
+  'files.openError': '当前无法打开此文件。可用其他应用查看已保存的副本。',
   'files.saveError': '保存失败，请检查可用空间后重试。',
   'files.preview': '交互预览',
   'files.range': '显示部分内容，保存可查看全文',

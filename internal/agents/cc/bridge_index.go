@@ -54,7 +54,9 @@ func (b *bridge) makeIndexRoom() bool {
 		}
 		delete(b.index, id)
 		delete(b.dormant, id)
-		delete(b.discovered.checkouts, id)
+		if !b.discovered.checkouts[id].pinned {
+			delete(b.discovered.checkouts, id)
+		}
 		b.order = slices.Delete(b.order, i, i+1)
 		return true
 	}
@@ -156,8 +158,10 @@ func (b *bridge) replace(rows []session.Info) {
 			delete(b.engines, id)
 		}
 	}
-	for id := range b.discovered.checkouts {
-		if _, listed := b.index[id]; !listed && b.engines[id] == nil {
+	// A partial sidebar refresh may omit a newly created worktree. Its
+	// binding must last as long as b.created, even while the engine sleeps.
+	for id, checkout := range b.discovered.checkouts {
+		if _, listed := b.index[id]; !listed && b.engines[id] == nil && !checkout.pinned {
 			delete(b.discovered.checkouts, id)
 		}
 	}

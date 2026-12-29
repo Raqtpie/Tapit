@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Client, type Json, type Room } from '../src/data/client.ts'
+import { projectRows } from '../src/data/projects.ts'
 
 const frame = (type: string, body: Json) => ({ type, body })
 const unavailable = frame('session.result', { accepted: false, code: 'not_available' })
@@ -24,7 +25,7 @@ function rig(t: TestContext, name = 'codex') {
   const devices = ['A', 'B'].map(device => ({ device, name: device, pin: 'test', relay: '' }))
   const calls: { type: string; handle: string; at: number; body: Json }[] = []
   const hooks: {
-    list: (offset: number, handle: string) => Json | Promise<Json>
+    list: (offset: number, handle: string, agent: string) => Json | Promise<Json>
     read: (id: string, offset: number) => Json | Promise<Json>
     history: (id: string) => Json | Promise<Json>
   } = {
@@ -41,7 +42,7 @@ function rig(t: TestContext, name = 'codex') {
       calls.push({ type, handle, body, at: Date.now() })
       switch (type) {
         case 'device.hello': return frame('device.snapshot', { agents })
-        case 'session.list': return hooks.list(body.offset, handle)
+        case 'session.list': return hooks.list(body.offset, handle, body.agent)
         case 'session.history': return hooks.history(body.session_id)
         case 'session.read': return hooks.read(body.session_id, body.offset)
         case 'message.send': return frame('session.result', { accepted: true, code: 'submitted' })
@@ -274,4 +275,141 @@ for (const agent of ['cc', 'agy']) test(agent + ' retries a reordered catalog be
   assert.deepEqual(offsets(), [0, 0, 2, 0, 2])
   assert.deepEqual(c.all.map(r => r.id), ['c', 'a', 'b'])
   assert.equal(c.group(agent)?.partial, undefined)
+})
+
+test('an open AGY drawer discovers empty projects without disturbing a draft or granting creation from a label', async t => {
+  const { c, hooks, tick, requests } = rig(t, 'agy')
+  await c.start()
+  const before = c.groups[0]
+  c.newRoom(before, before.projects[0])
+  const draft = c.active!
+  const edit = c.store.getState().actions.setDraft
+  edit(draft, 'unsent')
+  const fresh = { id: 'new', name: 'New project', can_create: true }
+  const locked = { id: 'locked', name: 'Shared', can_create: false }
+  let scope = [...projects, fresh]
+  hooks.list = () => page(['a', 'b'], false, scope, 'agy')
+  const close = c.management.watchDrawer(draft, 'agy')!
+  await flush()
+  assert.equal(c.active, draft)
+  assert.equal(draft.draft, 'unsent')
+  const updated = c.group('agy')!
+  const rows = projectRows(c, updated, false, true)
+  assert.equal(rows.find(p => p.id === fresh.id)?.rooms.length, 0)
+  assert.equal(c.canCreate(updated, c.projectById(updated, fresh.id)!), true)
+  assert.equal(c.canCreate(before, before.projects[0]), false)
+  assert.equal(c.projectById(updated, '@general'), undefined)
+  assert.ok(!projectRows(c, updated, true).some(p => p.id === fresh.id))
+  scope = [...scope, locked]
+  edit(draft, 'unsent, still typing')
+  await tick(11550)
+  const current = c.group('agy')!
+  assert.equal(c.canCreate(current, c.projectById(current, locked.id)!), false)
+  assert.equal(c.active, draft)
+  assert.equal(draft.draft, 'unsent, still typing')
+  close()
+  await tick(11550)
+  assert.equal(requests('session.list').length, 3)
+  assert.equal(requests('session.start').length + requests('session.history').length, 0)
+})
+
+test('selecting AGY in another agent’s drawer refreshes only AGY and keeps the live transcript', async t => {
+  const { c, agents, hooks, open, requests } = rig(t)
+  agents.push({ ...agents[0], name: 'agy' })
+  const fresh = { id: 'fresh', name: 'Fresh', can_create: false }
+  hooks.list = (_, __, agent) => page(['same'], false, projects, agent)
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  const history = r.history, original = c.group('codex')
+  hooks.list = (_, __, agent) => page(['same', 'extra'], false, [...projects, fresh], agent)
+  const close = c.management.watchDrawer(r, 'agy')!
+  await flush()
+  close()
+  assert.equal(c.group('codex'), original)
+  assert.equal(c.active, r)
+  assert.equal(r.history, history)
+  assert.deepEqual(c.all.map(row => [row.agent, row.id]), [['codex', 'same'], ['agy', 'same'], ['agy', 'extra']])
+  assert.equal(c.group('agy')!.projects.at(-1)?.id, fresh.id)
+  assert.deepEqual(requests('session.list').map(x => x.body.agent), ['codex', 'agy', 'agy'])
+  assert.equal(requests('session.history').length, 1)
+})
+
+for (const change of ['closed', 'device', 'refresh']) test('AGY drawer discards a late page after ' + change, async t => {
+  const { c, hooks, open, requests } = rig(t, 'agy')
+  await c.start()
+  await open(c.all[0])
+  const slow = Promise.withResolvers<Json>()
+  hooks.list = () => slow.promise
+  const close = c.management.watchDrawer(c.active!, 'agy')!
+  hooks.list = () => page(['a'], false, projects, 'agy')
+  if (change === 'closed') close()
+  if (change === 'device') await c.select(c.desktops[1])
+  if (change === 'refresh') await c.refresh()
+  slow.resolve(page(['late'], true, [...projects, { id: 'late', name: 'Late', can_create: true }], 'agy'))
+  await flush()
+  close()
+  assert.ok(!c.group('agy')!.projects.some(p => p.id === 'late'))
+  assert.ok(!c.all.some(r => r.id === 'late'))
+  assert.ok(requests('session.list').every(q => q.body.offset === 0))
+})
+
+test('AGY retries from zero when the project list changes between otherwise consistent pages', async t => {
+  const { c, hooks, offsets } = rig(t, 'agy')
+  const fresh = { id: 'added', name: 'Added', can_create: true }
+  const next = [...projects, fresh]
+  let pass = 0
+  hooks.list = offset => {
+    if (!offset) ++pass
+    return page([offset ? 'b' : 'a'], !offset, pass === 1 && !offset ? projects : next, 'agy')
+  }
+  await c.start()
+  assert.deepEqual(offsets(), [0, 1, 0, 1])
+  assert.deepEqual(c.group('agy')!.projects, next)
+  assert.deepEqual(c.all.map(r => r.id), ['a', 'b'])
+  assert.equal(c.group('agy')!.partial, undefined)
+})
+
+test('AGY withdraws a revoked project but keeps its local draft until that exact project returns', async t => {
+  const { c, hooks, requests } = rig(t, 'agy')
+  await c.start()
+  c.newRoom(c.groups[0], c.groups[0].projects[0])
+  const draft = c.active!
+  draft.draft = 'not submitted'
+  hooks.list = () => page([], false, [projects[1]], 'agy')
+  const close = c.management.watchDrawer(draft, 'agy')!
+  await flush()
+  close()
+  assert.equal(c.active, undefined)
+  assert.equal(c.canPost(draft), false)
+  await c.send(draft)
+  assert.equal(requests('session.start').length, 0)
+  hooks.list = () => page([], false, projects, 'agy')
+  await c.refresh()
+  c.newRoom(c.groups[0], c.groups[0].projects[0])
+  assert.equal(c.active, draft)
+  assert.equal(draft.draft, 'not submitted')
+})
+
+test('an AGY drawer reuses an in-flight catalog and verifies a transient first-page miss before touching a draft', async t => {
+  const { c, hooks, offsets } = rig(t, 'agy')
+  await c.start()
+  c.newRoom(c.groups[0], c.groups[0].projects[0])
+  const draft = c.active!
+  draft.draft = 'protected'
+  const gate = Promise.withResolvers<Json>()
+  let reads = 0
+  hooks.list = () => ++reads === 1 ? unavailable : gate.promise
+  const refresh = c.refresh()
+  await flush()
+  const close = c.management.watchDrawer(draft, 'agy')!
+  await flush()
+  assert.deepEqual(offsets(), [0, 0, 0])
+  const scope = [...projects, { id: 'fresh', name: 'Fresh', can_create: true }]
+  gate.resolve(page([], false, scope, 'agy'))
+  await refresh
+  close()
+  assert.equal(c.active, draft)
+  assert.equal(c.store.getState().draft.text, 'protected')
+  assert.equal(c.group('agy')!.projects.at(-1)?.id, 'fresh')
 })

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import stat
 from urllib.parse import unquote, urlsplit
 
 from bridge_ipc import readable, unique_fields
@@ -11,6 +12,7 @@ from presets import archived
 from session_access import GENERAL, OUTSIDE, SessionAccess, canonical, project_descriptor
 from session_index import SessionIndex, annotation_index, indexed_project, root_filter
 from session_model import restored_selection, start_selection
+from session_worktree import linked_workspace
 
 
 @dataclass(frozen=True)
@@ -19,13 +21,14 @@ class SessionQuery:
     access: SessionAccess
 
     def listing(self, body, offer_management, waiting_for_input, available_catalog):
-        projects,redact=self.access.scope()
+        projects, redact, discover, _ = self.access.catalog_scope()
         selected=body.get("project","")
         if body.get("agent")!="agy":return None
         reserved=set()
         admitted=set()
         if self.access.binding=="projects":
-            if not projects or (selected and selected not in projects):return None
+            if (not projects and not discover) or (selected and selected not in projects):
+                return None
             targets=[selected] if selected else list(projects)
             ids=[p for p in targets if p!=GENERAL]
             # Filter before ordering, LIMIT or OFFSET. Unrelated private sessions
@@ -63,7 +66,12 @@ class SessionQuery:
         owner = self.access.owner_id()
         annotations = False
         if cond:
-            with self.index.db(self.index.source/"conversation_summaries.db")as conn:
+            with self.index.catalog(self.access.binding == "projects") as conn:
+                if conn is None:
+                    # An index is needed to prove that StartCascade returns a
+                    # fresh ID. Only list the projects until that check is possible.
+                    visible = [dict(id=p["id"], name=p["name"], can_create=False) for p in projects.values()]
+                    return {"snapshot": dict(agent="agy", projects=visible, models=[], sessions=[], more=False)}
                 if reserved:conn.create_function("tapit_reserved",1,reserved.__contains__)
                 if admitted:conn.create_function("tapit_admitted",1,admitted.__contains__)
                 # Invalid IDs must not consume a page slot or shift the next offset.
@@ -104,7 +112,7 @@ class SessionQuery:
                 else:
                     info["activity"]="unknown"
             entries.append(info)
-        catalog = available_catalog()
+        catalog = available_catalog() if projects or self.access.binding != "projects" else None
         modes = self.access.delegated_modes() if annotations and owner and catalog else ()
         for item in projects.values():
             item.pop("start_permissions", None)
@@ -145,7 +153,7 @@ class SessionQuery:
         if not isinstance(resources, list) or len(resources) != 1:
             return
         uri = resources[0]["gitFolder"]["folderUri"]
-        if not isinstance(uri, str) or not uri.startswith("file:///") or json.loads(uris) != [uri]:
+        if not isinstance(uri, str) or not uri.startswith("file:///"):
             return
         parts = urlsplit(uri)
         path = unquote(parts.path, errors="strict")
@@ -157,6 +165,16 @@ class SessionQuery:
             return
         st = root.stat()
         binding = dict(session_id=sid, project=project, root=path, identity=f"{st.st_dev}:{st.st_ino}")
+        selected_uris = json.loads(uris)
+        try:
+            linked = linked_workspace(self, sid, item, uri, selected_uris)
+        except (ValueError, OSError, TypeError, KeyError, RuntimeError):
+            return
+        if linked:
+            binding.update(linked)
+            root = Path(binding["root"])
+        elif selected_uris != [uri]:
+            return
         if turn is not None:
             selected = []
             for value in paths:
@@ -172,15 +190,31 @@ class SessionQuery:
         if not canonical(sid) or not isinstance(body.get("path"), str):
             return None
         file = Path(body["path"])
-        if file.parent != self.index.source/"brain"/sid or file.resolve() != file:
+        if self.artifact_metadata(sid, file):
+            return {"artifact_visible": True}
+
+    def artifact_metadata(self, sid, file):
+        # Both file access and the panel must check the same user-facing
+        # record. Never use a detached metadata file or follow a link.
+        if (not canonical(sid) or file.parent != self.index.source/"brain"/sid
+                or file.resolve() != file or not file.is_file() or file.stat().st_nlink != 1):
             return None
         meta = file.with_name(file.name+".metadata.json")
         if meta.resolve() != meta or not meta.is_file():
             return None
         with open_snapshot(meta) as stream:
-            data = json.loads(stream.read(65536), object_pairs_hook=unique_fields)
-        if isinstance(data, dict) and data.get("userFacing") is True:
-            return {"artifact_visible": True}
+            before = os.fstat(stream.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > 65536:
+                return None
+            raw = stream.read(65537)
+            after = meta.lstat()
+            if (len(raw) != before.st_size or not os.path.samestat(before, after) or after.st_nlink != 1
+                    or before.st_mtime_ns != after.st_mtime_ns or before.st_size != after.st_size):
+                return None
+            data = json.loads(raw, object_pairs_hook=unique_fields)
+        if (isinstance(data, dict) and data.get("userFacing") is True
+                and all(data.get(key, sid) == sid for key in ("cascadeId", "conversationId", "rootConversationId", "sessionId"))):
+            return data
         return None
 
     def history_page(self, sid, body, history, private, authorized, metadata):

@@ -286,6 +286,7 @@ type desktopTrial struct {
 	name, parent, model, effort, actual string
 	cross, ask                          bool
 	steer                               *offlineSteerProbe
+	composer                            bool
 }
 
 func runOfflineClaude(t *testing.T, trial desktopTrial) {
@@ -346,6 +347,15 @@ func runOfflineClaude(t *testing.T, trial desktopTrial) {
 	b := open()
 	defer a.Shutdown()
 	home, tmp := dir("home"), dir("tmp")
+	if trial.composer {
+		root := filepath.Join(h.project, ".claude", "skills", "sample-tapit")
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "SKILL.md"), []byte("---\ndescription: Synthetic offline fixture\ndisable-model-invocation: true\n---\nReply to $ARGUMENTS.\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	binary := filepath.Join(root, "claude")
 	cp := exec.Command("/bin/cp", "-c", source, binary)
 	// Desktop ships a signed .app. Copying just its executable can stall
@@ -443,6 +453,10 @@ func runOfflineClaude(t *testing.T, trial desktopTrial) {
 	})
 	if h.steer != nil {
 		h.steer.run(t, ctx, b, h, read, send, wait)
+		return
+	}
+	if trial.composer {
+		offlineComposer(t, ctx, b, read, target.ID, wait)
 		return
 	}
 	wait("dynamic model offers", func() bool {

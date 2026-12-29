@@ -110,7 +110,7 @@ func discoveredScope(s settings, rows []nativeProject) []project {
 }
 
 func (p project) sameBinding(q project) bool {
-	return p.ID == q.ID && p.Dir == q.Dir && p.Native == q.Native && p.detached == q.detached
+	return p.ID == q.ID && p.Dir == q.Dir && p.Native == q.Native && p.detached == q.detached && p.worktreeRoot == q.worktreeRoot && sameRelation(p.relation, q.relation)
 }
 
 // ProjectCount is a live diagnostic. A multi-root project counts once.

@@ -1,7 +1,16 @@
+import { commandEn } from './commands.ts'
+import { panelEn } from './panel.ts'
+import { worktreeEn } from './worktree.ts'
 import type { CopyKey } from './zh.ts'
 
 // English stays complete against the canonical Chinese key set.
 export const en: Record<CopyKey, string> = {
+  ...commandEn,
+  'chat.hint.fill': 'Insert',
+  'chat.hint.fillA11y': 'Insert into draft for review before sending. Suggested reply “{text}”',
+  'chat.hint.dismiss': 'Hide suggestion',
+  ...panelEn,
+  ...worktreeEn,
   'common.back': 'Back',
   'session.menu': 'Manage chat',
   'session.archive': 'Archive chat',
@@ -119,9 +128,12 @@ export const en: Record<CopyKey, string> = {
   'files.share': 'Save or share',
   'files.saved': 'Saved to Downloads',
   'files.open': 'Open file',
+  'files.installer': 'Open installer',
+  'files.installHint': 'Only install apps you trust. Android will ask you to confirm.',
+  'files.installError': 'Could not open the installer. Try opening a saved copy of the APK with a file manager.',
   'files.loading': 'Loading',
   'files.unavailable': 'The computer could not provide this file. Check the original file and session permissions.',
-  'files.openError': 'Cannot open the file. Try saving it first.',
+  'files.openError': 'Cannot open this file. Try a saved copy in another app.',
   'files.saveError': 'Could not save. Check available storage and retry.',
   'files.preview': 'Interactive preview',
   'files.range': 'Previewing an excerpt. Save the file to see all of it.',

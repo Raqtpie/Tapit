@@ -10,6 +10,7 @@ import { canReportDesktopWait, freshIdle, nativeHooks, nativeStatus, readDesktop
 import { supportsStop } from './tasks.mjs'
 import { managementPoll } from './management.mjs'
 import { execute } from './commands.mjs'
+import { promptSuggestionReport } from './composer.mjs'
 import { sampleTelemetry } from './telemetry.mjs'
 
 async function poll($,initialTurn=false) {
@@ -20,7 +21,7 @@ async function poll($,initialTurn=false) {
   try {
     if(sessionState.discovery&&(!sessionState.workspace||bridgeState.ticks%16===0)){
       const d=sessionState.discovery
-      if(d.retired){bridgeState.timer?.();bridgeState.timer=null;sessionState.workspace=null;return}
+      if(d.retired){stopHeartbeat();sessionState.workspace=null;return}
       if(!sessionState.workspace&&d.attempts++%4!==0)return
       const synced=await syncProjects($,d)
       if(d!==sessionState.discovery||!sessionState.workspace||creationState.preparing)return
@@ -52,6 +53,7 @@ async function poll($,initialTurn=false) {
             if(selected&&first.length&&cfg.projects.length>1)selected.startProjects=targets
             if(selected&&full.gated&&first.length){
               selected.firstGate=true
+              if(cfg.discoverProjects)selected.worktree=true
               const modes=await firstModes($,mode)
               if(modes.length)selected.startPermissions=modes
               if(full.omitted&&!selected.effort){
@@ -88,6 +90,8 @@ async function poll($,initialTurn=false) {
     if(self!==sessionState.me||engine!==sessionState.sid||pulse?.nativeIdle&&!freshIdle()||
        pulse?.nativePending&&(witness!==reviewState.nativeReview||witness.restored&&turnState.active))return
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
+      canPanel:verified,canCommands:verified&&!cfg.launch,
+      canPromptSuggestion:verified&&bridgeState.canPromptSuggestion,promptSuggestion:promptSuggestionReport(verified),
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
       creationNotes:cfg.create&&!cfg.launch&&verified&&mode&&creationState.creation?.version===mode.version&&!planState.modeFlight&&!turnState.pending&&!turnState.active&&!creationState.child&&!questionState.question?creationState.creation.notes:undefined,
@@ -100,6 +104,9 @@ async function poll($,initialTurn=false) {
       report.draftID=heartbeat.questionDraft
     }
     if(!heartbeat.op){
+      const epoch=verified&&typeof heartbeat.promptEpoch==='string'?heartbeat.promptEpoch:undefined
+      if(epoch!==bridgeState.promptEpoch)turnState.promptHint=undefined
+      bridgeState.promptEpoch=epoch
       // This is an intersection with the current engine's own choices.
       // Never use a returned map to add routes to the picker.
       if(!cfg.launch&&cfg.userPlugin&&verified&&self===sessionState.me&&engine===sessionState.sid){
@@ -117,7 +124,7 @@ async function poll($,initialTurn=false) {
       reviewState.nativeScopes=reviewState.nativeReviews&&heartbeat.nativeScopes===true
       if(pulse?.nativeIdle&&reviewState.nativeReviews)reviewState.nativeIdleSent=true
     }
-    if(heartbeat.retire){bridgeState.timer();sessionState.workspace=null;sessionState.me=null;turnState.pending=null;turnState.active=null;turnState.lastAnswer=null;turnState.observation=null;turnState.metadata.clear();return}
+    if(heartbeat.retire){stopHeartbeat();sessionState.workspace=null;sessionState.me=null;turnState.pending=null;turnState.active=null;turnState.lastAnswer=null;turnState.observation=null;turnState.metadata.clear();return}
     bridgeState.ticks++
     if(creationState.preparing)return
     if(!cfg.launch&&(!sessionState.me||heartbeat.refresh||bridgeState.ticks%40===0)){
@@ -149,11 +156,24 @@ async function poll($,initialTurn=false) {
       // reply, and don't delay acknowledgment on the optional detach.
       if(heartbeat.op==='create'&&result.ok&&creationState.child)await detach($)
     }else if(creationState.child&&bridgeState.ticks%4===0)await detach($)
-  }catch{planState.exitDisplay=null;reviewState.desktopWaitEnabled=false}finally{bridgeState.busy=false}
+  }catch{
+    turnState.promptHint=bridgeState.promptEpoch=undefined
+    planState.exitDisplay=null;reviewState.desktopWaitEnabled=false
+  }finally{bridgeState.busy=false}
+}
+
+// Current engines return a cancellation handle. Older engines return
+// the disposer itself. Neither should keep polling a retired binding.
+function stopHeartbeat() {
+  turnState.promptHint=bridgeState.promptEpoch=undefined
+  const timer=bridgeState.timer
+  bridgeState.timer=null
+  if(typeof timer==='function')timer()
+  else timer?.cancel()
 }
 
 function startHeartbeat($) {
   if(!bridgeState.timer)bridgeState.timer=$.clock.every(250,()=>poll($))
 }
 
-export { poll, startHeartbeat }
+export { poll, startHeartbeat, stopHeartbeat }

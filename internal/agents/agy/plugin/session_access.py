@@ -70,28 +70,35 @@ class SessionAccess:
                 continue
             try:
                 name = project_descriptor(file).get("name")
-            except (FileNotFoundError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 continue
             if isinstance(name, str) and name.strip():
                 result.append(dict(id=file.stem, name=name, can_create=create))
         return sorted(result, key=lambda p: (p["name"], p["id"]))
 
     def scope(self):
+        projects, redact, _, _ = self.catalog_scope()
+        return projects, redact
+
+    def catalog_scope(self):
+        """Read the live catalog and its grants together, even when empty."""
         cfg = json.loads(private_data(self.root/"scope.json", 1 << 20),
                          object_pairs_hook=unique_fields) if (self.root/"scope.json").is_file() else {}
         projects={}
+        discover = self.binding == "projects" and cfg.get("discover_projects") is True
+        discover_create = discover and cfg.get("discover_create") is True
         if self.binding=="projects":
             # A named project can never opt in implicitly.
             general=cfg.get("general")
             if isinstance(general,dict) and general.get("id")==GENERAL:
                 projects[GENERAL]=dict(id=GENERAL,name="普通对话",can_create=general.get("can_create") is True)
-            if cfg.get("discover_projects") is True:
+            if discover:
                 if cfg.get("projects"):
                     raise ValueError()
-                projects.update((p["id"], p) for p in self.desktop_projects(cfg.get("discover_create") is True))
+                projects.update((p["id"], p) for p in self.desktop_projects(discover_create))
             else:
                 projects.update({p["id"]:p for p in cfg.get("projects") or [] if canonical(p.get("id"))})
-        return projects,bool(cfg.get("redact"))
+        return projects, bool(cfg.get("redact")), discover, discover_create
 
     def general_record(self, sid):
         return self.root/("general-"+sid)
@@ -204,15 +211,19 @@ class SessionAccess:
         return ()
 
     def capabilities(self, version, supports_annotations):
-        projects,_=self.scope()
+        projects, _, discover, discover_create = self.catalog_scope()
         annotations = supports_annotations()
-        create = any(p.get("can_create") is True for p in projects.values())
+        # Capabilities are negotiated when the connection opens. Requiring
+        # an existing row here strands the first project until reconnection.
+        # Per-project membership and create grants are still checked on use.
+        create = discover_create or any(p.get("can_create") is True for p in projects.values())
         directory = self.directory_scope()
         read = self.read_scope()
         command = self.native_command_scope()
         return dict(id=self.binding,version=version,project_count=sum(canonical(p) for p in projects),
-                    stop=self.native_stop,write=bool(self.write_root),questions=True,
-                    read_steps=True,read_context=True,guide_hooks=True,steer_bound=True,read_changes=any(canonical(p) for p in projects),
+                    stop=self.native_stop,write=bool(self.write_root),questions=True,read_commands=annotations,
+                    read_steps=True,read_context=True,guide_hooks=True,steer_bound=True,read_changes=discover or any(canonical(p) for p in projects),
+                    read_panel=True,
                     dynamic_read=self.dynamic_directory_enabled(True), dynamic_write=self.dynamic_directory_enabled(False),
                     session_write_root=str(directory.root) if directory else "",
                     session_read_root=str(read.root) if read else "",
@@ -223,5 +234,6 @@ class SessionAccess:
                     outside_sandbox=bool(command and command.outside),
                     edit=bool(self.edit_root()),stop_all=self.tree_enabled(),hook_pending=False,
                     read_presets=True,preset_origin=True,switch_presets=bool(self.delegated_modes()),read_models=True,
+                    read_worktree=discover_create or any(canonical(k) and v.get("can_create") is True for k, v in projects.items()),
                     create=create, start_presets=create and annotations and bool(self.delegated_modes()),
                     archive=annotations, delete=annotations, rename=annotations)

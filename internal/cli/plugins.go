@@ -42,7 +42,7 @@ func (o *options) plugins() *cobra.Command {
 		return o.components(c.Context(), args[0])
 	}}
 	upgrade.Flags().BoolVar(&all, "all", false, "upgrade all connected components")
-	cmd.AddCommand(upgrade)
+	cmd.AddCommand(upgrade, o.restartPlugin())
 	return cmd
 }
 
@@ -58,7 +58,7 @@ func (o *options) components(ctx context.Context, target string) error {
 		}
 		defer unlock()
 		// A Codex-only update never restarts the shared device daemon or
-		// modifies CC/AGY. Its own job checks Codex idle at the point of use.
+		// modifies CC/AGY. Only an explicit restart touches live Codex processes.
 		if target != "codex" {
 			if e := busyCheck(ctx, home); e != nil {
 				return e
@@ -128,6 +128,11 @@ func (o *options) components(ctx context.Context, target string) error {
 	if err = w.Flush(); err != nil {
 		return err
 	}
+	for _, r := range reports {
+		if r.Name == "codex" && r.State == "restart-required" {
+			fmt.Fprintln(o.out, codexRestartHint)
+		}
+	}
 	if target == "cc" || target == "all" {
 		fmt.Fprintln(o.out, "Reload existing Claude sessions with /reload-plugins after updating the Mod.")
 	}
@@ -158,7 +163,7 @@ func (o *options) dockComponent(ctx context.Context, home string, upgrade bool, 
 	r.Installed = o.version
 	if !diff {
 		if upgrade {
-			r.Handoff, e = codex.ScheduleHandoff(home, hash, false)
+			r.Handoff, e = codex.StageWorker(home, hash, false)
 			return e
 		}
 		r.Handoff = codex.HandoffStatus(home, hash)
@@ -176,12 +181,11 @@ func (o *options) dockComponent(ctx context.Context, home string, upgrade bool, 
 			return e
 		}
 	}
-	// Only stage an atomic file replacement here. The detached job checks
-	// for idle again under the maintenance lock before touching live processes.
+	// Staging is independent of the foreground restart command.
 	if e = lifecycle.Apply([]lifecycle.Change{change}, nil, nil); e != nil {
 		return e
 	}
 	r.Installed = o.version
-	r.Handoff, e = codex.ScheduleHandoff(home, hash, true)
+	r.Handoff, e = codex.StageWorker(home, hash, true)
 	return e
 }

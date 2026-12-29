@@ -176,3 +176,19 @@ func TestReplyPathPreservesDownloadPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestVisualReferenceUsesHostAndPhoneSyntax(t *testing.T) {
+	for _, tag := range []string{"inline", "live"} {
+		for _, attr := range []string{"file", "path"} {
+			text := "::codex-" + tag + "-vis{" + attr + "=\"/test/visualizations/preview.html\" title=\"Test\"}"
+			for _, agent := range []string{"codex", "cc", "agy"} {
+				page := session.Page{SessionID: "s", Entries: []session.Entry{{Role: "user", Text: text}, {Role: "assistant", Text: text}}}
+				var table fileTable
+				table.register(agent, &page)
+				if len(page.Entries[0].Files) != 0 || (len(page.Entries[1].Files) == 1) != (agent == "codex") {
+					t.Fatal(agent, attr, tag)
+				}
+			}
+		}
+	}
+}

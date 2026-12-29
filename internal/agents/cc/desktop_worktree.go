@@ -34,6 +34,7 @@ type desktopCheckoutBinding struct {
 	sid             string          // only a report from this engine can bind a checkout
 	listed          desktopLocation // sidebar still lists the main tree or an earlier checkout
 	pid             int             // Unix peer that proved the discrepancy
+	pinned          bool            // Tapit created this checkout and verified the first turn
 }
 
 // Read one bounded, user-owned regular file, never a symlink or device.
@@ -197,6 +198,9 @@ func (co desktopCheckoutBinding) linked() bool {
 // the old process to have gone quiet and all outstanding work to be released.
 func (b *bridge) canBindWorkspace(v event, live desktopLocation) bool {
 	prev := b.discovered.checkouts[v.ID]
+	if prev.pinned && prev.desktopLocation != live {
+		return false
+	}
 	if prev.sid == "" || prev.desktopLocation == live && (prev.pid == 0 || prev.pid == v.peerPID) {
 		return true
 	}
@@ -241,8 +245,13 @@ func (b *bridge) matchesDesktopLocation(id, projectID string, loc desktopLocatio
 	if e := b.engines[id]; e != nil && e.project != projectID {
 		return false
 	}
-	if other := b.created[id]; other != "" && (other != projectID || loc.root != loc.path) {
-		return false
+	// A Tapit-created checkout stays pinned to its verified binding. Creating
+	// a normal session never authorizes a later switch to a different path.
+	if other := b.created[id]; other != "" {
+		co := b.discovered.checkouts[id]
+		if other != projectID || co.pinned && co.desktopLocation != loc || !co.pinned && loc.root != loc.path {
+			return false
+		}
 	}
 	if co, ok := b.discovered.checkouts[id]; ok {
 		if co.project != projectID || co.desktopLocation != loc && co.listed != loc {

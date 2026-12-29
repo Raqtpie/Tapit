@@ -7,94 +7,99 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
+	"tapit/internal/release"
 )
 
-func TestIdleObservationRequiresFreshMatchingSamples(t *testing.T) {
-	now := time.Now()
-	previous := idleObservation{at: now, desktop: 83, threads: []string{tid}}
-	good := idleObservation{at: now.Add(4 * time.Second), desktop: 83, threads: []string{tid}}
-	if !previous.stable(good) {
-		t.Fatal("stable observations rejected")
-	}
-	for _, other := range []idleObservation{
-		{}, previous, {at: now.Add(-time.Second), desktop: 83, threads: []string{tid}},
-		{at: now.Add(20 * time.Second), desktop: 83, threads: []string{tid}},
-		{at: good.at, desktop: 83, threads: []string{foreign}},
-		{at: good.at, desktop: 0, threads: []string{tid}},
+func TestStageOnlyRecordsManualRestart(t *testing.T) {
+	d := dock{dir: t.TempDir(), control: func(args ...string) (string, error) {
+		t.Fatal("staging touched launchd", args)
+		return "", nil
+	}}
+	for _, old := range []progress{
+		{Version: "0.1.0", Boot: 3, Generation: "g", Job: 10, Service: 11},
+		{Version: release.Version, Build: "older", Boot: 3, Generation: "g", Job: 10, Service: 11},
+		{Version: release.Version, Boot: 3, Generation: "g", Job: 10, Service: 11},
 	} {
-		if previous.stable(other) {
-			t.Fatalf("accepted stale or changed evidence: %+v", other)
+		// A scheduled job from an older CLI must lose its authorization.
+		if e := atomicRecord(d.file("upgrade.json"), object{"ID": "legacy", "Phase": "restart-pending"}); e != nil {
+			t.Fatal(e)
 		}
+		for _, changed := range []bool{true, false} {
+			state, e := d.recordStage(old, "target", changed)
+			if e != nil || state != "restart-required" {
+				t.Fatalf("unexpected stage %q, %v", state, e)
+			}
+			saved, e := readRecord[struct{ ID, Phase, Build string }](d.file("upgrade.json"))
+			if e != nil || saved.ID != "" || saved.Phase != state || saved.Build != "target" {
+				t.Fatal("incorrect stage record", saved, e)
+			}
+		}
+	}
+	current := progress{Version: release.Version, Build: "target", Boot: 3, Generation: "g", Job: 20, Service: 21}
+	if got, e := d.recordStage(current, "target", false); got != "" || e != nil {
+		t.Fatal("current worker requires restart", got, e)
+	}
+	files, e := os.ReadDir(d.dir)
+	if e != nil || len(files) != 1 || files[0].Name() != "upgrade.json" {
+		t.Fatal("unexpected staged files", files, e)
 	}
 }
 
-func TestLiveHandoff(t *testing.T) {
-	old := progress{Job: 10, Service: 11, Phase: "ready", Generation: "profile", Boot: 3, Version: "0.1.0"}
-	next := progress{Job: 12, Service: 13, Phase: "ready", Generation: "profile", Boot: 3, Version: "0.1.1", Build: "target"}
-	ticket := upgrade{Generation: "profile", Boot: 3, OldWorker: 10, OldServer: 11, Version: "0.1.1", Build: "target"}
+func TestExplicitRestartFailsFastAndNeverClosesDesktop(t *testing.T) {
 	for _, tc := range []struct {
-		name                string
-		pid                 int
-		quitErr, replaceErr error
-		restore             bool
-		want                string
-		calls               []string
+		name      string
+		desktop   int
+		failProbe int
+		want      error
+		checks    int
 	}{
-		{"open", 8, nil, nil, true, "completed", []string{"quit", "replace", "reconnect-new"}},
-		{"closed", 0, nil, nil, false, "completed", []string{"replace"}},
-		{"ambiguous", -1, nil, nil, false, "restart-failed", nil},
-		{"typing", 8, errStarting, nil, false, "restart-pending", []string{"quit"}},
-		{"refused", 8, errPrivate, nil, false, "restart-failed", []string{"quit"}},
-		{"late-work", 8, nil, errBusy, true, "restart-pending", []string{"quit", "replace", "reconnect-old"}},
-		{"stop-failed", 8, nil, errUnavailable, true, "restart-failed", []string{"quit", "replace", "reconnect-old"}},
-		{"no-peer", 8, nil, nil, false, "reconnect-required", []string{"quit", "replace", "reconnect-new"}},
+		{"open", 15, 0, errDesktopOpen, 0},
+		{"unknown", -1, 0, errDesktopOpen, 0},
+		{"busy", 0, 1, errBusy, 1},
+		{"late-work", 0, 2, errBusy, 2},
+		{"changed", 0, 0, errBusy, 2},
+		{"reopened", 0, 0, errDesktopOpen, 2},
+		{"cancelled", 0, 0, context.Canceled, 0},
+		{"closed-idle", 0, 0, nil, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := ticket
-			var calls []string
-			h := liveHandoff{
-				quit: func(pid int) error {
-					if pid != tc.pid {
-						t.Fatal("wrong desktop")
-					}
-					calls = append(calls, "quit")
-					return tc.quitErr
-				},
-				replace: func() (progress, error) {
-					calls = append(calls, "replace")
-					if tc.replaceErr != nil {
-						return old, tc.replaceErr
-					}
-					return next, nil
-				},
-				restore: func(r progress) bool {
-					if r == old {
-						calls = append(calls, "reconnect-old")
-					} else if r == next {
-						calls = append(calls, "reconnect-new")
-					} else {
-						t.Fatal("wrong target")
-					}
-					return tc.restore
-				},
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "cancelled" {
+				cancel()
 			}
-			if got := h.run(t.Context(), &u, old, tc.pid); got != tc.want || !slices.Equal(calls, tc.calls) || u.DesktopRestored != tc.restore {
-				t.Fatalf("%s, calls %v, receipt %+v", got, calls, u)
-			}
-			if tc.want == "completed" && (u.Worker != next.Job || u.Server != next.Service) {
-				t.Fatal("unverified worker")
+			probes, stops := 0, 0
+			err := verifyRestart(ctx, func() int {
+				if tc.name == "reopened" && probes == 2 {
+					return 15
+				}
+				return tc.desktop
+			}, func() ([]string, error) {
+				probes++
+				if probes == tc.failProbe {
+					return nil, errBusy
+				}
+				if tc.name == "changed" && probes == 2 {
+					return []string{foreign}, nil
+				}
+				return []string{tid}, nil
+			}, func() error { stops++; return nil })
+			if !errors.Is(err, tc.want) || probes != tc.checks || stops > 1 || (stops == 1) != (tc.want == nil) {
+				t.Fatalf("restart error %v, probes %d, stops %d", err, probes, stops)
 			}
 		})
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if (liveHandoff{}).run(ctx, &ticket, old, 8) != "restart-failed" {
-		t.Fatal("cancelled handoff started")
+}
+
+func TestVerifyReplacement(t *testing.T) {
+	old := progress{Job: 10, Service: 11, Phase: "ready", Generation: "profile", Boot: 3, Version: "0.1.0"}
+	next := progress{Job: 12, Service: 13, Phase: "ready", Generation: "profile", Boot: 3, Version: release.Version, Build: "target"}
+	ticket := newUpgrade(old, "target")
+	if !ticket.original(old) || !ticket.replaced(next) {
+		t.Fatal("valid replacement rejected")
 	}
 	for _, mutate := range []func(*progress){
 		func(p *progress) { p.Job = old.Job }, func(p *progress) { p.Service = old.Service },

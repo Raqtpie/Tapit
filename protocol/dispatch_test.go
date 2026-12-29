@@ -43,7 +43,7 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 58 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
+	if len(caps) != 62 || !local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") || !reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
 		t.Fatalf("host mapping lost capabilities: %d", len(caps))
 	}
 	peer := Offer{Controls: Group{Version: 4, Features: []string{"session.read", "experimental", "session.list"}},
@@ -461,6 +461,52 @@ func TestHistoryReplyProjectionPerConnection(t *testing.T) {
 		e := v.(*session.Page).Entries[0]
 		if len(e.Replies) != len(caps)-1 || e.Text != page.Entries[0].Text || len(page.Entries[0].Replies) != 1 {
 			t.Fatal("cross-client reply projection")
+		}
+	}
+}
+
+func TestPromptHintIsAnOptionalFieldOfCompletedReads(t *testing.T) {
+	caps := []string{"agent.route", "session.read", "session.prompt-suggestion"}
+	enabled := HostOffer(caps)
+	req := SessionRead{SessionID: "s", TurnID: "t", Step: -1}
+	base := message.Delta{SessionID: "s", TurnID: "t", Step: -1, Final: true, State: "completed", PromptSuggestion: "帮我复查一下"}
+	for _, tc := range []struct {
+		o   Offer
+		has bool
+	}{
+		{enabled.ForAgent("codex"), true},
+		{enabled.ForAgent("cc"), true},
+		{enabled.ForAgent("agy"), false},
+		{HostOffer(caps[:2]), false},
+		{HostOffer(caps[1:]), false},
+	} {
+		q, ok := req.HostRequest(tc.o)
+		if !ok || q.IncludePromptSuggestion != tc.has {
+			t.Fatal("negotiation mismatch", tc.o)
+		}
+		_, sent := HostReply(&q, base, tc.o)
+		_, shown := ClientReply(&q, &ReadResult{Delta: &base}, tc.o)
+		if sent != tc.has || shown != tc.has {
+			t.Fatal("wrong read extension", tc.o, sent, shown)
+		}
+	}
+	for _, bad := range []string{" /compact", "/compact", "／compact", "!cmd", "a\nb", "a\u2028b", "abc\u2067", strings.Repeat("你", 171)} {
+		d := base
+		d.PromptSuggestion = bad
+		if d.Valid() {
+			t.Fatal("invalid suggestion accepted")
+		}
+	}
+	for _, adjust := range []func(*message.Delta){
+		func(d *message.Delta) { d.TurnID = "idle" },
+		func(d *message.Delta) { d.Final = false },
+		func(d *message.Delta) { d.State = "failed" },
+		func(d *message.Delta) { d.ApprovalExpired = true },
+	} {
+		d := base
+		adjust(&d)
+		if d.Valid() {
+			t.Fatal("unexpected prompt suggestion")
 		}
 	}
 }

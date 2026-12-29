@@ -148,7 +148,7 @@ export class Connection {
     if (!this.foreground || !handle) return
     // A queued UI callback may fire while the foreground probe owns the
     // native link. Never forward a write or an engine wake during recovery.
-    if (this.passive && (!['device.hello', 'session.list', 'session.history', 'session.read'].includes(type) ||
+    if (this.passive && (!['device.hello', 'session.list', 'session.history', 'session.read', 'session.panel.read'].includes(type) ||
         body.wake || body.intent === 'prepare-start')) return
     try {
       const started = Date.now()
@@ -314,14 +314,14 @@ export class Connection {
         const repair = this.ctx.catalog.group('codex')?.partial && (!this.client.active || !streaming(this.client.active))
         if (changed || suspended || repair || (browsing && now - this.lastList > 9000)) {
           if (!await this.ctx.catalog.load(snap.body.agents)) return
-        }
+        } else void this.ctx.management.refreshProjects()
         if (epoch !== this.generation) return
         if (suspended && this.client.active === suspended && this.ctx.catalog.inScope(suspended)) await this.ctx.state.sync(suspended)
       }
       if (epoch !== this.generation) return
       const r = this.client.active
       if (r && !r.id) void this.ctx.catalog.startRecovery.read(r, 'poll')
-      if (r?.id && !r.action) {
+      if (r?.id && !r.action && !this.ctx.related.historyOnly(r)) {
         if (streaming(r)) {
           // Recover a delayed native timer or a poll skipped during a write.
           if (!this.stream || this.stream.due <= now) this.pullStream(r)

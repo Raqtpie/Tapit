@@ -66,12 +66,6 @@ func inspectDesktop(pid int) (desktopRoles, bool) {
 	return roles, true
 }
 
-// For an upgrade even a desktop without helpers must prove the actual peer.
-func attachedDesktop(pid int, r progress, socket string) bool {
-	roles, ok := inspectDesktop(pid)
-	return ok && roles.attached(pid, r, socket)
-}
-
 func (roles desktopRoles) attached(pid int, r progress, socket string) bool {
 	if r.Phase != "ready" || !serverChild(r.Job, r.Service) {
 		return false

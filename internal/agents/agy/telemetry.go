@@ -12,6 +12,7 @@ import (
 	"tapit/internal/agents"
 	"tapit/internal/agents/stepdetail"
 	"tapit/internal/agents/workdiff"
+	"tapit/internal/agents/worktree"
 	"tapit/internal/platform/fsutil"
 	"tapit/protocol"
 )
@@ -72,12 +73,14 @@ func (c *Client) Context(ctx context.Context, q protocol.ContextRead) (protocol.
 // A workspace binding is for the local Link only. It is never serialized
 // into a phone response. A missing paths list means no observed turn.
 type workspaceBinding struct {
-	SessionID string   `json:"session_id"`
-	Project   string   `json:"project"`
-	Root      string   `json:"root"`
-	Identity  string   `json:"identity"`
-	TurnID    string   `json:"turn_id"`
-	Paths     []string `json:"paths"`
+	Repository         string   `json:"repository"`
+	RepositoryIdentity string   `json:"repository_identity"`
+	SessionID          string   `json:"session_id"`
+	Project            string   `json:"project"`
+	Root               string   `json:"root"`
+	Identity           string   `json:"identity"`
+	TurnID             string   `json:"turn_id"`
+	Paths              []string `json:"paths"`
 }
 
 func (c *Client) workspace(ctx context.Context, q protocol.ChangesRead) (*workspaceBinding, error) {
@@ -96,6 +99,9 @@ func (c *Client) workspace(ctx context.Context, q protocol.ChangesRead) (*worksp
 		return nil, ErrUnavailable
 	}
 	if id, ok := fsutil.IdentityAt(b.Root, st); !ok || id.ID() != b.Identity {
+		return nil, ErrUnavailable
+	}
+	if (b.Repository != "" || b.RepositoryIdentity != "") && (!directoryMatches(b.Repository, b.RepositoryIdentity) || worktree.Linked(ctx, b.Repository, b.Root) != nil) {
 		return nil, ErrUnavailable
 	}
 	return b, nil
@@ -117,7 +123,7 @@ func (c *Client) Changes(ctx context.Context, q protocol.ChangesRead) (protocol.
 	// A project can move or a new user turn can start while Git is running.
 	after, err := c.workspace(ctx, q)
 	if err != nil || after.Project != b.Project || after.Root != b.Root ||
-		after.Identity != b.Identity || !slices.Equal(after.Paths, b.Paths) {
+		after.Identity != b.Identity || after.Repository != b.Repository || after.RepositoryIdentity != b.RepositoryIdentity || !slices.Equal(after.Paths, b.Paths) {
 		return empty, ErrUnavailable
 	}
 	return page, nil

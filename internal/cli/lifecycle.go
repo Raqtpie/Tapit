@@ -128,7 +128,14 @@ func (o *options) lifecycle(op string) *cobra.Command {
 		if op == "uninstall" {
 			summary = "local pairing and data retained"
 		}
-		return o.emit(result, "Tapit %s · %s · %s\n%s", result["version"], op, summary, i.Path)
+		hint := ""
+		if op == "upgrade" && !skipWorker {
+			if phase := codex.HandoffStatus(home, i.Hash); phase == "restart-required" {
+				result["codex_handoff"] = phase
+				hint = "\n" + codexRestartHint
+			}
+		}
+		return o.emit(result, "Tapit %s · %s · %s\n%s%s", result["version"], op, summary, i.Path, hint)
 	})
 	cmd.Flags().StringVar(&dir, "bin-dir", "", "managed CLI directory (default ~/.local/bin)")
 	if op == "upgrade" {
@@ -271,14 +278,16 @@ func updateManaged(ctx context.Context, i *lifecycle.Install, skipWorker, skipDa
 		return nil, err
 	}
 	if managed {
-		state, err := codex.ScheduleHandoff(i.Home, i.Hash, workerChanged)
+		state, err := codex.StageWorker(i.Home, i.Hash, workerChanged)
 		if err != nil {
 			return nil, err
 		}
-		if state != "" && state != "completed" {
-			changed = append(changed, "codex ("+state+")")
-		} else if workerChanged {
-			changed = append(changed, "codex")
+		if workerChanged {
+			name := "codex"
+			if state != "" {
+				name += " (" + state + ")"
+			}
+			changed = append(changed, name)
 		}
 	}
 	return changed, nil

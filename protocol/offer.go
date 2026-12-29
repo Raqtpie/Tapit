@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"tapit/protocol/device"
+	"tapit/protocol/session"
 )
 
 const Version = 1
@@ -95,6 +96,12 @@ func (o Offer) SupportsExtension(p Payload) bool {
 		return o.Has("telemetry", "changes")
 	case *ContextRead, *SessionContext:
 		return o.Has("telemetry", "context")
+	case *session.PanelRead, *session.Panel:
+		return o.routedControl("session.panel")
+	case *session.CommandsRead, *session.Commands, *session.RunCommand, *session.CommandResult:
+		return o.routedControl("session.commands")
+	case *session.WorkspaceRead, *session.Workspace:
+		return o.routedControl("session.worktree")
 	case *AttachmentBegin, *AttachmentChunk, *AttachmentCancel:
 		return o.Has("attachments", "chunks")
 	case *PushResolve:
@@ -105,6 +112,11 @@ func (o Offer) SupportsExtension(p Payload) bool {
 		return o.Has("push", v.Platform)
 	}
 	return false
+}
+
+func (o Offer) routedControl(feature string) bool {
+	return o.Has("controls", "agent.route") && o.Has("controls", feature) &&
+		(feature != "session.worktree" || o.Has("controls", "session.start"))
 }
 
 func intersect(a, b Group) Group {
@@ -141,9 +153,9 @@ func Negotiate(local, peer Offer) Offer {
 var hostFeatures = []struct{ domain, prefix, names string }{
 	{"attachments", "attachment.", "chunks steer"},
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
-	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
+	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start approval.expiry"},
-	{"telemetry", "session.", "timing activity step context changes replies process"},
+	{"telemetry", "session.", "timing activity step context changes replies process prompt-suggestion"},
 }
 
 // ClientOffer describes the features understood by the mobile client.
@@ -189,16 +201,30 @@ func (o Offer) Capabilities() []string {
 	return out
 }
 
-// ForAgent binds a negotiated offer to its route. Suggested task actions
-// are native to Claude Code and require an explicitly named destination.
+// ForAgent binds a negotiated offer to its route. Suppress dependent
+// capabilities when the intersection lost their prerequisites.
 func (o Offer) ForAgent(name string) Offer {
-	if name == "cc" && o.Has("controls", "agent.route") {
-		return o
+	if !id(name) || !o.Valid() {
+		return Offer{}
 	}
-	if i := slices.Index(o.Controls.Features, "session.task"); i >= 0 {
-		o.Controls.Features = slices.Delete(slices.Clone(o.Controls.Features), i, i+1)
-		if len(o.Controls.Features) == 0 {
-			o.Controls = Group{}
+	o.Controls.Features = slices.DeleteFunc(slices.Clone(o.Controls.Features), func(feature string) bool {
+		switch feature {
+		case "session.task":
+			return name != "cc" || !o.routedControl(feature)
+		case "session.panel", "session.commands", "session.worktree":
+			return !o.routedControl(feature)
+		}
+		return false
+	})
+	if len(o.Controls.Features) == 0 {
+		o.Controls = Group{}
+	}
+	if o.Has("telemetry", "prompt-suggestion") && (name != "codex" && name != "cc" || !o.routedControl("session.read")) {
+		o.Telemetry.Features = slices.DeleteFunc(slices.Clone(o.Telemetry.Features), func(feature string) bool {
+			return feature == "prompt-suggestion"
+		})
+		if len(o.Telemetry.Features) == 0 {
+			o.Telemetry = Group{}
 		}
 	}
 	return o

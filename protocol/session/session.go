@@ -4,6 +4,7 @@ package session
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"tapit/protocol/attachment"
 )
@@ -116,15 +117,16 @@ func (v Snapshot) Valid() bool {
 }
 
 type Start struct {
-	Attachments []string `json:"attachments,omitempty"`
-	LocalImages []string `json:"-"` // Resolved by the receiving daemon only.
-	Permission  string   `json:"permission,omitempty"`
-	Text        string   `json:"text"`
-	Model       string   `json:"model,omitempty"`
-	Effort      string   `json:"effort,omitempty"`
-	Fast        *bool    `json:"fast,omitempty"` // Initial session setting. nil inherits.
-	Agent       string   `json:"agent"`
-	Project     string   `json:"project"`
+	Worktree    *Worktree `json:"worktree,omitempty"`
+	Attachments []string  `json:"attachments,omitempty"`
+	LocalImages []string  `json:"-"` // Resolved by the receiving daemon only.
+	Permission  string    `json:"permission,omitempty"`
+	Text        string    `json:"text"`
+	Model       string    `json:"model,omitempty"`
+	Effort      string    `json:"effort,omitempty"`
+	Fast        *bool     `json:"fast,omitempty"` // Initial session setting. nil inherits.
+	Agent       string    `json:"agent"`
+	Project     string    `json:"project"`
 }
 
 // FirstTitle is the initial display title until the host supplies a title.
@@ -138,10 +140,27 @@ func FirstTitle(text string) string {
 	return string(s)
 }
 
+// HostBudget includes receipt delivery. Keep the phone's deadline outside
+// this window. AGY Link allows 50s for start, 65s with preset, and 95s for
+// provisioning a project environment and checking its worktree.
+func (v Start) HostBudget() time.Duration {
+	switch {
+	case v.Agent == "agy" && v.Worktree != nil:
+		return 100 * time.Second
+	case v.Agent == "agy" && v.Permission != "":
+		return 70 * time.Second
+	case v.Agent == "agy" || v.Worktree != nil:
+		return 55 * time.Second
+	default:
+		return 33 * time.Second
+	}
+}
+
 func (Start) Kind() string { return "session.start" }
 
 func (v Start) Valid() bool {
-	return attachment.Valid(v.Attachments) && (v.Permission == "" || validStartMode(v.Agent, v.Permission)) &&
+	return (v.Worktree == nil || (WorkspaceRead{v.Agent, v.Project}).Valid() && v.Worktree.Valid()) &&
+		attachment.Valid(v.Attachments) && (v.Permission == "" || validStartMode(v.Agent, v.Permission)) &&
 		(v.Fast == nil || strings.TrimSpace(v.Model) != "") &&
 		v.Agent != "" && strings.TrimSpace(v.Project) != "" && strings.TrimSpace(v.Text) != "" && len(v.Text) <= 16384
 }

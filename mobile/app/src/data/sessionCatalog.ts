@@ -30,6 +30,7 @@ export class SessionCatalog {
   // A global catalog and a project-specific readiness check can overlap.
   // Only the newest request may change the active project's offer.
   private catalogRequest = 0
+  private loading?: number
   private appliedCatalog = 0
   private readinessRequest = 0
   private readonly offers = new WeakMap<Room, number>()
@@ -38,7 +39,9 @@ export class SessionCatalog {
   remember(r: Room) {
     const h = this.client.current
     if (!h || r !== this.client.active || !r.id || !this.inScope(r)) return
-    const steps = this.thread(r)?.steps
+    const row = this.thread(r)
+    if (!row) return
+    const steps = row.steps
     if (r.seenSteps === steps && h.trail?.[r.key]?.seen === r.seen) return
     r.seenSteps = steps
     const history = { ...h.trail, [r.key]: { seen: r.seen ?? Date.now(), steps } }
@@ -99,23 +102,20 @@ export class SessionCatalog {
   capability(r: Room, key: string) {
     const g = this.group(r.agent)
     return this.client.online && !!g?.available && g.capabilities.includes(key) && this.inScope(r) &&
+      this.ctx.related.permits(r, key) &&
       (key !== 'session.start' || this.project(r)?.can_create === true)
   }
-  inScope(r: Room) {
-    if (!this.client.current) return false
-    const group = this.group(r.agent)
-    const thread = this.thread(r)
-    const project = !r.id && this.project(r)
-    return (
-      this.ctx.state.rooms.get(r.key) === r &&
-      r.key === roomKey(this.client.current.device, r.agent, r.id ? 'chat' : 'draft', r.id || r.project) &&
-      (r.id
-        ? !!thread && thread.project === r.project
-        : !!group?.available &&
-          group.capabilities.includes('session.start') &&
-          !!project &&
-          (canOpenDraft(group, project) || (this.client.active === r && desktopTarget(group, project))))
-    )
+  inScope(r: Room): boolean {
+    if (!this.client.current || this.ctx.state.rooms.get(r.key) !== r ||
+        r.key !== roomKey(this.client.current.device, r.agent, r.id ? 'chat' : 'draft', r.id || r.project)) return false
+    if (this.ctx.related.contains(r)) return this.ctx.related.inScope(r)
+    if (r.id) {
+      const row = this.thread(r)
+      return !!row && row.project === r.project
+    }
+    const group = this.group(r.agent), project = this.project(r)
+    return !!group?.available && group.capabilities.includes('session.start') && !!project &&
+      (canOpenDraft(group, project) || (this.client.active === r && desktopTarget(group, project)))
   }
   canCreate(g: Group, p: Project) {
     return (this.client.online &&
@@ -233,7 +233,8 @@ export class SessionCatalog {
   // Every agent can reorder a live list during paging. Rebuild a suspect
   // walk from zero: two offset walks must never be spliced together.
   private async collect(agent: Agent, current: () => boolean) {
-    const group: Group = { ...agent, projects: [], sessions: [], models: [] }
+    const { name, available, capabilities } = agent
+    const group: Group = { name, available, capabilities, projects: [], sessions: [], models: [] }
     const byId = new Map<string, Thread>()
     this.threads.set(group.sessions, byId)
     const activity = agent.capabilities.includes('session.activity')
@@ -263,8 +264,8 @@ export class SessionCatalog {
         group.projects = page.body.projects ?? []
         group.models = page.body.models ?? []
         group.startDefault = draftDefault(agent, page.body)
-      } else if (agent.name === 'codex') {
-        // Codex repeats the complete project scope on every page. A changed
+      } else if (agent.name === 'codex' || agent.name === 'agy') {
+        // Both agents repeat the complete project scope on every page. A changed
         // scope invalidates the earlier rows and their creation permissions.
         const projects = page.body.projects ?? []
         if (group.projects.length !== projects.length || projects.some(p => {
@@ -312,8 +313,34 @@ export class SessionCatalog {
     // A usable but incomplete first visit can render immediately and heal
     // on the next heartbeat. Verify before replacing an existing catalog.
     const unstable = failed || (!!group.partial && (!group.sessions.length || !!prior))
-    const verify = lost || ((offset > 0 || agent.name === 'codex') && unstable)
+    const verify = lost || ((offset > 0 || agent.name === 'codex' || agent.name === 'agy') && unstable)
     return { group, verify }
+  }
+  private async verifiedGroup(agent: Agent, current: () => boolean) {
+    let result = await this.collect(agent, current)
+    if (!result || !current()) return
+    if (result.verify) result = await this.collect(agent, current)
+    if (result && current()) return result.group
+  }
+  // The drawer can show AGY while a different provider's chat stays live.
+  // Refresh only its listing, without resetting the active transcript.
+  async refreshAGY(room: Room, visible: () => boolean) {
+    const agent = this.group('agy')
+    // A full walk already covers this agent. Do not race its uncommitted
+    // pages or let an older snapshot replace a newer drawer offer.
+    if (this.loading !== undefined || !agent || !listable(agent) ||
+        !this.client.online || !this.ctx.connection.foreground) return
+    const epoch = this.ctx.connection.generation, ticket = this.catalogRequest
+    const created = this.creationVersion, version = room.version
+    const current = () => epoch === this.ctx.connection.generation && ticket === this.catalogRequest &&
+      created === this.creationVersion
+    const showing = () => current() && visible() && this.client.active === room && room.version === version &&
+      !room.action && !this.ctx.management.menu && this.group('agy') === agent
+    if (!showing()) return
+    const fresh = await this.verifiedGroup(agent, showing)
+    if (!fresh || !showing()) return
+    const groups = this.client.groups.map(g => g === agent ? fresh : g)
+    await this.publish(groups, new Set(), current, fresh)
   }
   async refreshActions(room: Room) {
     const agent = this.group(room.agent)
@@ -332,8 +359,15 @@ export class SessionCatalog {
     this.client.emit()
   }
   async load(agents: Agent[]) {
+    const ticket = this.loading = ++this.catalogRequest
+    try {
+      return await this.loadCatalog(agents, ticket)
+    } finally {
+      if (this.loading === ticket) this.loading = undefined
+    }
+  }
+  private async loadCatalog(agents: Agent[], ticket: number) {
     const epoch = this.ctx.connection.generation
-    const ticket = ++this.catalogRequest
     const readinessAtRequest = this.readinessRequest
     const createdBeforeList = this.creationVersion
     // Superseded walks must not issue their next offset against a new
@@ -343,13 +377,9 @@ export class SessionCatalog {
     const list: Group[] = []
     const unavailable = new Set(agents.filter(a => a.available === false).map(a => a.name))
     for (const agent of agents.filter(listable)) {
-      let result = await this.collect(agent, current)
-      if (!result || !current()) return
-      if (result.verify) {
-        result = await this.collect(agent, current)
-        if (!result || !current()) return
-      }
-      list.push(result.group)
+      const group = await this.verifiedGroup(agent, current)
+      if (!group || !current()) return
+      list.push(group)
     }
     if (!current()) return
     this.appliedCatalog = ticket
@@ -375,10 +405,13 @@ export class SessionCatalog {
         project.start_permissions = offer.start_permissions
       }
     }
+    return this.publish(list, unavailable, current)
+  }
+  private async publish(list: Group[], unavailable: Set<string>, current: () => boolean, updated?: Group) {
     this.client.groups = list
     this.catalogRooms = undefined
     this.snapshots.set(this.client.current!.device, list)
-    for (const g of list)
+    for (const g of updated ? [updated] : list)
       for (const t of g.sessions) {
         const key = roomKey(this.client.current!.device, g.name, 'chat', t.id)
         let r = this.ctx.state.rooms.get(key)
@@ -410,6 +443,14 @@ export class SessionCatalog {
         }
         if (r.pick && !validPick(this.client.modelSettings.snapshot(r)?.models ?? g.models, r.pick)) r.noteKey = 'note.modelsUpdated'
       }
+    if (updated && this.client.active?.agent !== updated.name) {
+      this.client.emit()
+      return true
+    }
+    if (this.client.active && this.ctx.related.contains(this.client.active)) {
+      await this.ctx.related.revalidate(current)
+      if (!current()) return
+    }
     if (this.client.active && !this.inScope(this.client.active)) {
       const r = this.client.active
       // Keep only the current view while the installed agent or its list
@@ -421,14 +462,16 @@ export class SessionCatalog {
         this.client.permissions.clear()
         this.client.modelSettings.clear()
       } else {
-        this.ctx.state.leaveActive()
+        // A revoked AGY creation offer closes the composer, but its unsent
+        // draft stays local to this device and project until offered again.
+        if (!this.ctx.related.back()) this.ctx.state.leaveActive(!r.id && r.agent === 'agy')
         this.ctx.noticeKey = 'notice.sessionUnauthorized'
       }
     }
     if (this.client.active && !this.client.active.id) this.checkDraftPick(this.client.active)
     if (!this.client.active || !this.client.permissions.readable(this.client.active)) this.client.permissions.clear()
     if (!this.client.active || !this.client.modelSettings.readable(this.client.active)) this.client.modelSettings.clear()
-    this.ctx.connection.lastList = Date.now()
+    if (!updated) this.ctx.connection.lastList = Date.now()
     this.client.emit()
     return true
   }

@@ -7,7 +7,7 @@ type Store = {
   multiRemove(keys: string[]): Promise<void>
 }
 const settings = 'tapit.ui.v1'
-const key = (device: string, field: 'name' | 'trail' | 'push') => `tapit.ui.v1/${device}/${field}`
+const key = (device: string, field: 'name' | 'trail' | 'push' | 'pulls') => `tapit.ui.v1/${device}/${field}`
 
 function parse(value?: string | null): Json | undefined {
   if (!value) return
@@ -69,6 +69,9 @@ export function localData(store: Store) {
       if (cmd.trail && typeof cmd.trail === 'object')
         await store.setItem(key(cmd.device,'trail'),JSON.stringify(publicTrail(cmd.trail as Json)))
     },
-    forget: (id: string) => store.multiRemove([key(id,'name'),key(id,'trail'),key(id,'push')]),
+    // Also clear any links left by development builds when a device is forgotten.
+    forget: (id: string) => store.multiRemove([
+      key(id, 'name'), key(id, 'trail'), key(id, 'push'), key(id, 'pulls'),
+    ]),
   }
 }

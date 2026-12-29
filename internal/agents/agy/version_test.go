@@ -147,6 +147,7 @@ func TestAddObserverDuringUpgrade(t *testing.T) {
 }
 
 func TestAddWorkerModulesDuringUpgrade(t *testing.T) {
+	t.Run("session tools from 0.1.2", func(t *testing.T) { checkModuleUpgrade(t, sessionModules) })
 	t.Run("worker", func(t *testing.T) { checkModuleUpgrade(t, workerModules) })
 	t.Run("worker and observer", func(t *testing.T) {
 		checkModuleUpgrade(t, append(slices.Clone(workerModules), telemetryPath))
@@ -154,6 +155,10 @@ func TestAddWorkerModulesDuringUpgrade(t *testing.T) {
 }
 
 func checkModuleUpgrade(t *testing.T, added []string) {
+	prior := "0.0.1"
+	if slices.Equal(added, sessionModules) {
+		prior = "0.1.2"
+	}
 	t.Helper()
 	root := t.TempDir()
 	a, b, fresh := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "fresh")
@@ -166,14 +171,14 @@ func checkModuleUpgrade(t *testing.T, added []string) {
 		if err := os.Remove(filepath.Join(a, name)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := installedBundle(a, b, "0.0.1"); err == nil {
+		if _, err := installedBundle(a, b, prior); err == nil {
 			t.Fatal("accepted one-sided module", name)
 		}
 		if err := os.Remove(filepath.Join(b, name)); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 && len(added) > 1 {
-			if _, err := installedBundle(a, b, "0.0.1"); err == nil {
+			if _, err := installedBundle(a, b, prior); err == nil {
 				t.Fatal("accepted partial worker module set")
 			}
 		}
@@ -181,7 +186,7 @@ func checkModuleUpgrade(t *testing.T, added []string) {
 	if _, err := installedBundle(a, b, release.AGY); err == nil {
 		t.Fatal("current installation missing modules")
 	}
-	names, err := installedBundle(a, b, "0.0.1")
+	names, err := installedBundle(a, b, prior)
 	if err != nil {
 		t.Fatal(err)
 	}

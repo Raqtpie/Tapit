@@ -10,8 +10,8 @@ import (
 
 func DefaultSocket(home string) string { return filepath.Join(home, "codex.sock") }
 
-// Worker only inspects the existing registration. A live upgrade uses a
-// separate coordinator so the initiating thread can itself become idle.
+// Worker only inspects the existing registration. Upgrades stage files and
+// never arrange a later restart.
 func Worker(ctx context.Context, home string, idle bool) (path, active string, err error) {
 	a := &Adapter{Home: home}
 	s, e := a.config()

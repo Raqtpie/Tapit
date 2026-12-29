@@ -97,3 +97,23 @@ GOOS=windows GOARCH=amd64 go build ./protocol/...
 - 移动端通过每次 `device.hello` 的 `controls.device.keepalive` 声明能力。只有 `device.snapshot.offer` 中也包含该项时，手机才可在空闲的已认证连接上发单字节 `0x02`。电脑刷新读超时，不回帧，也不打断 Follow。每次重新协商均以新交集为准。保活不延长审批或授权期限。
 - 下载先协商每个 Agent 的 `session.file.stream`。请求携带历史条目返回的引用、版本、起始偏移和批次长度。收到 JSON 头后，二进制块依次为 `0x01`、标志（0 结束、1 继续、2 中止）、两字节请求编号长度、八字节偏移、请求编号和原始数据。整数使用大端序。空文件只返回头。仍在传输的文件每批重新核对归属与身份。
 - 手机首批请求 128 KiB，后续按吞吐量调整，在 32 KiB 至 1 MiB 间以约半秒为目标。等待同一连接的审批与停止请求可在批次间执行。单次阻塞仍受网络和传输超时影响。上传继续使用 `attachment.chunk` 的 JSON 与 Base64 格式。
+
+## 会话摘要、输入工具和工作树
+
+当前连接需与目标 Agent 协商 agent.route 及相应特性。输入建议属于 telemetry，通过已有的 session.read 返回。摘要、命令和工作树属于 controls。只有 session.start 继续使用原有的正文路由，其他请求用帧的 agent 确定宿主。普通会话在需要项目绑定时沿用 @general。断线后重新协商，来自旧连接的目标和操作不能沿用。
+
+| 特性 | 请求 | 应答 | 用途 |
+| --- | --- | --- | --- |
+| session.panel | session.panel.read | session.panel | 按 session_id 和 project 读取一次分组信息。incomplete 为真表示还有未核验或超出上限的内容。 |
+| session.commands | session.commands.read | session.commands | 列出允许在当前会话执行的命令。展示名称和来源，保留宿主提供的 id。 |
+| session.commands | session.command | session.command.result | 经用户确认后发送 id、可选 args 和 confirmed。回执 text 仅用于展示。started 表示需跟踪新回合。 |
+| session.prompt-suggestion | session.read | session.read.result | 可选的 delta.prompt_suggestion 只随原生事件到达后的完成回合返回。未提供时立即隐藏。 |
+| session.worktree | session.workspace.read | session.workspace | 帧和正文均绑定 agent，按 project 返回可选本地分支 name 及完整 revision，另需 session.start。 |
+
+面板条目的 id 用于分组内去重。只有带 can_open、session_id、project 的独立目标才可进入。还要满足 session.history，写入需有 can_send、message.send 及目标操作本身的能力。子智能体仅展示信息或历史。打开相关会话后，所有消息、审批和排队均绑定目标自己的会话与回合，返回时恢复来源。PR、工作树与来源链接只提供展示信息。
+
+命令和工作树新建复用既有的请求认领机制。命令在提交时复核当前轮次与可用项。命令执行不明时保留草稿，不自动重试或降级成消息。
+
+客户端和宿主通过 telemetry 的 prompt-suggestion 协商原生提示，依赖 agent.route 和 session.read。Codex 仅接收 thread/prediction/updated 中与已订阅线程及当前回合相符的完成结果。Claude Desktop 仅转交插件收到、来源为宿主且确认已显示的 prompt.suggest。可显示的文本是 512 字节以内的单行普通文字，最多保留 30 秒，缺失、失效和错轮都隐藏。没有主动生成请求。用户点「填入」后仍需手动发送。这与回复中的快捷选项和 Claude 任务卡相互独立。
+
+创建时可在 session.start 中附加 worktree 对象，字段 base 为选定本地分支，revision 为该分支当时的 40 或 64 位小写十六进制提交号。主机核验原仓库、基准和新工作树，再向目标会话交付正文。新会话的 project 仍为原授权项目。创建失败不改用共享目录，不删除已经由宿主创建的对象。不传 worktree 即保持原有行为。

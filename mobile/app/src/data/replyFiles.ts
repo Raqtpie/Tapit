@@ -23,6 +23,15 @@ export type FileDownloadBatch = {
 }
 export type FileTarget = { uri: string; ref?: FileRef; gallery?: FileRef[]; index?: number }
 
+// Keep interactive documents inside the offline viewer. Other files can be
+// handed to Android or, when supported, to iOS Quick Look on an explicit tap.
+export function replyOpenAction(name: string, platform: string) {
+  if (!name || /\.(?:html?|xhtml|svgz?)$/i.test(name)) return
+  if (/\.apk$/i.test(name)) return platform === 'android' ? 'installer' : undefined
+  if (platform === 'android') return 'viewer'
+  if (platform === 'ios') return 'quickLook'
+}
+
 // Display only native deliveries registered by the computer. Markdown links
 // and arbitrary paths in an assistant reply still require an explicit tap.
 export function deliveredName(ref: FileRef) {

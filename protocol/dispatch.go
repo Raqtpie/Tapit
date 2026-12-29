@@ -51,7 +51,8 @@ func HostRequest(body Payload, o Offer) (Payload, bool) {
 		q := &session.History{SessionID: v.SessionID, Before: v.Before, Limit: v.Limit, Wake: v.Wake,
 			IncludeTiming: o.Has("telemetry", "timing"), IncludeProcess: o.Has("telemetry", "process"), IncludeReplies: o.Has("telemetry", "replies")}
 		return q, o.Has("controls", "session.history")
-	case *StepsRead, *ContextRead, *ChangesRead:
+	case *StepsRead, *ContextRead, *ChangesRead,
+		*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
 		return p, o.SupportsExtension(p)
 	case *AttachmentBegin:
 		return p, o.acceptsUpload(v.Project)
@@ -99,6 +100,9 @@ func HostRequest(body Payload, o Offer) (Payload, bool) {
 			return nil, false
 		}
 	case *session.Start:
+		if v.Worktree != nil && !o.routedControl("session.worktree") {
+			return nil, false
+		}
 		if len(v.LocalImages) != 0 || len(v.Attachments) > 0 && (!uploadTarget("", v.Project) || !o.acceptsUpload(v.Project)) {
 			return nil, false
 		}
@@ -138,6 +142,9 @@ func readAllowed(q session.Read, r ReadResult, o Offer) bool {
 		return false
 	}
 	if d := r.Delta; d != nil {
+		if d.PromptSuggestion != "" && (!q.IncludePromptSuggestion || !o.Has("telemetry", "prompt-suggestion") || !o.Has("controls", "agent.route")) {
+			return false
+		}
 		if q.Follow && (!matchesCursor(q, *d) || r.More && q.TurnID != d.TurnID) {
 			return false
 		}
@@ -170,8 +177,8 @@ func HostReply(request, reply Payload, o Offer) (Payload, bool) {
 	if p == nil {
 		return nil, false
 	}
-	if _, ok := p.(*session.Result); ok {
-		return p, true
+	if r, ok := p.(*session.Result); ok {
+		return p, matchingResult(q, r, o)
 	}
 	switch v := q.(type) {
 	case *device.Hello:
@@ -198,6 +205,9 @@ func projectActions(p Payload, o Offer) Payload {
 	switch v := p.(type) {
 	case *session.Snapshot:
 		return projectSessionActions(v, o)
+	case *session.Panel:
+		out := ProjectPanel(*v, o.Has("controls", "session.history"), o.Has("controls", "message.send"))
+		return &out
 	case *session.Page:
 		tasks := o.Has("controls", "session.task") && o.Has("controls", "agent.route")
 		replies := o.Has("telemetry", "replies")
@@ -236,6 +246,21 @@ func projectActions(p Payload, o Offer) Payload {
 	return p
 }
 
+// ProjectPanel narrows each authorized destination to the available chat
+// controls. Both the live adapter and the negotiated link apply this check.
+func ProjectPanel(s session.Panel, history, send bool) session.Panel {
+	s.Items = slices.Clone(s.Items)
+	for i := range s.Items {
+		item := &s.Items[i]
+		item.CanOpen = item.CanOpen && history
+		item.CanSend = item.CanSend && item.CanOpen && send
+		if !item.CanOpen {
+			item.SessionID, item.Project = "", ""
+		}
+	}
+	return s
+}
+
 // Catalogs can be shared between phones. Only publish actions offered on this
 // authenticated route, without changing another phone's snapshot.
 func projectSessionActions(s *session.Snapshot, o Offer) *session.Snapshot {
@@ -271,8 +296,8 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 	if p == nil {
 		return nil, false
 	}
-	if _, ok := p.(*session.Result); ok {
-		return p, true
+	if r, ok := p.(*session.Result); ok {
+		return p, matchingResult(q, r, o)
 	}
 	p = projectActions(p, o)
 	switch v := q.(type) {
@@ -303,6 +328,18 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 	return p, matching(q, p, o)
 }
 
+// These operations have scoped success payloads. A generic receipt may
+// report a failure, but cannot substitute for the expected result.
+func matchingResult(q Payload, r *session.Result, o Offer) bool {
+	switch v := q.(type) {
+	case *session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
+		return !r.Accepted && o.SupportsExtension(q)
+	case *session.Start:
+		return v.Worktree == nil || !r.Accepted && o.routedControl("session.worktree")
+	}
+	return true
+}
+
 func matching(q, p Payload, o Offer) bool {
 	switch v := q.(type) {
 	case *PushResolve:
@@ -317,12 +354,25 @@ func matching(q, p Payload, o Offer) bool {
 	case *ChangesRead:
 		r, ok := p.(*SessionChanges)
 		return ok && o.Has("telemetry", "changes") && v.Matches(*r)
+	case *session.PanelRead:
+		r, ok := p.(*session.Panel)
+		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project
+	case *session.CommandsRead:
+		r, ok := p.(*session.Commands)
+		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project
+	case *session.RunCommand:
+		r, ok := p.(*session.CommandResult)
+		return ok && o.SupportsExtension(q) && r.SessionID == v.SessionID && r.Project == v.Project && r.ID == v.ID
+	case *session.WorkspaceRead:
+		r, ok := p.(*session.Workspace)
+		return ok && o.SupportsExtension(q) && r.Agent == v.Agent && r.Project == v.Project
 	case *session.List:
 		r, ok := p.(*session.Snapshot)
 		return ok && r.Agent == v.Agent
 	case *session.Start:
 		r, ok := p.(*session.Snapshot)
-		return ok && r.Agent == v.Agent && len(r.Sessions) == 1 && r.Sessions[0].Project == v.Project
+		return ok && (v.Worktree == nil || o.routedControl("session.worktree")) &&
+			r.Agent == v.Agent && len(r.Sessions) == 1 && r.Sessions[0].Project == v.Project
 	case *session.FileRead:
 		r, ok := p.(*session.FileBlock)
 		return ok && o.Has("controls", "session.file.read") && v.Matches(*r)

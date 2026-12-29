@@ -32,10 +32,6 @@ func requestQuit(pid int, restored bool) error {
 	if restored {
 		guard = 1
 	}
-	return quitDesktop(pid, guard)
-}
-
-func quitDesktop(pid, guard int) error {
 	if pid <= 0 {
 		return errPrivate
 	}

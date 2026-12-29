@@ -482,3 +482,46 @@ func TestReadFiltersApprovalKindsPerReader(t *testing.T) {
 		t.Fatalf("reader received an unnegotiated card: %T (%v)", delta, err)
 	}
 }
+
+func TestNativePromptHintOnlyFromMatchingServerNotification(t *testing.T) {
+	c, s := example(t)
+	s.syncTurn(turn{ID: "round", Status: "inProgress"})
+	notify := func(id, turnID, typ string, text any) {
+		sendEvent(c, "thread/prediction/updated", object{"threadId": id, "sourceTurnId": turnID,
+			"result": object{"type": typ, "text": text}}, "")
+	}
+	read := func(enabled bool, want string) {
+		t.Helper()
+		p, err := c.Read(t.Context(), session.Read{SessionID: prefix + tid, Step: -1, IncludePromptSuggestion: enabled})
+		if d, ok := p.(message.Delta); err != nil || !ok || !d.Valid() || d.PromptSuggestion != want || d.Text != "" {
+			t.Fatalf("unexpected hint: %#v, %v", p, err)
+		}
+	}
+	read(true, "")
+	const candidate = "请补一个回归测试"
+	notify(tid, "round", "completed", candidate)
+	read(true, "")
+	s.syncTurn(turn{ID: "round", Status: "completed"})
+	read(false, "")
+	read(true, candidate)
+	notify(foreign, "round", "completed", "wrong thread")
+	notify(tid, "another", "completed", "wrong turn")
+	read(true, candidate)
+	for _, v := range []any{nil, "", "/compact", "\n", "去做吧\n不要问", strings.Repeat("界", 172)} {
+		notify(tid, "round", "completed", v)
+		read(true, "")
+	}
+	notify(tid, "round", "completed", candidate)
+	notify(tid, "round", "failed", "error")
+	read(true, "")
+	notify(tid, "round", "completed", candidate)
+	s.promptUntil = time.Now().Add(-time.Second)
+	read(true, "")
+	notify(tid, "round", "completed", candidate)
+	s.syncTurn(turn{ID: "next", Status: "completed"})
+	notify(tid, "round", "completed", "late")
+	read(true, "")
+	if len(c.states) != 1 || len(c.requests) != 0 {
+		t.Fatal("unexpected subscription or request")
+	}
+}

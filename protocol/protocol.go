@@ -75,6 +75,22 @@ func payload(kind string) Payload {
 		return new(session.Manage)
 	case "session.task":
 		return new(session.Task)
+	case "session.panel.read":
+		return new(session.PanelRead)
+	case "session.panel":
+		return new(session.Panel)
+	case "session.commands.read":
+		return new(session.CommandsRead)
+	case "session.commands":
+		return new(session.Commands)
+	case "session.command":
+		return new(session.RunCommand)
+	case "session.command.result":
+		return new(session.CommandResult)
+	case "session.workspace.read":
+		return new(session.WorkspaceRead)
+	case "session.workspace":
+		return new(session.Workspace)
 	case "session.continue":
 		return new(session.Continue)
 	case "session.stop.preview":
@@ -172,10 +188,18 @@ func (w wire) routed(p Payload) bool {
 		return w.ReplyTo != "" && w.Agent == ""
 	case *session.Task, session.Task:
 		return w.Agent == "cc" && w.ReplyTo == ""
+	case *session.WorkspaceRead:
+		return w.routed(*v)
+	case session.WorkspaceRead:
+		return w.Agent != "" && w.Agent == v.Agent && w.ReplyTo == ""
 	case *session.Manage, session.Manage, *session.FileStream, session.FileStream,
+		*session.PanelRead, session.PanelRead, *session.CommandsRead, session.CommandsRead,
+		*session.RunCommand, session.RunCommand,
 		*AttachmentBegin, AttachmentBegin, *AttachmentChunk, AttachmentChunk, *AttachmentCancel, AttachmentCancel:
 		return w.Agent != "" && w.ReplyTo == ""
-	case *session.FileStreamHead, session.FileStreamHead:
+	case *session.FileStreamHead, session.FileStreamHead, *session.Panel, session.Panel,
+		*session.Commands, session.Commands, *session.CommandResult, session.CommandResult,
+		*session.Workspace, session.Workspace:
 		return w.ReplyTo != "" && w.Agent == ""
 	case *message.Steer:
 		return w.routed(*v)
@@ -188,7 +212,7 @@ func (w wire) routed(p Payload) bool {
 	case *session.Start:
 		return w.routed(*v)
 	case session.Start:
-		return len(v.LocalImages) == 0 && (len(v.Attachments) == 0 || w.ReplyTo == "")
+		return len(v.LocalImages) == 0 && (len(v.Attachments) == 0 && v.Worktree == nil || w.ReplyTo == "")
 	case *SessionRead:
 		return !v.Follow || w.Agent != "" && w.ReplyTo == ""
 	case SessionRead:

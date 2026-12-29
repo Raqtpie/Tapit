@@ -170,7 +170,7 @@ function Mobile({ c }: { c: Client }) {
                     r={active}
                     c={c}
                     jumpTo={(target) => {
-                      c.back()
+                      c.backToList()
                       setFilter(target === 'pending' ? 'pending' : undefined)
                       setTab(target === 'devices' ? 'devices' : 'home')
                       setSettings(target === 'settings')

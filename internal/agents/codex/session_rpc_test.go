@@ -59,6 +59,11 @@ func (f *sessionFixture) row(id string) thread {
 
 func newSessionFixture(t *testing.T) *sessionFixture {
 	t.Helper()
+	return newSessionFixtureWithCatalog(t, false)
+}
+
+func newSessionFixtureWithCatalog(t *testing.T, manual bool) *sessionFixture {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires a private Unix socket fixture")
 	}
@@ -117,7 +122,11 @@ func newSessionFixture(t *testing.T) *sessionFixture {
 			case "initialized":
 				continue
 			case "thread/list":
-				call.reply(object{"data": []thread{f.row(tid), f.row(foreign)}})
+				if !manual {
+					call.reply(object{"data": []thread{f.row(tid), f.row(foreign)}})
+					continue
+				}
+				fallthrough
 			default:
 				select {
 				case f.calls <- call:

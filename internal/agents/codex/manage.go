@@ -68,12 +68,16 @@ func (c *client) Manage(ctx context.Context, q session.Manage) error {
 	if err != nil || row.ID != id {
 		return errUnavailable
 	}
-	p, ok := c.threadIndex(scope).resolve(row)
+	p, ok := c.indexFor(ctx, scope, id).resolve(row)
 	if !ok || p.ID != q.Project || !c.manageable(p, row) {
 		return errUnavailable
 	}
 	if !c.cfg.DiscoverProjects {
-		native, e := c.lookup(ctx, p.Dir)
+		root := p.Dir
+		if p.worktreeRoot != "" {
+			root = p.worktreeRoot
+		}
+		native, e := c.lookup(ctx, root)
 		if e != nil || native.ID != p.Native {
 			return errUnavailable
 		}

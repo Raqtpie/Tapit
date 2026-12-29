@@ -42,7 +42,9 @@ def failure_code(exc):
 def native(method, payload):
     # No request-supplied URL, RPC name, headers, or raw host response crosses IPC.
     if method not in {"CancelCascadeInvocation","ForceStopCascadeTree","ReadProjects","GetCascadeModelConfigData",
+                      "GetSlashCommands","SendUserCascadeMessage",
                       "StartCascade","GetConversationMetadata",
+                      "CreateWorktree", "AddEnvironmentToProject", "GetProjectTrustStatus",
                       "GetPermissionSettings","UpdateConversationAnnotations","DeleteCascadeTrajectory",
                       "GetCascadeTrajectorySteps","HandleCascadeUserInteraction"}:
         raise ValueError()

@@ -14,12 +14,14 @@ func callBudget(op string) time.Duration {
 	case "start":
 		// Up to five 5s host calls, a 12s agentapi send and index polling.
 		return 50 * time.Second
+	case "start.worktree":
+		return 95 * time.Second
 	case "start.preset":
 		// The annotation merge and second metadata read both precede send.
 		return 65 * time.Second
 	case "session.manage":
 		return 22 * time.Second
-	case "send", "decide", "question.answer":
+	case "send", "decide", "question.answer", "session.command":
 		return 22 * time.Second
 	default:
 		return 16 * time.Second
@@ -40,6 +42,7 @@ func (e *LinkError) Error() string {
 }
 
 var failureDescriptions = map[string]string{
+	"worktree_unverified": "worktree or environment could not be verified; check the desktop before trying again",
 	"index_busy":          "desktop index temporarily locked",
 	"index_unavailable":   "desktop index unavailable",
 	"send_timeout":        "agentapi timed out, check the desktop before sending again",

@@ -51,6 +51,7 @@ type observedStep struct {
 }
 
 type turnTelemetry struct {
+	plan           []session.PlanItem
 	usage          usageFields
 	steps          []observedStep
 	sequence       int64
@@ -81,7 +82,7 @@ func (c *client) Steps(ctx context.Context, q protocol.StepsRead) (protocol.Sess
 		c.mu.Unlock()
 		return none, errUnavailable
 	}
-	out := protocol.SessionSteps{SessionID: q.SessionID, TurnID: q.TurnID, Steps: make([]protocol.TurnStep, 0, len(s.telemetry.steps))}
+	out := protocol.SessionSteps{Plan: slices.Clone(s.telemetry.plan), SessionID: q.SessionID, TurnID: q.TurnID, Steps: make([]protocol.TurnStep, 0, len(s.telemetry.steps))}
 	for _, record := range s.telemetry.steps {
 		step := record.TurnStep
 		step.SessionID, step.TurnID = q.SessionID, q.TurnID

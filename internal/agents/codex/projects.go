@@ -24,11 +24,17 @@ type runtimeStatus struct {
 	Type        string
 	ActiveFlags []string
 }
+type threadEnvironment struct {
+	EnvironmentID, Cwd    string
+	RuntimeWorkspaceRoots []string
+}
 type thread struct {
 	ID, Name, Preview, Cwd, ProjectID, ParentThreadID, AttachedToThreadID string
+	ForkedFromID, AgentNickname, AgentRole                                string
+	CanAcceptDirectInput                                                  *bool
 	Model, ReasoningEffort, Originator                                    string
 	Source                                                                json.RawMessage
-	Environments                                                          []struct{ EnvironmentID, Cwd string }
+	Environments                                                          []threadEnvironment
 	CreatedAt                                                             int64
 	Status                                                                runtimeStatus
 	Ephemeral, Archived                                                   bool
@@ -69,11 +75,20 @@ func (t thread) localConversation() bool {
 	default:
 		return false
 	}
+	return t.localEnvironment()
+}
+func (t thread) localEnvironment() bool {
 	// Unloaded threads have null environments. Do not bind a remote or
 	// ambiguous live selection even if its cwd looks like a local path.
 	return len(t.Environments) == 0 || len(t.Environments) == 1 && t.Environments[0].EnvironmentID == "local" && t.Environments[0].Cwd == t.Cwd
 }
 func (p project) matches(t thread) bool {
+	if p.worktreeRoot != "" && len(t.Environments) == 1 && !slices.Equal(t.Environments[0].RuntimeWorkspaceRoots, []string{p.Dir}) {
+		return false
+	}
+	if p.relation != nil {
+		return p.relation.matches(p, t)
+	}
 	if p.inferred() && (t.Originator != "Codex Desktop" || string(t.Source) != `"vscode"`) {
 		return false
 	}
@@ -94,7 +109,7 @@ func (c *client) threads(ctx context.Context, p project, id string) ([]thread, e
 // projects and projectless workspaces. Discovery resolves indexed metadata
 // against the current host catalog before exposing any row.
 func (c *client) walkThreads(ctx context.Context, scope []project, id string, visit func(project, thread) bool) error {
-	index := c.threadIndex(scope)
+	index := c.indexFor(ctx, scope, id)
 	params := object{"limit": 100, "currentAccountOnly": true, "modelProviders": []string{}, "sourceKinds": []string{"vscode", "appServer"}, "archived": false, "sortKey": "updated_at", "useStateDbOnly": true}
 	if !c.cfg.DiscoverProjects {
 		switch len(index.dirs) {
@@ -320,6 +335,18 @@ func (c *client) List(ctx context.Context, q session.List) (session.Snapshot, er
 	return r, err
 }
 func (c *client) validate(ctx context.Context, id string) (project, error) {
+	if p := c.knownRelation(id); p.relation != nil {
+		if p.relation.kind != "side" {
+			return project{}, errUnavailable
+		}
+		if err := c.checkRelation(ctx, p); err != nil {
+			return project{}, err
+		}
+		return p, nil
+	}
+	return c.validateRoot(ctx, id)
+}
+func (c *client) validateRoot(ctx context.Context, id string) (project, error) {
 	if id == "" {
 		return project{}, errUnavailable
 	}

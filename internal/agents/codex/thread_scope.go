@@ -20,6 +20,7 @@ type threadIndex struct {
 	dirs        []string
 	byDir       map[string][]project
 	byID        map[string]project
+	worktrees   map[string]project
 }
 
 func (c *client) threadIndex(scope []project) threadIndex {
@@ -48,6 +49,11 @@ func (c *client) threadIndex(scope []project) threadIndex {
 func (x threadIndex) resolve(t thread) (project, bool) {
 	if !t.localConversation() || !filepath.IsAbs(t.Cwd) || filepath.Clean(t.Cwd) != t.Cwd {
 		return project{}, false
+	}
+	if x.worktrees != nil {
+		if p, pinned := x.worktrees[worktreeKey(t.ID)]; pinned {
+			return p, p.worktreeRoot != "" && p.matches(t)
+		}
 	}
 	for _, p := range x.byDir[t.Cwd] {
 		if p.matches(t) {

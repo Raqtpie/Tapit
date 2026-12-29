@@ -40,6 +40,7 @@ func approvalChoiceEnabled(a agents.Runtime, name, choice string) bool {
 func hostRead(a agents.Runtime, name string, v session.Read) session.Read {
 	q := v
 	q.Follow = false
+	q.IncludePromptSuggestion = v.IncludePromptSuggestion && (name == "cc" || name == "codex") && hasCapability(a, "session.prompt-suggestion")
 	q.IncludeApprovalExpiry = false
 	q.IncludeContinuationState = false
 	q.IncludeHostLifetime = true

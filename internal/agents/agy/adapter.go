@@ -59,6 +59,7 @@ func (*Adapter) Detect() agents.Detection {
 func (a *Adapter) root() string { return filepath.Join(a.Home, "agy") }
 
 type Client struct {
+	WorktreeEnabled                                            bool
 	PersistentRead                                             bool
 	DynamicRead, DynamicWrite                                  bool
 	Version                                                    string
@@ -75,25 +76,32 @@ type Client struct {
 	SessionWriteRoot                                           string
 	EditEnabled                                                bool
 	HookPending                                                bool
+	ReadCommands                                               bool
 	QuestionsEnabled                                           bool
 	ReadModels                                                 bool
 	ReadSteps, ReadContext, ReadChanges                        bool
+	ReadPanel                                                  bool
 	GuideBound                                                 bool
 	ReadPresets, SwitchPresets, PresetOrigin                   bool
 	StartPresets, ArchiveEnabled, DeleteEnabled, RenameEnabled bool
 }
 
 type reply struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
+	Check *worktreeCheck `json:"verify_worktree"`
+	OK    bool           `json:"ok"`
+	Error string         `json:"error"`
 	Data  struct {
 		session.Info
+		ReadWorktree     bool                     `json:"read_worktree"`
+		WorktreeRoot     *worktreeRoot            `json:"worktree_root"`
 		ArtifactVisible  bool                     `json:"artifact_visible"`
 		SteerBound       bool                     `json:"steer_bound"`
 		Steered          bool                     `json:"steered"`
 		Phase            string                   `json:"phase"`
 		NotSubmitted     bool                     `json:"not_submitted"`
 		ReadSteps        bool                     `json:"read_steps"`
+		ReadPanel        bool                     `json:"read_panel"`
+		Panel            *session.Panel           `json:"panel"`
 		ReadContext      bool                     `json:"read_context"`
 		ReadChanges      bool                     `json:"read_changes"`
 		Timeline         *protocol.SessionSteps   `json:"timeline"`
@@ -134,6 +142,9 @@ type reply struct {
 		StopAll          bool                     `json:"stop_all"`
 		Busy             bool                     `json:"busy"`
 		HookPending      bool                     `json:"hook_pending"`
+		ReadCommands     bool                     `json:"read_commands"`
+		CommandList      *session.Commands        `json:"command_list"`
+		CommandResult    *session.CommandResult   `json:"command_result"`
 		Questions        bool                     `json:"questions"`
 		Question         *question.Request        `json:"question"`
 		Approval         *approval.Request        `json:"approval"`
@@ -142,6 +153,10 @@ type reply struct {
 }
 
 func (c *Client) call(ctx context.Context, op string, body any) (reply, error) {
+	return c.exchange(ctx, op, body, nil)
+}
+
+func (c *Client) exchange(ctx context.Context, op string, body any, verify func(worktreeCheck) error) (reply, error) {
 	var v reply
 	dialCtx, cancel := context.WithTimeout(ctx, time.Second)
 	conn, err := localipc.DialContext(dialCtx, c.socket)
@@ -152,16 +167,50 @@ func (c *Client) call(ctx context.Context, op string, body any) (reply, error) {
 	defer conn.Close()
 	quit := context.AfterFunc(ctx, func() { conn.Close() })
 	defer quit()
-	if err := conn.SetDeadline(time.Now().Add(callBudget(op))); err != nil {
+	deadline := time.Now().Add(callBudget(op))
+	if err := conn.SetDeadline(deadline); err != nil {
 		return v, bridgeError(ctx, err)
 	}
 	if err = json.NewEncoder(conn).Encode(map[string]any{"op": op, "body": body}); err != nil {
 		return v, bridgeError(ctx, err)
 	}
 	decoder := json.NewDecoder(io.LimitReader(conn, 256<<10))
-	if err = decoder.Decode(&v); err != nil {
-		// A partial reply cannot establish that a submission never happened.
-		return reply{}, bridgeError(ctx, err)
+	for {
+		if err = decoder.Decode(&v); err != nil {
+			// A partial reply cannot establish that a submission never happened.
+			return reply{}, bridgeError(ctx, err)
+		}
+		if v.Check == nil {
+			break
+		}
+		// This exchange exists only on the private Link connection. No paths
+		// or verification messages are accepted from the paired device.
+		if verify == nil || v.OK || v.Error != "" || ctx.Err() != nil {
+			return reply{}, ErrUnavailable
+		}
+		if err := verify(*v.Check); err != nil {
+			// Closing here races Link's release of the per-project start lock.
+			// Refuse this step explicitly and drain exactly one terminal frame.
+			// A missing or malformed receipt can never override local rejection.
+			var refused reply
+			if time.Until(deadline) > 2*time.Second {
+				deadline = time.Now().Add(2 * time.Second)
+			}
+			if ctx.Err() == nil && conn.SetDeadline(deadline) == nil &&
+				json.NewEncoder(conn).Encode(map[string]bool{"verified": false}) == nil &&
+				decoder.Decode(&refused) == nil && !refused.OK && refused.Check == nil &&
+				refused.Error == "worktree_unverified" && refused.Data.Created == nil {
+				return refused, err
+			}
+			return reply{}, err
+		}
+		if ctx.Err() != nil {
+			return reply{}, ErrUnavailable
+		}
+		if err := json.NewEncoder(conn).Encode(map[string]string{"verified": v.Check.Phase}); err != nil {
+			return reply{}, bridgeError(ctx, err)
+		}
+		v = reply{}
 	}
 	if !v.OK {
 		if op == "send" && v.Data.Busy {
@@ -203,6 +252,7 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 	c.ProjectCount = r.Data.ProjectCount
 	c.DynamicRead, c.DynamicWrite = r.Data.DynamicRead, r.Data.DynamicWrite
 	c.CreateEnabled = r.Data.Create
+	c.WorktreeEnabled = c.CreateEnabled && c.sessionID == "projects" && r.Data.ReadWorktree
 	c.StopEnabled = r.Data.Stop
 	c.StopAllEnabled = c.StopEnabled && r.Data.StopAll
 	c.HookPending = r.Data.HookPending
@@ -222,9 +272,11 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 	if literalSessionDirectory(r.Data.SessionWriteRoot) {
 		c.SessionWriteRoot = r.Data.SessionWriteRoot
 	}
+	c.ReadCommands = r.Data.ReadCommands
 	c.QuestionsEnabled = r.Data.Questions
 	c.GuideBound = r.Data.SteerBound
 	c.ReadSteps = r.Data.ReadSteps
+	c.ReadPanel = r.Data.ReadPanel
 	c.ReadContext = r.Data.ReadContext
 	c.ReadChanges = r.Data.ReadChanges && c.sessionID == "projects"
 	c.ReadModels = r.Data.ReadModels
@@ -241,6 +293,15 @@ func (c *Client) Capabilities() []string {
 	v := []string{"session.list", "session.history", "session.process", "message.model", "message.effort", "session.read", "message.send", "session.continue"}
 	if c.GuideBound {
 		v = append(v, "message.steer")
+	}
+	if c.ReadPanel {
+		v = append(v, "session.panel")
+	}
+	if c.ReadCommands {
+		v = append(v, "session.commands")
+	}
+	if c.WorktreeEnabled && c.CreateEnabled && c.sessionID == "projects" {
+		v = append(v, "session.worktree")
 	}
 	if c.ReadSteps {
 		v = append(v, "session.step")
@@ -442,6 +503,9 @@ func (c *Client) Start(ctx context.Context, v session.Start) (session.Info, erro
 	if !c.CreateEnabled || v.Agent != "agy" || !v.Valid() || strings.TrimSpace(v.Text) == "" ||
 		v.Permission != "" && (!c.StartPresets || !c.SwitchPresets || !desktopPreset(v.Permission)) {
 		return session.Info{}, errors.Join(ErrUnavailable, agents.ErrStartNotDispatched)
+	}
+	if v.Worktree != nil {
+		return c.startWorktree(ctx, v)
 	}
 	op := "start"
 	if v.Permission != "" {

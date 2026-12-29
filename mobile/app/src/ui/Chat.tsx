@@ -1,4 +1,4 @@
-import { type ComponentRef, useRef, useState } from 'react'
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Keyboard, KeyboardAvoidingView, Text, type TextInput, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from 'zustand'
@@ -7,11 +7,12 @@ import type { Client, Entry, Queued, Room } from '../data/client'
 import type { FileTarget } from '../data/replyFiles'
 import type { ChangeScope } from '../data/telemetry'
 import type { BubbleActions } from './ChatBubble'
-import { ChatDock, useSlashItems } from './ChatDock'
+import { AddMenu } from './AddMenu'
+import { ChatDock, useSlashQuery } from './ChatDock'
 import { ChatDrawerHost } from './ChatDrawerHost'
 import { ChatTranscript, useTranscriptScroll } from './ChatTranscript'
 import { Drawer, Float, MessageEditor, type Jump } from './Controls'
-import { Action, AgentIcon, Connection, Divider, Dot, Hint, Icon, Press, Sheet, u, usePalette } from './design'
+import { Action, AgentIcon, Connection, Dot, Hint, Icon, Press, Sheet, u, usePalette } from './design'
 import { ChangesSheet, hasChanges, type OpenChanges } from './Diff'
 import { FileSheet } from './FileSheet'
 import { Models } from './ModelPicker'
@@ -19,6 +20,17 @@ import { PermissionMenu, PlanExitConfirmation } from './Permissions'
 import { useChatDrawers } from './useChatDrawers'
 
 const headButton = { ...u.ic, minWidth: 32, width: 32 }
+
+// Absolute popovers must be positioned against the visible area, inside
+// the keyboard padding, so they move with the input and remain tappable.
+function ChatViewport({ children }: { children: ReactNode }) {
+  const { top } = useSafeAreaInsets()
+  return (
+    <KeyboardAvoidingView style={u.fill} behavior="padding" keyboardVerticalOffset={top}>
+      <View style={u.fill}>{children}</View>
+    </KeyboardAvoidingView>
+  )
+}
 
 export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump) => void }) {
   const t = useCopy()
@@ -29,22 +41,27 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
   const [dock, setDock] = useState(98),
     [edit, setEdit] = useState<Queued | Entry>()
   const transcript = useStore(c.store, (s) => s.transcript)
-  const planExit = c.active === r && transcript?.key === r.key ? transcript.planExit : undefined
+  const [showDetails, setShowDetails] = useState(false)
+  const readOnly = c.readOnly(r)
+  const related = c.relatedItem(r)
+  const planExit = !readOnly && c.active === r && transcript?.key === r.key ? transcript.planExit : undefined
   const sheet = planExit ? 'perm' : openSheet
-  const setDraft = useStore(c.store, s => s.actions.setDraft)
-  const hasAddDraft = useStore(c.store, (s) => sheet === 'add' && !!s.draft.text)
-  const slashItems = useSlashItems(c, r, !sheet && !edit)
-  const slashOpen = slashItems.length > 0
+  const slashQuery = useSlashQuery(c, r, !sheet && !edit)
+  const slashOpen = slashQuery.length > 0
   const [file, setFile] = useState<FileTarget>()
   const [diff, setDiff] = useState<{path?: string; scope?: ChangeScope}>()
   const drawer = useChatDrawers(width, !!sheet || !!edit || !!diff || slashOpen)
+  useEffect(() => drawer.subscribe(() => {
+    if (!drawer.snapshot()) setShowDetails(false)
+  }), [drawer.subscribe, drawer.snapshot])
   const openChanges: OpenChanges = (path, scope) => {
     Keyboard.dismiss()
     drawer.dismiss()
     setDiff({path, scope})
   }
   const close = () => setSheet(null)
-  const pop = (s: typeof sheet) => {
+  const pop = (s: typeof sheet, details = true) => {
+    if (s === 'info') setShowDetails(details)
     drawer.hold.cancel()
     Keyboard.dismiss()
     if (s === 'tree' || s === 'info') {
@@ -55,19 +72,21 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
     drawer.dismiss()
     setSheet(s)
   }
+  const cancelDrawer = drawer.cancel
+  const openFile = useCallback((file: FileTarget) => {
+    if (c.active !== r) return
+    cancelDrawer()
+    Keyboard.dismiss()
+    setFile(file)
+  }, [c, r, cancelDrawer])
   const actions: BubbleActions = {
-    openFile: (file) => {
-      if (c.active !== r) return
-      drawer.cancel()
-      Keyboard.dismiss()
-      setFile(file)
-    },
+    openFile,
     hold: drawer.hold,
     exclude: drawer.exclude,
     openEditor: (entry) => {
       if (
         c.active !== r ||
-        entry.role !== 'user' ||
+        readOnly || entry.role !== 'user' ||
         !(r.history.includes(entry) || (entry.step === -1 && entry.text === r.outgoing))
       )
         return
@@ -81,10 +100,10 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
     project = c.project(r),
     name = c.projectName(r)
   const ccNew = !c.firstTurnOptions(r)
-  const canPick = !ccNew && c.capability(r, 'message.model') && c.availableModels(r).length > 0 && !r.action
+  const canPick = !readOnly && !ccNew && c.capability(r, 'message.model') && c.availableModels(r).length > 0 && !r.action
   const running = r.phase === 'running'
   const fullStop = c.canStopRelated(r)
-  const stop = c.capability(r, 'session.stop') && running && !r.uncertain
+  const stop = !readOnly && c.capability(r, 'session.stop') && running && !r.uncertain
   const requestStop = () => {
     if (fullStop) pop('stop')
     else void c.stop(r)
@@ -93,13 +112,16 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
   const position = useTranscriptScroll(c, r, drawer, pill)
   return (
     <ChatDrawerHost drawer={drawer} renderDrawer={(props) => (
-      <Drawer {...props} c={c} r={r} jump={jumpTo} openChanges={openChanges} stop={() => pop('stop')} />
+      <Drawer
+        {...props}
+        c={c} r={r} jump={jumpTo}
+        showDetails={showDetails}
+        openFile={(file) => { drawer.dismiss(); actions.openFile(file) }}
+        openChanges={openChanges}
+        stop={() => pop('stop')}
+      />
     )}>
-      <KeyboardAvoidingView
-        style={u.fill}
-        behavior="padding"
-        keyboardVerticalOffset={useSafeAreaInsets().top}
-      >
+      <ChatViewport>
         <View style={{ ...u.header, borderBottomColor: p.sep, paddingHorizontal: 10, minHeight: 50 }}>
           <Press compact hitSlop={8} label={t('common.back')} onPress={() => c.back()} style={headButton}>
             <Icon icon="chevR" rotate={180} color={p.sub} />
@@ -148,7 +170,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
               )}
             </View>
           </Press>
-          {g && project && c.canCreate(g, project) ? (
+          {!readOnly && g && project && c.canCreate(g, project) ? (
             <Press
               compact
               hitSlop={8}
@@ -162,7 +184,8 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
           ) : (
             <View style={{ width: 32 }} />
           )}
-          <Press compact hitSlop={8} onPress={() => pop('info')} label={t('common.more')} style={headButton}>
+          <Press compact hitSlop={8} onPress={() => pop('info', false)}
+            label={r.id && c.capability(r, 'session.panel') ? t('panel.title') : t('common.more')} style={headButton}>
             <Icon icon="more" color={p.sub} size={17} />
           </Press>
         </View>
@@ -181,86 +204,50 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
           stop={stop}
           requestStop={requestStop}
         />
-        <ChatDock
-          c={c}
-          r={r}
-          input={input}
-          slashItems={slashItems}
-          dock={dock}
-          setDock={setDock}
-          exclude={drawer.exclude}
-          pop={pop}
-          setEdit={setEdit}
-          requestStop={requestStop}
-          stop={stop}
-          follow={position.scroll.follow}
-          model={{ canPick, ccNew, canCreate: project?.can_create }}
-        />
-        {!!edit && !planExit && <MessageEditor item={edit} c={c} r={r} close={() => setEdit(undefined)} />}
+        {!readOnly && r.agent === 'cc' && related?.status === 'attached' && (
+          <Text style={[u.note, { paddingHorizontal: 18, paddingBottom: 4, color: p.sub }]}>
+            {t('panel.relayHint')}
+          </Text>
+        )}
+        {readOnly ? (
+          <Text style={[u.note, { textAlign: 'center', padding: 16, color: p.muted }]}>{t('panel.readOnly')}</Text>
+        ) : (
+          <ChatDock
+            c={c}
+            r={r}
+            input={input}
+            slashQuery={slashQuery}
+            openChanges={() => openChanges()}
+            dock={dock}
+            setDock={setDock}
+            exclude={drawer.exclude}
+            pop={pop}
+            setEdit={setEdit}
+            requestStop={requestStop}
+            stop={stop}
+            follow={position.scroll.follow}
+            model={{ canPick, ccNew, canCreate: project?.can_create }}
+          />
+        )}
+        {!readOnly && !!edit && !planExit && <MessageEditor item={edit} c={c} r={r} close={() => setEdit(undefined)} />}
         {file && <FileSheet key={file.uri} target={file} room={r} client={c} close={()=>setFile(undefined)} />}
         {sheet === 'model' && canPick && (
           <Float bottom={dock} close={close}>
             <Models c={c} r={r} close={close} />
           </Float>
         )}
-        {sheet === 'perm' && (
+        {!readOnly && sheet === 'perm' && (
           <Float bottom={dock} close={close} dialog={!!planExit}>
             {planExit ? <PlanExitConfirmation c={c} r={r} prompt={planExit} /> :
               <PermissionMenu c={c} r={r} close={close} />}
           </Float>
         )}
-        {sheet === 'add' && (
+        {!readOnly && sheet === 'add' && (
           <Float bottom={dock} close={close}>
-            <View style={u.line}>
-              {(
-                [
-                  ['camera', t('chat.add.camera')],
-                  ['image', t('chat.add.photo')],
-                  ['file', t('chat.add.file')],
-                ] as const
-              ).map(([icon, label]) => (
-                <Press
-                  key={icon}
-                  compact
-                  label={label}
-                  disabled={!c.uploads.supported(r) || !c.canEdit(r) || !!r.picking}
-                  onPress={() => {
-                    close()
-                    void c.uploads.pick(r, icon)
-                  }}
-                  style={{
-                    ...u.fill,
-                    ...u.center,
-                    backgroundColor: p.code,
-                    paddingVertical: 14,
-                    borderRadius: 15,
-                    gap: 6,
-                    opacity: c.uploads.supported(r) && c.canEdit(r) && !r.picking ? 1 : 0.55,
-                  }}
-                >
-                  <Icon icon={icon} size={19} color={p.sub} />
-                  <Text style={{ fontSize: 12.5, fontWeight: '500', color: p.sub }}>{label}</Text>
-                </Press>
-              ))}
-            </View>
-            {!c.uploads.supported(r) && <Text style={[u.small, { color: p.muted, textAlign: 'center' }]}>{t('chat.add.textOnly')}</Text>}
-            <Divider />
-            <Press
-              compact
-              style={{ ...u.line, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10 }}
-              onPress={() => {
-                setDraft(r, '/')
-                close()
-              }}
-              disabled={hasAddDraft}
-            >
-              <Icon icon="slash" size={16} color={p.sub} />
-              <Text style={{ fontSize: 13.5, flex: 1, color: p.text }}>{t('chat.add.slashCommands')}</Text>
-              <Icon icon="chevR" size={13} color={p.muted} />
-            </Press>
+            <AddMenu key={r.key} c={c} r={r} close={close} focus={() => input.current?.focus()} />
           </Float>
         )}
-        {sheet === 'stop' && (
+        {!readOnly && sheet === 'stop' && (
           <Sheet title={t('chat.stop.title')} close={close}>
             <Text style={[u.note, { color: p.sub }]}>
               {c.current?.name} · {name} · {r.title}
@@ -292,7 +279,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
             )}
           </Sheet>
         )}
-      </KeyboardAvoidingView>
+      </ChatViewport>
       {diff && <ChangesSheet c={c} r={r} path={diff.path} scope={diff.scope} close={() => setDiff(undefined)} />}
     </ChatDrawerHost>
   )

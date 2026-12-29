@@ -94,7 +94,7 @@ tapit plugins list
 也可从已安装的版本调用 `tapit upgrade --from /路径/新版/tapit --sha256 可信的二进制SHA256`。这里传可执行文件本身的 64 位十六进制摘要，不能传压缩包摘要。升级仅使用本地文件。直接在已安装的程序上执行不带参数的 `tapit upgrade` 只会按该版本同步本机组件，不会查询网络或自动下载。
 
 - 升级会核对安装归属、文件摘要和版本，拒绝覆盖不明文件及降级。替换 CLI 和需要同步的托管副本，重启原本已加载的 Daemon。设备会短暂断线，重新同步前请勿重发操作。前台自行运行的服务需要手动重开。
-- macOS 上的 Codex 托管程序更新后，Tapit 会等共享 App Server 空闲，正常退出已连接的桌面，依次重启 Worker 和 App Server，再打开原先运行的桌面并确认连接。会话仍在运行、等待审批、排队或有后台终端时会继续等。不需要注销或重启 Mac。外部套接字模式不操作外部服务。
+- macOS 上的 Codex 更新只安装新版 Worker 文件。当前桌面和 App Server 会继续运行，空闲后也不会自动重启。可等下次登录加载新版，或按下文的步骤手动切换。外部 App Server 由用户自行管理。
 - 新服务健康或版本检查失败时尝试恢复旧文件和原服务。回退只覆盖此次程序文件替换，不回滚 SQLite 迁移或 Agent 执行的工具操作。突然断电、强杀、磁盘故障不能保证整个过程原子完成。若报告残余锁或备份，先确认没有另一个安装进程，并保留备份作排查。
 
 ## Claude Desktop 新建诊断
@@ -225,16 +225,23 @@ tapit plugins upgrade cc
 tapit plugins upgrade codex
 ```
 
-也可以用 `tapit plugins upgrade --all` 逐个处理已接入组件。插件来自当前 CLI 内置包，无需重新选择项目或重建手机授权。普通 CLI 升级包含 Codex 托管程序。`tapit upgrade --skip-codex-worker` 跳过该组件。如果设备 Daemon 正在为其他 Agent 服务，可用 `tapit upgrade --skip-daemon` 更新 CLI 和 Codex，保留设备 Daemon 的文件和运行进程。只更新 Codex 时，可在当前任务尚未结束时运行 `tapit plugins upgrade codex`，然后关闭终端。这条命令不重启设备 Daemon，也不依赖 CC 和 AGY 是否空闲。`tapit plugins list --json` 分别显示磁盘版本 `installed`、运行版本 `running` 和交接结果 `handoff`。`tapit status` 中的 `Codex handoff` 为 `completed` 表示已验证新服务，并在原先开着桌面时验证了重连。AGY 和 CC 按需另行升级，以免在不合适的时机重载宿主扩展。
+也可以用 `tapit plugins upgrade --all` 逐个处理已接入组件。插件来自当前 CLI 内置包，无需重新选择项目或重建手机授权。普通 CLI 升级包含 Codex 托管程序。`tapit upgrade --skip-codex-worker` 跳过该组件。如果设备 Daemon 正在为其他 Agent 服务，可用 `tapit upgrade --skip-daemon` 更新 CLI 和 Codex，保留设备 Daemon 的文件和运行进程。只运行 `tapit plugins upgrade codex` 不影响 CC、AGY 或设备 Daemon。
+
+### 手动启用新版 Codex Worker
+
+`tapit plugins list --json` 分别显示磁盘版本 `installed` 和运行版本 `running`。同一版本号也可能有不同构建。看到 `restart-required` 时，可以继续使用当前会话，等方便时再切换。
+
+1. 结束 Codex 的任务、审批、排队消息和后台终端，保存草稿并用 ⌘Q 退出 Codex Desktop。只关窗口或重新点开应用无法切换独立运行的 Worker。
+2. 在 Mac 的终端中运行 `tapit plugins restart codex`。请使用刚才升级的同一个 CLI。若桌面仍在运行或无法确认空闲，命令直接返回，稍后需要自己重试。
+3. 命令确认 Worker 和 App Server 就绪后，自行从 Dock 打开桌面。可用 `tapit plugins list` 和 `tapit status` 查看状态。无需重启 Mac。
 
 | 显示 | 处理方式 |
 |---|---|
 | `update-available` | 查看已安装版本和内置版本。只有受管组件支持升级 |
 | `reload-required` | AGY 插件文件已更新，宿主还没有报告相同版本。任务空闲后重新加载插件，必要时重开 AGY |
-| `restart-pending` | Codex 副本已就绪。等会话、审批、消息队列、后台终端和桌面交互空闲。若 `tapit status` 显示 `private`，先正常退出使用独立服务的桌面 |
-| `restarting` | 正在交接，桌面可能短暂关闭。等恢复后再发消息 |
-| `restart-failed` | 未确认后台切换成功。检查 `tapit status`，服务恢复 `ready` 后可重试 `tapit plugins upgrade codex` |
-| `reconnect-required` | 未确认桌面重新连接。等服务 `ready` 后，正常退出并从原图标打开桌面 |
+| `restart-required` | 已安装新构建，等待用户手动启用。没有后台倒计时 |
+| `restarting` | 正在按用户的命令重启 Worker 和 App Server，完成后再打开桌面 |
+| `restart-failed` | 未确认后台切换成功。请查看 `tapit status`，确认服务状态后再重试 |
 | `next-login` | 未检测到正在运行的托管 Worker。下次启动该服务时使用已安装的副本 |
 | `current` | 已安装包与内置版本一致。CC 没有运行版本回报，正在运行的桌面会话需执行一次 `/reload-plugins` 或重新启动 |
 | `external` | 外部 App Server 由使用者自行管理 |

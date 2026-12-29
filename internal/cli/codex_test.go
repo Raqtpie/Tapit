@@ -46,3 +46,23 @@ func TestConnectRejectsBadEnvBeforeInitialization(t *testing.T) {
 		}
 	}
 }
+
+func TestManualCodexRestartEntryPoint(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TAPIT_HOME", home)
+	if help := success(t, "plugins", "restart", "--help"); !strings.Contains(help, "quit Desktop") {
+		t.Fatal(help)
+	}
+	for _, args := range [][]string{{"__codex-handoff"}, {"plugins", "restart"}, {"plugins", "restart", "cc"}, {"plugins", "restart", "--all"}} {
+		if _, err := run(t, args...); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	cfg := `{"Generation":"fixture","Socket":"/tmp/external.sock","DiscoverProjects":true}`
+	if e := os.WriteFile(filepath.Join(home, "codex.json"), []byte(cfg), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := run(t, "plugins", "restart", "codex"); e == nil || !strings.Contains(e.Error(), "external") {
+		t.Fatal(e)
+	}
+}

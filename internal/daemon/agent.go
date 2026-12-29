@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -38,7 +39,22 @@ func openFileStream(ctx context.Context, f hostRequest, adapters agents.Registry
 	return f.files.openStream(ctx, f.Agent, owner, q)
 }
 
-func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostRequest, adapters agents.Registry) protocol.Payload {
+// A row count alone does not bound the escaped JSON. Preserve a valid
+// prefix and mark partial results instead of closing the control channel.
+func fitCatalog[T any](items []T, incomplete *bool) []T {
+	remaining := protocol.MaxBytes - (16 << 10)
+	for i := range items {
+		data, err := json.Marshal(items[i])
+		remaining -= len(data) + 1
+		if err != nil || remaining < 0 {
+			*incomplete = true
+			return items[:i:i]
+		}
+	}
+	return items
+}
+
+func (r *deviceRouter) deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostRequest) protocol.Payload {
 	denied := session.Result{Code: "not_available"}
 	if ctx.Err() != nil || f.Body == nil || !f.Body.Valid() {
 		return denied
@@ -47,7 +63,7 @@ func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostReque
 	if name == "" {
 		return denied
 	}
-	adapter, err := adapters.Find(name)
+	adapter, err := r.adapters.Find(name)
 	if err != nil {
 		return denied
 	}
@@ -108,6 +124,40 @@ func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostReque
 	case *protocol.ChangesRead:
 		if reader, ok := a.(agents.ChangesReader); ok && hasCapability(a, "session.changes") {
 			if res, err := reader.Changes(ctx, *v); err == nil && v.Matches(res) && res.Valid() {
+				return res
+			}
+		}
+	case *session.PanelRead:
+		caps := liveCapabilities(a)
+		if reader, ok := a.(agents.PanelReader); ok && slices.Contains(caps, "session.panel") {
+			if res, err := reader.Panel(ctx, *v); err == nil && res.SessionID == v.SessionID && res.Project == v.Project && res.Valid() {
+				res.Items = fitCatalog(res.Items, &res.Incomplete)
+				return protocol.ProjectPanel(res, slices.Contains(caps, "session.history"), slices.Contains(caps, "message.send"))
+			}
+		}
+	case *session.CommandsRead:
+		if handler, ok := a.(agents.CommandHandler); ok && hasCapability(a, "session.commands") {
+			if res, err := handler.Commands(ctx, *v); err == nil && res.SessionID == v.SessionID && res.Project == v.Project && res.Valid() {
+				res.Items = fitCatalog(res.Items, &res.Incomplete)
+				return res
+			}
+		}
+	case *session.RunCommand:
+		handler, ok := a.(agents.CommandHandler)
+		if !ok || !hasCapability(a, "session.commands") {
+			return denied
+		}
+		if !claim() {
+			return duplicate
+		}
+		res, err := handler.RunCommand(ctx, *v)
+		if err == nil && res.SessionID == v.SessionID && res.Project == v.Project && res.ID == v.ID && res.Valid() {
+			return res
+		}
+		return failedReceipt(v)
+	case *session.WorkspaceRead:
+		if reader, ok := workspaceReader(a, liveCapabilities(a)); ok && v.Agent == name {
+			if res, err := reader.Workspace(ctx, *v); err == nil && res.Agent == name && res.Project == v.Project && res.Valid() {
 				return res
 			}
 		}
@@ -231,6 +281,11 @@ func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostReque
 	case *session.Start:
 		if v.Agent != name || len(v.LocalImages) != 0 {
 			return denied
+		}
+		if v.Worktree != nil {
+			if _, ok := workspaceReader(a, liveCapabilities(a)); !ok {
+				return session.Result{Code: "start_not_dispatched"}
+			}
 		}
 		if v.Permission != "" && !hasCapability(a, "permission.start") {
 			return session.Result{Code: "start_not_dispatched"}
@@ -368,9 +423,20 @@ func deviceReply(ctx context.Context, db repo.Store, link repo.Link, f hostReque
 	return denied
 }
 
+func liveCapabilities(a agents.Runtime) []string {
+	if host, ok := a.(agents.CapabilityProvider); ok {
+		return host.Capabilities()
+	}
+	return nil
+}
+
 func hasCapability(a agents.Runtime, name string) bool {
-	host, ok := a.(agents.CapabilityProvider)
-	return ok && slices.Contains(host.Capabilities(), name)
+	return slices.Contains(liveCapabilities(a), name)
+}
+
+func workspaceReader(a agents.Runtime, caps []string) (agents.WorkspaceReader, bool) {
+	reader, ok := a.(agents.WorkspaceReader)
+	return reader, ok && slices.Contains(caps, "session.worktree") && slices.Contains(caps, "session.start")
 }
 
 // Plan exit is negotiated per call. Only the paired link can supply the
@@ -441,6 +507,7 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 			defer client.Close()
 			if c, ok := client.(agents.CapabilityProvider); ok {
 				caps := slices.Clone(c.Capabilities())
+				_, worktrees := workspaceReader(client, caps)
 				// A capability label alone cannot make an optional adapter
 				// operation callable, even on a previously connected host.
 				caps = slices.DeleteFunc(caps, func(cap string) bool {
@@ -455,6 +522,12 @@ func snapshot(ctx context.Context, adapters agents.Registry) device.Snapshot {
 						_, implemented = client.(agents.ContextReader)
 					case "session.changes":
 						_, implemented = client.(agents.ChangesReader)
+					case "session.panel":
+						_, implemented = client.(agents.PanelReader)
+					case "session.commands":
+						_, implemented = client.(agents.CommandHandler)
+					case "session.worktree":
+						implemented = worktrees
 					case "message.steer":
 						_, implemented = client.(agents.TurnSteerer)
 					case "session.task":

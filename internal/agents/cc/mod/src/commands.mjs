@@ -11,6 +11,8 @@ import { manageDesktop } from './management.mjs'
 import { spawn } from './creation.mjs'
 import { answerQuestion } from './questions.mjs'
 import { stopTree } from './tasks.mjs'
+import { readPanel } from './panel.mjs'
+import { composerCommand } from './composer.mjs'
 
 function currentSteer(cmd,t) {
   return !cfg.launch&&!!t&&t===turnState.active&&t.state==='running'&&t.tid===cmd.tid&&
@@ -60,6 +62,7 @@ async function execute($,cmd) {
     return {}
   }
   const row=await identify($)
+  if(cmd.op==='panel')return {panel:await readPanel($,row)}
   if(cmd.op==='fileAccess'){
     if(typeof cmd.text!=='string'||!cmd.text)throw Error('Missing file')
     const check=await $.tool.check({tool:'Read',input:{file_path:cmd.text}})
@@ -73,6 +76,7 @@ async function execute($,cmd) {
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
   if(turnState.active||turnState.pending||row.isRunning)throw Error('Busy')
+  if(cmd.op==='commands'||cmd.op==='runCommand')return composerCommand($,cmd,row)
   if(cmd.op==='task'&&!cfg.launch)return dispatchProposal($,cmd,row,await transcript($))
   if(cmd.op==='manage'&&!cfg.launch)return manageDesktop($,cmd)
   if(cmd.op==='create'&&!cfg.launch)return spawn($,cmd)

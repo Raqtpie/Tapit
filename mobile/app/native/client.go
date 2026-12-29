@@ -303,10 +303,11 @@ func (l *link) exchange(frame protocol.Frame) (protocol.Frame, error) {
 				return empty, errNotNegotiated
 			}
 		case *session.Start:
-			if len(v.Attachments) > 0 {
+			if v.Worktree != nil || len(v.Attachments) > 0 {
 				return empty, errNotNegotiated
 			}
-		case *session.Task, *session.FileRead, *session.FileStream, *protocol.StepsRead, *protocol.ContextRead, *protocol.ChangesRead, *message.Steer:
+		case *session.Task, *session.FileRead, *session.FileStream, *protocol.StepsRead, *protocol.ContextRead, *protocol.ChangesRead, *message.Steer,
+			*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
 			if frame.Agent != "" {
 				return empty, errNotNegotiated
 			}

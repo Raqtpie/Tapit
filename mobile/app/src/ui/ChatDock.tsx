@@ -6,30 +6,44 @@ import type { Client, Queued, Room } from '../data/client'
 import { AttachmentStrip } from './Attachments'
 import { DraftInput, SendControl } from './ChatComposer'
 import { Queue } from './Controls'
-import { Dot, Icon, Press, dockShadow, popShadow, u, usePalette } from './design'
+import { Dot, Icon, Press, dockShadow, u, usePalette } from './design'
 import { modelInfo } from './modelPresentation'
 import { PermissionButton } from './Permissions'
+import { CommandMenu } from './CommandMenu'
 
-const slashCommands = [
-  ['/model', 'slash.model', 'model'],
-  ['/effort', 'slash.effort', 'model'],
-  ['/sessions', 'slash.sessions', 'tree'],
-  ['/details', 'slash.details', 'info'],
-] as const
-
-export function useSlashItems(c: Client, r: Room, enabled: boolean) {
-  const query = useStore(c.store, (s) =>
-    enabled && !r.question && s.draft.slash &&
-    slashCommands.some(([cmd]) => cmd.startsWith(s.draft.slash)) ? s.draft.slash : '',
+export function useSlashQuery(c: Client, r: Room, enabled: boolean) {
+  return useStore(c.store, (s) =>
+    enabled && s.draft.slash && c.canEdit(r) && !r.question && !r.pending && !c.desktopApprovalPending(r)
+      ? s.draft.slash : '',
   )
-  return query ? slashCommands.filter(([cmd]) => cmd.startsWith(query)) : []
+}
+
+// A pending question or approval owns the screen. Keep its controls visible
+// and allow a pasted path to be saved later without opening command actions.
+function PendingCommand({ c, r }: { c: Client; r: Room }) {
+  const t = useCopy(), p = usePalette()
+  const draft = useStore(c.store, s => s.draft.slash ? s.draft : undefined)
+  if (!draft || !c.canEdit(r)) return null
+  const { version, turn, pending, question, desktopApprovalTurn } = r
+  return (
+    <Press compact label={t('slash.keep')} style={{ ...u.line, minHeight: 32, paddingHorizontal: 4 }}
+      onPress={() => {
+        if (r.turn === turn && r.pending === pending && r.question === question &&
+            r.desktopApprovalTurn === desktopApprovalTurn)
+          c.store.getState().actions.keepCommandText(r, draft, version)
+      }}>
+      <Text style={[u.small, u.fill, { color: p.sub }]}>{t('slash.pending')}</Text>
+      <Text style={[u.note, { color: p.info }]}>{t('slash.keep')}</Text>
+    </Press>
+  )
 }
 
 type Props = {
   c: Client
   r: Room
   input: Ref<ComponentRef<typeof TextInput>>
-  slashItems: ReturnType<typeof useSlashItems>
+  slashQuery: string
+  openChanges: () => void
   dock: number
   setDock: (height: number) => void
   exclude: () => void
@@ -42,60 +56,27 @@ type Props = {
 }
 
 export function ChatDock({
-  c, r, input, slashItems, dock, setDock, exclude, pop, setEdit, requestStop, stop, follow, model,
+  c, r, input, slashQuery, openChanges, dock, setDock, exclude, pop, setEdit, requestStop, stop, follow, model,
 }: Props) {
   const t = useCopy()
   const p = usePalette()
   const { canPick, ccNew, canCreate } = model
-  const { setDraft, pauseForEdit } = useStore(c.store, (s) => s.actions)
+  const { pauseForEdit } = useStore(c.store, (s) => s.actions)
+  const isolated = c.worktree.snapshot(r)?.enabled
   const activeModelMeta = modelInfo(c, r, p.dark)
   const activeModel = activeModelMeta.label
   return (
     <>
-      {slashItems.length > 0 && (
-        <View
-          style={[
-            popShadow(p),
-            {
-              position: 'absolute',
-              left: 14,
-              right: 14,
-              bottom: dock + 24,
-              zIndex: 30,
-              padding: 6,
-              borderRadius: 20,
-              backgroundColor: p.surface,
-              borderWidth: 1,
-              borderColor: p.border,
-              gap: 2,
-            },
-          ]}
-        >
-          {slashItems.map(([key, text, target]) => (
-            <Press
-              compact
-              label={key}
-              key={key}
-              style={{
-                ...u.line,
-                paddingHorizontal: 10,
-                paddingVertical: 9,
-                borderRadius: 12,
-              }}
-              disabled={target === 'model' && !canPick}
-              onPress={() => {
-                setDraft(r, '')
-                pop(target)
-              }}
-            >
-              <Text style={[u.mono, u.fill, { fontSize: 13.5, fontWeight: '600', color: p.text }]}>
-                {key}
-              </Text>
-              <Text style={{ fontSize: 12.5, color: p.muted }}>{t(text)}</Text>
-            </Press>
-          ))}
-        </View>
-      )}
+      <CommandMenu
+        key={r.key}
+        c={c}
+        r={r}
+        query={slashQuery}
+        dock={dock}
+        pop={pop}
+        openChanges={openChanges}
+        focus={() => { if (input && typeof input !== 'function') input.current?.focus() }}
+      />
       <View
         onTouchStart={exclude}
         onLayout={(e) => setDock(e.nativeEvent.layout.height)}
@@ -124,16 +105,18 @@ export function ChatDock({
           }}
         />
         <AttachmentStrip c={c} r={r} />
+        {(r.pending || r.question || c.desktopApprovalPending(r)) && <PendingCommand c={c} r={r} />}
         <DraftInput c={c} r={r} input={input} />
         <View style={{ ...u.line, gap: 2, height: 32 }}>
           <Press
             compact
             hitSlop={7}
             label={t('chat.composer.add')}
+            selected={isolated}
             onPress={() => pop('add')}
-            style={{ ...u.center, width: 30, height: 30, borderRadius: 15 }}
+            style={{ ...u.center, width: 30, height: 30, borderRadius: 15, backgroundColor: isolated ? p.infoBg : undefined }}
           >
-            <Icon icon="plus" color={p.sub} size={17} />
+            <Icon icon="plus" color={isolated ? p.info : p.sub} size={17} />
           </Press>
           <Press
             compact

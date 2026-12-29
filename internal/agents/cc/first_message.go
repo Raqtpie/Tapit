@@ -47,10 +47,25 @@ func (b *bridge) firstMessage(op string, v event) any {
 		if !j.confirming || v.ID != a.child.ID || !b.accepts(a.child) || a.sid != "" && a.sid != v.SID {
 			return nil
 		}
+		if j.Worktree != nil && op != "/first/cancel" {
+			if !b.boundStartCheckout(j, v) {
+				return nil
+			}
+			if op == "/first/release" || op == "/first/step" {
+				if !b.verifyStartCheckout(parent, j, j.start.checkout.desktopLocation) ||
+					!b.boundStartCheckout(j, v) || j.first != a || a.sid != v.SID || !j.confirming ||
+					!b.accepts(a.child) || b.created[v.ID] != "" || !b.hintAllowed(v.ID, v.Project) {
+					return nil
+				}
+			}
+		}
 		if op == "/first/claim" && a.sid == "" {
 			a.sid = v.SID
 			b.starts.Claimed++
 			pick := map[string]string{"model": j.Model, "effort": j.Effort}
+			if j.Worktree != nil {
+				pick["worktree"] = "true"
+			}
 			// A new engine may not have polled for its own catalog yet.
 			// Only the already claimed, exact parent offer can use this
 			// metadata. No other model, level or message is transferred.
@@ -84,7 +99,7 @@ func (b *bridge) firstMessage(op string, v event) any {
 			return struct{}{}
 		}
 		state := v.ModelState
-		if state == nil || j.Model != "" && state.Model != j.Model || j.Model == "" && (j.Mode == "" || !safeModelID(state.Model)) {
+		if state == nil || j.Model != "" && state.Model != j.Model || j.Model == "" && (j.Mode == "" && j.Worktree == nil || !safeModelID(state.Model)) {
 			return nil
 		}
 		// Keep Desktop's level separate from an explicit first-turn override.
@@ -124,6 +139,11 @@ func (b *bridge) firstMessage(op string, v event) any {
 				j.Mode != "" && *v.Mode.Version != a.modeVersion ||
 				target.current.State != "running" || target.current.TID == "" || target.current.TID != v.TID {
 				return nil
+			}
+			if j.Worktree != nil {
+				co := b.discovered.checkouts[v.ID]
+				co.pinned = true
+				b.discovered.checkouts[v.ID] = co
 			}
 			child := a.child
 			child.Effort = j.Effort

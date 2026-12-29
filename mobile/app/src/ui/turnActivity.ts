@@ -1,4 +1,4 @@
-import type { Entry, Phase, Room } from '../data/session.ts'
+import type { Entry, Phase } from '../data/session.ts'
 import type { TurnStep } from '../data/telemetry.ts'
 import type { FileRef } from '../data/replyFiles.ts'
 
@@ -39,13 +39,12 @@ export function projectActivity(rows: Entry[], phase: Phase, live: boolean) {
 // Tool snapshots can arrive while the history tail is still empty. Use the
 // live turn until its first note or image arrives, keeping the same toggle.
 export function timelineIdentity(
-  activity: { r: Pick<Room, 'key' | 'turn'>; current: boolean; entries?: readonly Entry[] } | undefined,
+  { roomKey, currentTurn, entries }: { roomKey?: string; currentTurn?: string; entries?: readonly Entry[] },
   reply?: Entry,
   firstStep?: TurnStep,
 ) {
-  const turn = activity?.entries?.[0]?.process?.turn ?? reply?.process?.turn ??
-    (activity?.current ? activity.r.turn : reply?.step ?? firstStep?.turn_id)
-  return JSON.stringify([activity?.r.key, turn])
+  const turn = entries?.[0]?.process?.turn ?? reply?.process?.turn ?? currentTurn ?? reply?.step ?? firstStep?.turn_id
+  return JSON.stringify([roomKey, turn])
 }
 
 export type ViewFile = { original: FileRef; preview?: FileRef }

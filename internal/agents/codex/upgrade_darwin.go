@@ -3,32 +3,26 @@
 package codex
 
 import (
-	"context"
-	"errors"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"tapit/internal/lifecycle"
-	"tapit/internal/platform/launchagent"
 	"tapit/internal/release"
 )
 
 // One login session, one registration, one pair of processes, one build.
 // No launch environment, conversation IDs, or RPC payloads in this receipt.
 type upgrade struct {
-	ID, Generation, Version, Build string
-	Boot                           int64
-	OldWorker, OldServer           int
-	Worker, Server                 int
-	Phase                          string
-	DesktopRestored                bool
-	Updated                        time.Time
+	Generation, Version, Build string
+	Boot                       int64
+	OldWorker, OldServer       int
+	Worker, Server             int
+	Phase                      string
+	Operator                   int `json:",omitempty"`
+	Updated                    time.Time
 }
 
-func (u upgrade) label() string { return label + ".upgrade." + u.ID }
 func (u upgrade) original(r progress) bool {
 	return u.Boot > 0 && u.Generation != "" && u.Generation == r.Generation && u.Boot == r.Boot &&
 		u.OldWorker > 1 && u.OldServer > 1 && u.OldWorker == r.Job && u.OldServer == r.Service
@@ -58,9 +52,9 @@ func (u *upgrade) save(d dock, phase string) error {
 	return atomicRecord(d.file("upgrade.json"), u)
 }
 
-// Called with the profile maintenance lock. The launchd job uses the installed
-// copy, never a temporary --from path or a subprocess of the active turn.
-func ScheduleHandoff(home, build string, changed bool) (string, error) {
+// StageWorker records that the on-disk copy changed. No job, timer, or
+// desktop action is registered. The caller holds the profile lock.
+func StageWorker(home, build string, changed bool) (string, error) {
 	d, err := newDock(home)
 	if err != nil || !d.owns() || !privateDir(home) {
 		return "", errConflict
@@ -69,6 +63,9 @@ func ScheduleHandoff(home, build string, changed bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if sum, e := lifecycle.Digest(d.binary); e != nil || sum != build {
+		return "", errConflict
+	}
 	r, err := readRecord[progress](d.file("status.json"))
 	if err != nil || r.Generation != p.Generation || r.Boot != bootTime() || !alive(r.Job) {
 		return "next-login", nil
@@ -76,44 +73,25 @@ func ScheduleHandoff(home, build string, changed bool) (string, error) {
 	if err = release.CheckUpgrade(r.Version, release.Version); err != nil {
 		return "", err
 	}
-	if sum, e := lifecycle.Digest(d.binary); e != nil || sum != build {
-		return "", errConflict
-	}
-	previous, _ := readRecord[upgrade](d.file("upgrade.json"))
-	pending := previous.original(r) && previous.Build == build
-	if pending && previous.Phase == "restart-pending" && d.jobPID(previous.label()) > 1 {
-		return "restart-pending", nil
-	}
-	if r.Version == release.Version && (r.Build == build || r.Build == "" && !changed && !pending) {
-		return HandoffStatus(home, build), nil
-	}
-	if r.Phase != "ready" || !serverChild(r.Job, r.Service) || d.jobPID(label) != r.Job {
-		return "", errors.New("Codex worker is staged but not ready for handoff; retry plugins upgrade codex when connected")
-	}
-	u := upgrade{ID: uuid.NewString(), Boot: r.Boot, Generation: r.Generation, Version: release.Version, Build: build, OldWorker: r.Job, OldServer: r.Service}
-	if err = u.save(d, "restart-pending"); err != nil {
-		return "", err
-	}
-	if err = d.startCoordinator(u); err != nil {
-		_ = u.save(d, "restart-failed")
-		return "", errors.New("Codex worker staged; could not start idle handoff, retry tapit plugins upgrade codex")
-	}
-	return u.Phase, nil
+	return d.recordStage(r, build, changed)
 }
 
-func (d dock) startCoordinator(u upgrade) error {
-	job := launchagent.Job{Label: u.label(), Executable: d.binary, Home: d.home, Command: "__codex-handoff", Once: true, ExitTimeout: 20, Throttle: 4}
-	f, err := os.CreateTemp(d.dir, ".upgrade-*.plist")
-	if err != nil {
-		return err
+func (d dock) recordStage(r progress, build string, changed bool) (string, error) {
+	prior, _ := readRecord[upgrade](d.file("upgrade.json"))
+	// Older workers did not report a build digest. Preserve the pending
+	// state across a repeated upgrade even when the version did not change.
+	pending := prior.original(r) && prior.Build == build
+	if r.Version == release.Version && (r.Build == build || r.Build == "" && !changed && !pending) {
+		return "", nil
 	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(job.Manifest())
-	if err = errors.Join(err, f.Close()); err != nil || !job.Owns(f.Name()) {
-		return errConflict
-	}
-	_, err = d.control("bootstrap", d.domain, f.Name())
-	return err
+	// Deliberately omit the previous scheduler's ID. A waiting legacy
+	// helper must recheck that ID under the same lock before it can act.
+	u := newUpgrade(r, build)
+	return "restart-required", u.save(d, "restart-required")
+}
+
+func newUpgrade(r progress, build string) upgrade {
+	return upgrade{Boot: r.Boot, Generation: r.Generation, Version: release.Version, Build: build, OldWorker: r.Job, OldServer: r.Service}
 }
 
 // HandoffStatus is read-only. A receipt from a disconnected or previous
@@ -124,7 +102,7 @@ func HandoffStatus(home, build string) string {
 		return ""
 	}
 	u, e := readRecord[upgrade](d.file("upgrade.json"))
-	if e != nil || u.Boot != bootTime() || uuid.Validate(u.ID) != nil {
+	if e != nil || u.Boot != bootTime() {
 		return ""
 	}
 	if build == "" {
@@ -137,45 +115,20 @@ func HandoffStatus(home, build string) string {
 	if e != nil || r.Generation != u.Generation || r.Boot != u.Boot {
 		return ""
 	}
-	switch u.Phase {
-	case "restart-pending", "restarting":
-		if d.jobPID(u.label()) > 1 {
-			return u.Phase
-		}
-		if u.original(r) || u.Phase == "restarting" {
+	if u.Phase == "restarting" && alive(u.Operator) {
+		return "restarting"
+	}
+	if u.Phase == "completed" && u.replaced(r) && u.Worker == r.Job && u.Server == r.Service && serverChild(r.Job, r.Service) {
+		return "completed"
+	}
+	if u.Phase == "restart-failed" || u.Phase == "restarting" {
+		if !u.replaced(r) || !serverChild(r.Job, r.Service) {
 			return "restart-failed"
 		}
-	case "restart-failed":
-		if u.original(r) || !u.replaced(r) {
-			return u.Phase
-		}
-	case "reconnect-required":
-		if (u.original(r) || u.replaced(r)) && !attachedDesktop(desktopPID(), r, DefaultSocket(home)) {
-			return u.Phase
-		}
-	case "completed":
-		if u.replaced(r) && u.Worker == r.Job && u.Server == r.Service && serverChild(r.Job, r.Service) {
-			return u.Phase
-		}
+		return ""
+	}
+	if r.Job == u.OldWorker && alive(r.Job) {
+		return "restart-required"
 	}
 	return ""
-}
-
-func RunHandoff(ctx context.Context, home string) error {
-	d, e := newDock(home)
-	if e != nil || !d.owns() || !privateDir(home) {
-		return errConflict
-	}
-	exe, e := os.Executable()
-	if e != nil || exe != d.binary {
-		return errConflict
-	}
-	u, e := readRecord[upgrade](d.file("upgrade.json"))
-	if e != nil || uuid.Validate(u.ID) != nil || u.Phase != "restart-pending" || u.Boot != bootTime() ||
-		u.Version != release.Version || d.jobPID(u.label()) != os.Getpid() {
-		return errConflict
-	}
-	// A unique, once-only Aqua job. No registration in ~/Library/LaunchAgents.
-	defer d.control("remove", u.label())
-	return d.awaitIdle(ctx, &u)
 }

@@ -156,3 +156,20 @@ func TestControlWireMobileRoundTrip(t *testing.T) {
 		t.Fatal("unexpected mobile deadline")
 	}
 }
+
+func TestStartExchangeBudgets(t *testing.T) {
+	for _, v := range []struct {
+		start session.Start
+		inner time.Duration
+	}{
+		{session.Start{Agent: "agy"}, 50 * time.Second},
+		{session.Start{Agent: "agy", Permission: "review"}, 65 * time.Second},
+		{session.Start{Agent: "agy", Permission: "review", Worktree: &session.Worktree{}}, 95 * time.Second},
+		{session.Start{Agent: "codex", Worktree: &session.Worktree{}}, 40 * time.Second},
+	} {
+		host := v.start.HostBudget()
+		if host <= v.inner || exchangeBudget(&v.start) <= host {
+			t.Fatalf("deadlines did not preserve verification window for %s", v.start.Agent)
+		}
+	}
+}

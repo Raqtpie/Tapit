@@ -104,9 +104,13 @@ export function ChatTranscript({
   const tailPhase = outgoing || r.pending || r.question ||
     (complete && !liveText && (!steps || !r.turn || r.turn === 'idle')) ? undefined : phase
   const choices = useMemo(() => new Map<string, boolean>(), [r.key])
-  const activity = { c, r, choices, open: actions.openFile, exclude: actions.exclude }
+  // Client and room are mutable. Refresh image previews on reconnect while
+  // keeping the shared context stable across text-only streaming updates.
+  const { openFile: open, exclude } = actions
+  const activity = useMemo(() => ({ c, r, choices, open, exclude }),
+    [c, r, choices, open, exclude, c.online, r.id, r.agent])
   const renderMessage = (item: Entry) => <Bubble {...actions} key={item.step} e={item} c={c} r={r}
-    activity={{ ...activity, entries: position.groups.get(item), current: item === answerInHistory }}
+    activity={activity} entries={position.groups.get(item)} currentTurn={item === answerInHistory ? r.turn : undefined}
     finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined}
     timeline={footers.has(item) ? 'completed' : item === answerInHistory && !complete ? phase : undefined} />
 
@@ -166,7 +170,7 @@ export function ChatTranscript({
             {running && r.currentPlan?.turn===r.turn && <Plan items={r.currentPlan.items} inspect={scroll.older} />}
             {!answerInHistory && (!!steps || tailPhase || !!position.tail.length) && (
               <TurnTimeline steps={steps} onInspect={scroll.older} phase={tailPhase}
-                activity={{ ...activity, entries: position.tail, current: true }} />
+                activity={activity} entries={position.tail} currentTurn={r.turn} />
             )}
             {!!liveText && (
               <Bubble {...actions} c={c} r={r} e={{ text: r.live, role: 'assistant', step: -2 }}
@@ -215,8 +219,8 @@ export function ChatTranscript({
                   )}
                 </View>
               )}
-              {r.pending && <ApprovalCard key={refKey(r, r.pending)} c={c} r={r} q={r.pending} />}
-              {r.question && (
+              {!c.readOnly(r) && r.pending && <ApprovalCard key={refKey(r, r.pending)} c={c} r={r} q={r.pending} />}
+              {!c.readOnly(r) && r.question && (
                 <QuestionCard
                   key={r.question.key}
                   c={c}

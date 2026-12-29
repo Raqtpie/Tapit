@@ -24,6 +24,13 @@ type turn struct {
 	ContinuationBlocked bool   `json:"continuationBlocked,omitempty"`
 }
 type event struct {
+	CreatedCheckout                                       *desktopCatalogRow
+	CheckoutSID                                           string
+	Panel                                                 *panelReport
+	CommandList                                           *commandList
+	CommandResult                                         *commandReceipt
+	PromptSuggestion                                      *nativePrompt
+	CanPromptSuggestion                                   bool
 	TurnEffort, FirstStage                                string
 	Delivered                                             map[int][]string
 	Widgets                                               map[int][]string
@@ -35,6 +42,8 @@ type event struct {
 	Managed                                               *managementReceipt
 	DesktopRows                                           []desktopCatalogRow `json:"desktopRows,omitempty"`
 	CanSteer                                              bool                `json:"canSteer,omitempty"`
+	CanPanel                                              bool                `json:"canPanel,omitempty"`
+	CanCommands                                           bool                `json:"canCommands,omitempty"`
 	DesktopWait                                           bool                `json:"desktopWait,omitempty"`
 	CLIInput                                              json.RawMessage
 	Launch                                                string
@@ -74,6 +83,8 @@ type event struct {
 	peerPID                                               int // Unix transport only. Never supplied by JSON.
 }
 type command struct {
+	Worktree      *session.Worktree `json:"worktree,omitempty"`
+	composer      *composerDispatch
 	Task          *taskReceipt `json:"task,omitempty"`
 	suggested     *taskDispatch
 	Process       bool            `json:"process,omitempty"`
@@ -115,6 +126,8 @@ type engine struct {
 	taskOffers    map[string]taskOffer
 	management    map[string]managementOffer
 	canSteer      bool
+	canPanel      bool
+	canCommands   bool
 	desktopWait   desktopWaitState
 	native        nativeReviewState
 	sid, project  string
@@ -141,6 +154,10 @@ type engine struct {
 	reviewGeneration uint64
 	question         *pendingQuestion
 	stopAll          bool
+
+	canPromptSuggestion bool
+	promptSuggestion    nativePrompt
+	promptShown         time.Time
 }
 type bridge struct {
 	taskClaims      map[string]int64
@@ -174,6 +191,7 @@ type bridge struct {
 }
 
 func (e *engine) clear() {
+	e.promptSuggestion = nativePrompt{}
 	e.invalidateHistory()
 	e.desktopWait = desktopWaitState{}
 	e.clearPlanExit()
@@ -279,6 +297,8 @@ func (b *bridge) handle(op string, v event) any {
 		e.mode.observe(v.Mode, b.cfg)
 		b.observeManagement(e, v)
 		e.canSteer = !isCLI(v.ID) && v.CanSteer
+		e.canCommands = !isCLI(v.ID) && v.CanCommands
+		e.canPanel = v.CanPanel
 		if isCLI(v.ID) {
 			v.StartModels = nil
 			if v.ModelState != nil {
@@ -338,6 +358,7 @@ func (b *bridge) handle(op string, v event) any {
 			r.first = false
 		}
 		e.observeQuestion(v)
+		e.observePromptSuggestion(v)
 		b.observeDesktopWait(e, v)
 		if exit := b.pollPlanExit(e, v); exit != nil {
 			return exit
@@ -346,6 +367,9 @@ func (b *bridge) handle(op string, v event) any {
 			return out
 		}
 		out := map[string]any{"refresh": time.Since(b.indexed) > 12*time.Second}
+		if e.canPromptSuggestion {
+			out["promptEpoch"] = e.startEpoch
+		}
 		if len(gatewayLevels) > 0 {
 			out["gatewayLevels"] = gatewayLevels
 		}
@@ -382,6 +406,10 @@ func (b *bridge) handle(op string, v event) any {
 		return nil
 	}
 	switch op {
+	case "/first/worktree":
+		return b.confirmStartCheckout(e, v)
+	case "/composer/arm":
+		return b.armComposer(e, v)
 	case "/history/image":
 		return b.receiveHistoryImage(e, v)
 	case "/manage/arm":
@@ -412,6 +440,7 @@ func (b *bridge) handle(op string, v event) any {
 			return nil
 		}
 		if op == "/turn" {
+			e.promptSuggestion = nativePrompt{}
 			if v.peerPID != e.desktopWait.pid {
 				e.desktopWait = desktopWaitState{}
 			}

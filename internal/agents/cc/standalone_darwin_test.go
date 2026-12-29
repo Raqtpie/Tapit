@@ -172,6 +172,9 @@ exec /usr/bin/sandbox-exec -D LAB=%s -D SOCKET=%s -f %s/policy %s/engine "$@"
 		t.Fatal("wrong first model", r)
 	}
 	t.Log("first outbound custom model without traits", h.model.Load().Model, h.model.Load().Output.Effort)
+	if _, err := b.Commands(ctx, session.CommandsRead{SessionID: info.ID, Project: q.Project}); err == nil {
+		t.Fatal("advertised commands on a worker with --disable-slash-commands")
+	}
 	if err = b.Send(ctx, message.Send{SessionID: info.ID, Text: "Follow up", Model: "magpie-cursor/grok4.7"}); err != nil {
 		t.Fatal(err)
 	}

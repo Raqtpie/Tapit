@@ -12,6 +12,7 @@ import (
 // that offer. The parent's own next poll still has the final say.
 type startBinding struct {
 	parent               parentOffer
+	checkout             *startCheckout
 	sourceDir, targetDir string
 	mode                 string
 	modeKnown            bool
@@ -62,7 +63,7 @@ func (b *bridge) reserveStart(ctx context.Context, c *command) bool {
 	if !b.cfg.Create || c.Project == "" || c.Model == "" && c.Effort != "" || ctx.Err() != nil {
 		return false
 	}
-	p := b.chooseParent(session.Start{Project: c.Project, Model: c.Model, Effort: c.Effort, Permission: c.Mode})
+	p := b.chooseParent(session.Start{Project: c.Project, Model: c.Model, Effort: c.Effort, Permission: c.Mode, Worktree: c.Worktree})
 	e := b.live(p.id)
 	if e == nil || !localID.MatchString(p.id) {
 		return false
@@ -73,7 +74,7 @@ func (b *bridge) reserveStart(ctx context.Context, c *command) bool {
 	}
 	c.ID, c.SID = p.id, e.sid
 	timeout := commandTimeout
-	if c.Model != "" || c.Mode != "" {
+	if c.Model != "" || c.Mode != "" || c.Worktree != nil {
 		c.Previous, c.PreviousLevel = p.model, p.effort
 		c.FirstGate = b.cfg.UserPlugin && p.firstGate
 		if c.FirstGate {
@@ -96,6 +97,9 @@ func (b *bridge) canStart(e *engine, c command) bool {
 	if !s.active() || !b.cfg.Create || e == nil || b.live(c.ID) != e || e.sid != c.SID || c.ID != s.parent.id ||
 		e.startEpoch != s.parent.epoch || e.project != s.parent.project || e.mode.value != s.mode || e.mode.version != s.version ||
 		s.modeKnown && !e.mode.available || !e.readyToCreate(c.Project) || !b.startRootsMatch(c) || !s.active() {
+		return false
+	}
+	if c.Worktree != nil && (!c.FirstGate || !b.offersWorktree(e, c.Project)) {
 		return false
 	}
 	if c.Mode != "" && (!c.FirstGate || !b.offersStartMode(e, c.Project, c.Mode) || e.selection.Model != c.Previous || e.selection.Effort != c.PreviousLevel) {

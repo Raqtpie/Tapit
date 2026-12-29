@@ -39,3 +39,12 @@ addEventListener('message',event=>{
 </script>
 <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${safe}"></iframe>`
 }
+
+// The host must still provide a file handle for this exact message. Codex
+// uses a flat directory for some chats and a dated thread root for others.
+export function isVisualizationPath(uri: string, session: string) {
+  const path = uri.replace(/\\/g, '/')
+  if (/\/visualizations\/[^/]+\.html$/i.test(path)) return true
+  const owner = /\/visualizations\/\d{4}\/\d{2}\/\d{2}\/([^/]+)\/[^/]+\.html$/i.exec(path)
+  return !!owner && session === 'codex:' + owner[1]
+}

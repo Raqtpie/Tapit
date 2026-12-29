@@ -3,8 +3,17 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Only used for the explicit "Open installer" action on an APK. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <uses-feature android:name="android.hardware.camera.any" android:required="false" />
   <application>
+    <provider
+      android:name=".ReplyFileProvider"
+      android:authorities="${applicationId}.tapit.replies"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/tapit_reply_paths" />
+    </provider>
     <service
       android:name=".TapitConnectionService"
       android:exported="false"

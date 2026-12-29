@@ -9,7 +9,7 @@ const target = new URL('./register.js', import.meta.url)
 const read = async file => (await readFile(file, 'utf8')).replace(/\r\n/g, '\n')
 const units = [
   'state', 'transport', 'binding', 'plans', 'permissions', 'catalog', 'effort', 'models',
-  'progress', 'suggested', 'historyImages', 'history', 'creation', 'management', 'questions', 'review', 'native', 'tasks', 'commands', 'heartbeat',
+  'progress', 'suggested', 'historyImages', 'history', 'creation', 'management', 'questions', 'review', 'native', 'tasks', 'panel', 'composer', 'commands', 'heartbeat',
   'inputs', 'checks', 'classic', 'session', 'deltas', 'telemetry', 'stream', 'hooks',
 ]
 

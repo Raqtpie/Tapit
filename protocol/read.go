@@ -40,6 +40,7 @@ func (v SessionRead) HostRequest(o Offer) (session.Read, bool) {
 	resume := o.Has("recovery", "session.continue")
 	return session.Read{
 		SessionID: v.SessionID, TurnID: v.TurnID, Step: v.Step, Offset: v.Offset, Follow: v.Follow,
+		IncludePromptSuggestion:  o.Has("controls", "agent.route") && o.Has("telemetry", "prompt-suggestion"),
 		IncludeQuestion:          o.Has("controls", "question.answer"),
 		IncludeDesktopApproval:   o.Has("approvals", "desktop-prompt"),
 		IncludeApprovalDetails:   details,

@@ -21,12 +21,17 @@ func (b *bridge) Capabilities() []string {
 	if checkDesktopHost() == nil {
 		caps = append(caps, "session.task")
 	}
+	var panel, commands, promptSuggestions, trees bool
 	var modelWrite, startOptions, stopAll, steer, startMode, archive, remove, rename bool
 	b.mu.Lock()
 	for id, e := range b.engines {
 		if b.live(id) == nil {
 			continue
 		}
+		panel = panel || e.canPanel
+		commands = commands || e.canCommands
+		promptSuggestions = promptSuggestions || e.canPromptSuggestion
+		trees = trees || e.selection.FirstGate && e.selection.Worktree
 		modelWrite = modelWrite || e.writableModel()
 		startMode = startMode || e.job == nil && b.offersStartMode(e, "", "")
 		if !archive || !remove || !rename {
@@ -46,6 +51,18 @@ func (b *bridge) Capabilities() []string {
 		steer = steer || e.canSteer
 	}
 	b.mu.Unlock()
+	if panel {
+		caps = append(caps, "session.panel")
+	}
+	if commands {
+		caps = append(caps, "session.commands")
+	}
+	if promptSuggestions {
+		caps = append(caps, "session.prompt-suggestion")
+	}
+	if trees && b.cfg.Create && discoveryEnabled(b.cfg) {
+		caps = append(caps, "session.worktree")
+	}
 	if startMode {
 		caps = append(caps, "permission.start")
 	}
@@ -278,7 +295,7 @@ func (b *bridge) Start(ctx context.Context, q session.Start) (_ session.Info, re
 		return session.Info{}, errInactive
 	}
 	if strings.HasPrefix(q.Project, cliProjectPrefix) {
-		if q.Permission != "" {
+		if q.Permission != "" || q.Worktree != nil {
 			return session.Info{}, agents.ErrStartNotDispatched
 		}
 		return b.startCLI(ctx, q)
@@ -288,8 +305,15 @@ func (b *bridge) Start(ctx context.Context, q session.Start) (_ session.Info, re
 	if !b.cfg.Create || !ok || target.checkDir(filepath.Dir(filepath.Dir(b.cfg.Socket))) != nil {
 		return session.Info{}, agents.ErrStartNotDispatched
 	}
+	if q.Worktree != nil {
+		w := *q.Worktree
+		if !b.checkWorktreeStart(ctx, target, w) {
+			return session.Info{}, agents.ErrStartNotDispatched
+		}
+		q.Worktree = &w
+	}
 	// Selection and reservation share the same bridge lock in call().
-	v, err := b.call(ctx, "", command{Op: "create", Text: q.Text, Project: q.Project, Model: q.Model, Effort: q.Effort, Mode: q.Permission})
+	v, err := b.call(ctx, "", command{Op: "create", Text: q.Text, Project: q.Project, Model: q.Model, Effort: q.Effort, Mode: q.Permission, Worktree: q.Worktree})
 	if err != nil {
 		return session.Info{}, err
 	}
@@ -380,11 +404,15 @@ func (b *bridge) Read(_ context.Context, q session.Read) (protocol.Payload, erro
 	if !final {
 		state = "running"
 	}
-	return message.Delta{
+	delta := message.Delta{
 		SessionID: q.SessionID, TurnID: t.TID, Step: step, Offset: to, Text: string(chars[from:to]),
 		State: state, Final: final, Reset: reset,
 		DesktopApprovalPending: q.IncludeDesktopApproval && !final && b.desktopWaiting(e, q.SessionID),
 		ApprovalExpired:        final && state == "completed" && t.ApprovalExpired,
 		ContinuationBlocked:    final && state == "cancelled" && t.ContinuationBlocked,
-	}, nil
+	}
+	if q.IncludePromptSuggestion && delta.CanSuggest() {
+		delta.PromptSuggestion = b.visiblePromptSuggestion(e, q)
+	}
+	return delta, nil
 }

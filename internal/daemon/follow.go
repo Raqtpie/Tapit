@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"tapit/internal/agents"
 	"tapit/internal/security"
 	repo "tapit/internal/storage/repository"
 	"tapit/protocol"
@@ -24,13 +23,12 @@ const (
 )
 
 type controlPeer struct {
-	pushEnabled bool
-	conn        *tls.Conn
-	db          repo.Store
-	link        repo.Link
-	adapters    agents.Registry
-	wire        controlWire
-	keepalive   atomic.Bool
+	*deviceRouter
+	conn      *tls.Conn
+	db        repo.Store
+	link      repo.Link
+	wire      controlWire
+	keepalive atomic.Bool
 }
 
 type peerInput struct {
@@ -172,7 +170,7 @@ func (p *controlPeer) answer(ctx context.Context, frame controlRequest) error {
 			case *protocol.PushRegister, *protocol.PushUnregister, *protocol.PushResolve:
 				body = p.pushReply(request, frame.Body)
 			default:
-				body = deviceReply(request, p.db, p.link, frame.hostRequest, p.adapters)
+				body = p.deviceReply(request, p.db, p.link, frame.hostRequest)
 			}
 		}
 		cancel()
