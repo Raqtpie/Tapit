@@ -10,6 +10,7 @@
 - Refresh the Antigravity project list when the drawer opens. Project discovery includes authorized folders with no conversation history.
 - On Mac, updating the managed Codex worker no longer restarts Codex Desktop in the background. Choose when to quit Desktop and run the manual restart.
 - Improved large offline HTML previews on Android, shared the WebKit resource filter across iOS previews and reduced timeline redraws while text streams.
+- Open a reply file without saving a separate copy. Android can open an APK in the system installer for confirmation. iOS offers Quick Look for supported files.
 
 ### 中文
 
@@ -21,6 +22,7 @@
 - 打开侧栏时更新 Antigravity 项目。在自动发现模式下，没有历史会话的授权项目也可显示。
 - Mac 不再为更新托管的 Codex Worker 自动重启桌面应用。用户自行选择退出桌面和执行手动重启的时机。
 - 改进 Android 大体积离线 HTML 预览，修正并复用 iOS 离线拦截规则，减少流式输出时历史时间线的重复渲染。
+- 回复中的文件可以直接打开，也可单独保存。Android 支持打开 APK 并在系统安装界面确认，iOS 支持用快速查看预览兼容文件。
 
 ## [0.1.2](https://github.com/Raqtpie/Tapit/releases/tag/v0.1.2) · 2026-12-29
 

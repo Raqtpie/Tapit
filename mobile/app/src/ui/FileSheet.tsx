@@ -7,7 +7,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import type { Client, Room } from '../data/client'
 import { CodeSpans } from './CodeSpans'
 import { sourceRuns } from '../data/syntax'
-import { downloadReplyFile, fileName, sourceWindow, type FileTarget } from '../data/replyFiles'
+import { downloadReplyFile, fileName, replyOpenAction, sourceWindow, type FileTarget } from '../data/replyFiles'
 import { useCopy } from '../i18n'
 import { Action, Heading, Sheet, u, usePalette } from './design'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -17,12 +17,16 @@ const messages = {
   unavailable: 'files.unavailable',
   saveError: 'files.saveError',
   openError: 'files.openError',
+  installError: 'files.installError',
 } as const
 const html = /\.html?$/i
 const text =
   /^(?:dockerfile|makefile)(?:\.|$)|\.(md|mdx|txt|go|py|tsx?|jsx?|[mc][jt]s|json[cl]?|html?|s?css|sh|bash|zsh|yml|yaml|ini|toml|sql|log|csv|rs|java|kts?|swift|cc|cpp|c|h|hpp|cs|m|mm|rb|php|xml|patch|diff|vue|svelte|dart|lua|graphql|proto|ps1)$/i
 const image = /\.(png|webp|gif|jpe?g)$/i
-const media = /\.(m(p[34]|4[av]|ov)|webm|wav|pdf|ogg)$/i
+const androidDocument = () => requireNativeModule<{
+  saveDownload(uri: string): Promise<void>
+  openReply(uri: string): Promise<void>
+}>('TapitDocument')
 type Props = { client: Client; room: Room; target: FileTarget; close: () => void }
 
 function sizeLabel(size: number) {
@@ -44,12 +48,18 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
   const p = usePalette(),
     t = useCopy(),
     safe = useSafeAreaInsets()
-  const [loaded, setLoaded] = useState<{ file: File; body?: string }>()
+  const [loaded, setLoaded] = useState<{
+    file: File
+    body?: string
+    action?: ReturnType<typeof replyOpenAction>
+  }>()
   const [received, setReceived] = useState({ bytes: 0, size: 0 })
   const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [opening, setOpening] = useState(false)
   const [preview, setPreview] = useState(false)
   const [source, setSource] = useState(false)
-  const [status, setStatus] = useState<'saved' | 'saveError' | 'openError' | 'unavailable'>()
+  const [status, setStatus] = useState<keyof typeof messages>()
   const name = fileName(target.uri)
   const ref = target.ref
   useEffect(() => {
@@ -87,7 +97,9 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
         )
         if (file.size !== size || !current()) throw Error('unavailable')
         const body = text.test(name) && size <= 4 * 1024 * 1024 ? await file.text() : undefined
-        if (!disposed) setLoaded({ file, body })
+        const action = select ? undefined : replyOpenAction(name, Platform.OS)
+        const supported = action !== 'quickLook' || await file.canPreview().catch(() => false)
+        if (!disposed) setLoaded({ file, body, action: supported ? action : undefined })
       } catch {
         remove()
         if (!disposed) setStatus('unavailable')
@@ -100,20 +112,34 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
       disposed = true
       remove()
     }
-  }, [client, room, ref, name])
+  }, [client, room, ref, name, select])
+
+  const open = async () => {
+    if (!loaded?.action || saving || opening) return
+    setOpening(true)
+    setStatus(saved ? 'saved' : undefined)
+    try {
+      if (loaded.action === 'quickLook') await loaded.file.preview()
+      else await androidDocument().openReply(loaded.file.uri)
+    } catch {
+      setStatus(loaded.action === 'installer' ? 'installError' : 'openError')
+    } finally {
+      setOpening(false)
+    }
+  }
 
   const save = async () => {
-    if (!loaded || saving) return
+    if (!loaded || saving || saved || opening) return
     setSaving(true)
     try {
-      if (Platform.OS === 'android' && Platform.Version < 29) {
-        const folder = await Directory.pickDirectoryAsync()
-        await loaded.file.copy(folder)
-        setStatus('saved')
-      } else if (Platform.OS === 'android') {
-        await requireNativeModule<{ saveDownload: (uri: string) => Promise<void> }>(
-          'TapitDocument',
-        ).saveDownload(loaded.file.uri)
+      if (Platform.OS === 'android') {
+        if (Platform.Version < 29) {
+          const folder = await Directory.pickDirectoryAsync()
+          await loaded.file.copy(folder)
+        } else {
+          await androidDocument().saveDownload(loaded.file.uri)
+        }
+        setSaved(true)
         setStatus('saved')
       } else {
         await Share.share({ url: loaded.file.uri })
@@ -149,7 +175,7 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
       </Text>}
       <View style={[u.line, {justifyContent: 'space-around', paddingVertical: 10}]}>
         {count > 1 && <Action kind="bare" text={t('timeline.previousImage')} disabled={saving || page === 0} onPress={() => move(-1)} />}
-        <Action kind="soft" text={t(Platform.OS === 'android' ? 'files.save' : 'files.share')} disabled={!loaded || saving} onPress={() => void save()} />
+        <Action kind="soft" text={t(Platform.OS === 'android' ? 'files.save' : 'files.share')} disabled={!loaded || saving || saved} onPress={() => void save()} />
         {count > 1 && <Action kind="bare" text={t('timeline.nextImage')} disabled={saving || page === count - 1} onPress={() => move(1)} />}
       </View>
     </View>
@@ -182,27 +208,28 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
       )}
       {loaded && (
         <>
-          <View style={u.line}>
-            <Text style={[u.fill, u.small, { color: p.muted }]}>{sizeLabel(received.size)}</Text>
-            {html.test(name) && hasDocument && !!loaded.body && (
-              <Action kind="soft" text={t('files.preview')} onPress={() => setPreview(true)} />
-            )}
-            {media.test(name) && (
-              <Action
-                kind="soft"
-                text={t('files.open')}
-                onPress={() => {
-                  void loaded.file.preview().catch(() => setStatus('openError'))
-                }}
-              />
-            )}
+          <View style={[u.line, { flexWrap: 'wrap', justifyContent: 'flex-end' }]}>
+            <Text style={[u.small, { color: p.muted, marginRight: 'auto' }]}>{sizeLabel(received.size)}</Text>
             <Action
-              kind="main"
-              disabled={saving || status === 'saved'}
+              kind={loaded.action || isPreviewable ? 'soft' : 'main'}
+              disabled={saving || saved || opening}
               text={t(Platform.OS === 'android' ? 'files.save' : 'files.share')}
               onPress={() => void save()}
             />
+            {html.test(name) && hasDocument && !!loaded.body && (
+              <Action text={t('files.preview')} onPress={() => setPreview(true)} />
+            )}
+            {loaded.action && (
+              <Action
+                disabled={saving || opening}
+                text={t(loaded.action === 'installer' ? 'files.installer' : 'files.open')}
+                onPress={() => void open()}
+              />
+            )}
           </View>
+          {loaded.action === 'installer' && status !== 'installError' && (
+            <Text style={[u.note, { color: p.sub }]}>{t('files.installHint')}</Text>
+          )}
           {image.test(name) && (
             <Image
               source={{ uri: loaded.file.uri }}

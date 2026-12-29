@@ -76,6 +76,8 @@ npm run release:android
 
 Claude Desktop 的可视化组件、Codex 生成的图片和带可视化标记的本地 HTML 会在对应回复中显示。交互组件在隔离的离线页面中运行，支持自包含的 HTML、SVG 和内联脚本。需要外部脚本或网络服务的组件可能无法完整显示。点击展开按钮可全屏查看，文件入口可保存原件。
 
+Android 的「打开文件」通过专用 FileProvider 提供一份临时副本的只读访问。仅在用户点「打开安装包」时发起 APK 查看请求，由系统处理安装来源授权和安装确认。当前 GitHub 分发包声明了 `REQUEST_INSTALL_PACKAGES`，如改为商店分发，请先核对[商店对该权限的要求](https://support.google.com/googleplay/android-developer/answer/12085295)。iOS 对支持的格式提供快速查看。保存操作独立于打开，原有的下载目录和分享入口保留。
+
 只有 Agent 声明 `session.timing` 时，历史查询才加 `include_timing: true`。时间按手机当地日历显示，只有已完成且具备真实 `duration_ms` 的助手历史回复在正文上方显示整轮用时。下方仅显示消息时间和操作图标。缺失字段直接隐藏，流式消息等待宿主返回最终历史。
 
 ## 界面与宿主能力
@@ -111,3 +113,5 @@ Android 在已连接的界面离开时尝试启动短时前台服务。最多维
 ### 隔离验证
 
 在仓库根目录将 TAPIT_LAB_SESSION_TOOLS 设为 1、TAPIT_LAB_DIR 设为尚未创建的临时绝对路径，运行 Go 的 TestAndroidLab。该测试使用内存状态、本机中继和模拟宿主。只给测试模拟器映射输出的本地端口并导入临时二维码。Codex 的 Atlas、Claude 的 Atlas 和 Antigravity 的 Orbit 提供不同能力，可以检查命令、子会话路由、只读历史、建议、工作树和撤回。测试结束时在该目录创建 stop 文件，删除模拟器及临时二维码。
+
+同时设置 `TAPIT_LAB_VISUAL=1` 可在 Codex 的 Atlas 项目里打开「离线可视化边界测试」。检查 4 MiB 的 HTML 在消息内和全屏都能显示末尾的中文，点按测试按钮后状态应更新。
