@@ -1,4 +1,4 @@
-import { type ComponentRef, useRef, useState } from 'react'
+import { type ComponentRef, type ReactNode, useRef, useState } from 'react'
 import { Keyboard, KeyboardAvoidingView, Text, type TextInput, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from 'zustand'
@@ -19,6 +19,17 @@ import { PermissionMenu, PlanExitConfirmation } from './Permissions'
 import { useChatDrawers } from './useChatDrawers'
 
 const headButton = { ...u.ic, minWidth: 32, width: 32 }
+
+// Absolute popovers must be positioned against the visible area, inside
+// the keyboard padding, so they move with the input and remain tappable.
+function ChatViewport({ children }: { children: ReactNode }) {
+  const { top } = useSafeAreaInsets()
+  return (
+    <KeyboardAvoidingView style={u.fill} behavior="padding" keyboardVerticalOffset={top}>
+      <View style={u.fill}>{children}</View>
+    </KeyboardAvoidingView>
+  )
+}
 
 export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump) => void }) {
   const t = useCopy()
@@ -95,11 +106,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
     <ChatDrawerHost drawer={drawer} renderDrawer={(props) => (
       <Drawer {...props} c={c} r={r} jump={jumpTo} openChanges={openChanges} stop={() => pop('stop')} />
     )}>
-      <KeyboardAvoidingView
-        style={u.fill}
-        behavior="padding"
-        keyboardVerticalOffset={useSafeAreaInsets().top}
-      >
+      <ChatViewport>
         <View style={{ ...u.header, borderBottomColor: p.sep, paddingHorizontal: 10, minHeight: 50 }}>
           <Press compact hitSlop={8} label={t('common.back')} onPress={() => c.back()} style={headButton}>
             <Icon icon="chevR" rotate={180} color={p.sub} />
@@ -292,7 +299,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
             )}
           </Sheet>
         )}
-      </KeyboardAvoidingView>
+      </ChatViewport>
       {diff && <ChangesSheet c={c} r={r} path={diff.path} scope={diff.scope} close={() => setDiff(undefined)} />}
     </ChatDrawerHost>
   )
