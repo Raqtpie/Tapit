@@ -18,7 +18,7 @@ func managedWorker(context.Context, string, settings, bool) (string, string, err
 	return "", "", errDock
 }
 
-func ScheduleHandoff(string, string, bool) (string, error) { return "", errDock }
-func HandoffStatus(string, string) string                  { return "" }
-func RunHandoff(context.Context, string) error             { return errDock }
-func lockDispatch(string) (func(), error)                  { return nil, errDock }
+func StageWorker(string, string, bool) (string, error)    { return "", errDock }
+func HandoffStatus(string, string) string                 { return "" }
+func RestartWorker(context.Context, string, string) error { return errDock }
+func lockDispatch(string) (func(), error)                 { return nil, errDock }

@@ -120,14 +120,3 @@ func TestOwnershipAcrossReleases(t *testing.T) {
 		}
 	}
 }
-
-func TestDetachedOneShot(t *testing.T) {
-	job := sample
-	job.Once = true
-	raw := job.Manifest()
-	if !job.matches(raw) || sample.matches(raw) || job.matches(sample.Manifest()) ||
-		!strings.Contains(string(raw), "LaunchOnlyOnce") ||
-		job.matches([]byte(strings.Replace(string(raw), "<false/>", "<true/>", 1))) {
-		t.Fatal("one-shot and permanent jobs must never be interchangeable", string(raw))
-	}
-}

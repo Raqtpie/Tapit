@@ -63,9 +63,7 @@ static BOOL restoredWindow(NSRunningApplication *a) {
     return !a.active && ![NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:appID]
         && quiet(age);
 }
-// 0: explicit reconnect, 1: system login restore, 2: verified live upgrade.
-int tapitQuit(int pid,int mode) {
-    BOOL restored=mode==1;
+int tapitQuit(int pid,int restored) {
     @autoreleasepool {
         NSRunningApplication *a=single(appID);
         if (!original(a) || a.processIdentifier!=pid) return 0;
@@ -79,7 +77,6 @@ int tapitQuit(int pid,int mode) {
             refreshWorkspace();
             if (!original(a) || !restoredWindow(a) || single(appID).processIdentifier!=pid) return 0;
         }
-        if (mode==2 && !quiet(6.0)) return -2;
         if (birth(pid) != started || ![a terminate]) return 0;
         // Pace normal termination even when this thread has no run-loop
         // sources. A cached AppKit object alone cannot prove process exit.
