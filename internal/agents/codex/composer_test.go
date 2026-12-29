@@ -250,7 +250,7 @@ func TestCodexCommandNamesAndMetadata(t *testing.T) {
 	for _, name := range []string{"review", "MODEL", "login", "shell", "archive", "approval", "!test", ".hidden", "two words"} {
 		blocked := skill
 		blocked.Name = name
-		if _, ok := blocked.projectSkill(f.project); ok {
+		if name, _ := blocked.menuName("", f.project); name != "" {
 			t.Fatal("unsafe skill name", name)
 		}
 	}
@@ -258,6 +258,113 @@ func TestCodexCommandNamesAndMetadata(t *testing.T) {
 	list := f.commands(skill)
 	if len(list.Items) != 3 || list.Items[2].Description != "" {
 		t.Fatal("project path escaped in description")
+	}
+}
+
+func TestInstalledCodexSkillsKeepNativeIdentity(t *testing.T) {
+	f := newComposerFixture(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.client.serverHome = home
+	skill := func(name, scope, plugin, dir string) slashSkill {
+		t.Helper()
+		path := filepath.Join(home, dir, "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("internal fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return slashSkill{Name: name, Path: path, Scope: scope, Enabled: true, PluginID: plugin}
+	}
+	const app = "app-123456789012345678901234567890ab"
+	plugin := skill(app+":mobile", "user", app+"@market", "plugins/cache/market/"+app+"/1/skills/mobile")
+	user := skill("notes", "user", "", "skills/notes")
+	system := skill("imagegen", "system", "", "skills/.system/imagegen")
+	suite := skill("pages:write-page", "user", "pages@market", "plugins/cache/market/pages/1/skills/write-page")
+	catalog := []slashSkill{plugin, user, system, suite}
+	list := f.commands(catalog...)
+	if len(list.Items) != 6 || list.Items[2].Name != "mobile" || list.Items[2].Source != "plugin" ||
+		list.Items[3].Source != "user" || list.Items[4].Source != "skill" || list.Items[5].Name != suite.Name || list.Incomplete {
+		t.Fatal("installed skill missing", list)
+	}
+	wire, _ := json.Marshal(list)
+	for _, private := range []string{home, app, "SKILL.md", "internal fixture"} {
+		if bytes.Contains(wire, []byte(private)) {
+			t.Fatal("leaked local skill metadata")
+		}
+	}
+	q := session.RunCommand{SessionID: list.SessionID, Project: list.Project, ID: list.Items[2].ID, Args: "example", Confirmed: true}
+	ch := composerRPC(func() (session.CommandResult, error) { return f.client.RunCommand(t.Context(), q) })
+	f.menu(true, catalog...)
+	call := f.next("turn/start")
+	var params struct {
+		Input []struct{ Type, Name, Path, Text string }
+	}
+	if json.Unmarshal(call.Params, &params) != nil || len(params.Input) != 2 ||
+		params.Input[0].Text != "$"+plugin.Name+" example" || params.Input[1].Type != "skill" ||
+		params.Input[1].Name != plugin.Name || params.Input[1].Path != plugin.Path {
+		t.Fatal("plugin did not receive its original host name and path")
+	}
+	call.reply(object{"turn": turn{ID: "started", Status: "inProgress"}})
+	composerDone(f, ch, true)
+	ambiguous := user
+	ambiguous.Name = "mobile"
+	if result := f.commands(ambiguous, plugin); len(result.Items) != 2 || !result.Incomplete {
+		t.Fatal("ambiguous alias allowed")
+	}
+	state := f.client.bind(f.project, tid)
+	state.syncTurn(f.last)
+	state.policy.commands.DisabledPluginIDs = []string{plugin.PluginID}
+	if result := f.commands(plugin); len(result.Items) != 2 {
+		t.Fatal("thread-disabled plugin allowed")
+	}
+	for _, bad := range []slashSkill{
+		{Name: "notes", Scope: "user", Path: plugin.Path, Enabled: true},
+		{Name: "mobile", Scope: "repo", Path: user.Path, Enabled: true},
+		{Name: "pages:wrong", Scope: "user", PluginID: suite.PluginID, Path: plugin.Path, Enabled: true},
+		{Name: "plan", Scope: "user", Path: user.Path, Enabled: true},
+		{Name: "other", Scope: "system", Path: user.Path, Enabled: true},
+	} {
+		if result := f.commands(bad); len(result.Items) != 2 {
+			t.Fatal("accepted wrong scope or reserved name", bad.Name)
+		}
+	}
+}
+
+func TestInlineReviewUsesOnlyCorroboratedTurn(t *testing.T) {
+	for _, tc := range []string{"inline", "unrelated", "newer", "no-marker"} {
+		t.Run(tc, func(t *testing.T) {
+			c, s := example(t)
+			s.syncTurn(turn{ID: "prior", Status: "completed"})
+			start := func(id string) {
+				sendEvent(c, "turn/started", object{"threadId": tid, "turn": turn{ID: id, Status: "inProgress"}}, "")
+			}
+			item := func(id, kind string) {
+				sendEvent(c, "item/started", object{"threadId": tid, "turnId": id, "item": object{"type": kind, "id": "i"}}, "")
+			}
+			if tc != "no-marker" {
+				item("review", "enteredReviewMode")
+			}
+			start("temporary")
+			if tc == "newer" {
+				start("newer")
+			}
+			if tc == "unrelated" {
+				item("temporary", "userMessage")
+			}
+			item("review", "userMessage")
+			sendEvent(c, "turn/completed", object{"threadId": tid, "turn": turn{ID: "review", Status: "completed"}}, "")
+			if tc == "inline" {
+				if s.turnID != "review" || s.status != "completed" {
+					t.Fatal("review stuck running")
+				}
+			} else if s.status != "running" || s.turnID == "review" {
+				t.Fatal("stale review crossed a turn boundary")
+			}
+		})
 	}
 }
 

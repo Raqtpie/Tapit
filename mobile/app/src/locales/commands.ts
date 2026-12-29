@@ -1,4 +1,6 @@
 export const commandZh = {
+  'slash.count': '{count} 项',
+  'slash.availableNow': '运行中 · 仅显示当前可用指令',
   'slash.question': '输入问题',
   'slash.sideDone': '问题已发到侧边会话，可在摘要中查看回复。',
   'slash.existingSide': '打开已有侧聊',
@@ -32,6 +34,8 @@ export const commandZh = {
 } as const
 
 export const commandEn = {
+  'slash.count': '{count} available',
+  'slash.availableNow': 'Running · available commands only',
   'slash.question': 'Enter a question',
   'slash.sideDone': 'Question sent. Open the side chat in Summary to see the reply.',
   'slash.existingSide': 'Open an existing side chat',

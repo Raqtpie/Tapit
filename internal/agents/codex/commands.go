@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -18,7 +19,7 @@ import (
 // an opaque handle tied to this connection, target and command revision.
 type slashCommand struct {
 	session.Command
-	path string
+	path, skillName string
 }
 
 type slashSkill struct {
@@ -27,24 +28,93 @@ type slashSkill struct {
 	Enabled                                                    bool
 }
 
-func (s slashSkill) projectSkill(p project) (os.FileInfo, bool) {
-	if !underProject(p, s.Path) || filepath.Base(s.Path) != "SKILL.md" || filepath.Clean(s.Path) != s.Path ||
-		s.Name == "" || len(s.Name) > 128 || !display.SafeText(s.Name) {
-		return nil, false
+func skillWord(name string) bool {
+	if name == "" || len(name) > 128 || !display.SafeText(name) {
+		return false
 	}
-	// Exclude names which could be mistaken for local shortcuts, host
-	// management, permission controls or shell operations.
-	switch strings.ToLower(s.Name) {
-	case "btw", "model", "effort", "sessions", "details", "compact", "review", "login", "logout", "credentials", "auth",
-		"approve", "approval", "approvals", "permissions", "permission", "settings", "config", "plugin", "plugins", "mcp",
-		"new", "open", "side", "fork", "resume", "rename", "delete", "archive", "shell", "terminal", "exec", "bash":
-		return nil, false
-	}
-	for i, r := range s.Name {
+	for i, r := range name {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && !(i > 0 && (r == '-' || r == '.')) {
-			return nil, false
+			return false
 		}
 	}
+	return true
+}
+
+func reservedCommand(name string) bool {
+	// Exclude names which could be mistaken for local shortcuts, host
+	// management, permission controls or shell operations.
+	switch strings.ToLower(name) {
+	case "btw", "model", "effort", "sessions", "details", "compact", "review", "login", "logout", "credentials", "auth",
+		"approve", "approval", "approvals", "permissions", "permission", "settings", "config", "plugin", "plugins", "mcp",
+		"plan", "reasoning", "fast", "diff", "status", "worktree", "goal", "persistent", "pin", "project", "usage", "init",
+		"new", "open", "side", "fork", "resume", "rename", "delete", "archive", "shell", "terminal", "exec", "bash":
+		return true
+	}
+	return false
+}
+
+// Only accept installed skills returned for this cwd. A workspace skill
+// cannot claim another project or masquerade as an installed plugin.
+func (s slashSkill) menuName(home string, p project) (name, source string) {
+	if !filepath.IsAbs(s.Path) || filepath.Base(s.Path) != "SKILL.md" || filepath.Clean(s.Path) != s.Path {
+		return "", ""
+	}
+	profile := filepath.IsAbs(home) && filepath.Dir(home) != home && filepath.Clean(home) == home
+	under := func(root string) bool {
+		rel, err := filepath.Rel(root, s.Path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	if s.PluginID != "" {
+		// Desktop qualifies skills as plugin:skill. Use the short spelling
+		// for duplicate labels and opaque app IDs, but retain the server's
+		// exact name for structured dispatch. Never forward a plugin path.
+		owner, leaf, ok := strings.Cut(s.Name, ":")
+		plugin, market, qualified := strings.Cut(s.PluginID, "@")
+		if !ok || !qualified || !profile || s.Scope != "user" || plugin != owner ||
+			!skillWord(leaf) || !skillWord(market) {
+			return "", ""
+		}
+		opaque := strings.HasPrefix(owner, "app-") && len(owner) == 36
+		if opaque {
+			if _, err := uuid.Parse(owner[4:]); err != nil || reservedCommand(leaf) {
+				return "", ""
+			}
+		} else if !skillWord(owner) {
+			return "", ""
+		}
+		if !under(filepath.Join(home, "plugins", "cache", market, owner)) {
+			return "", ""
+		}
+		if opaque || strings.EqualFold(owner, leaf) && !reservedCommand(leaf) {
+			return leaf, "plugin"
+		}
+		return s.Name, "plugin"
+	}
+	if !skillWord(s.Name) || reservedCommand(s.Name) {
+		return "", ""
+	}
+	switch s.Scope {
+	case "repo":
+		if underProject(p, s.Path) {
+			return s.Name, "skill"
+		}
+	case "system":
+		if profile && under(filepath.Join(home, "skills", ".system")) {
+			return s.Name, "skill"
+		}
+	case "user":
+		if profile && under(filepath.Join(home, "skills")) && !under(filepath.Join(home, "skills", ".system")) {
+			return s.Name, "user"
+		}
+		if dir, err := os.UserHomeDir(); err == nil && home == filepath.Join(dir, ".codex") &&
+			under(filepath.Join(dir, ".agents", "skills")) {
+			return s.Name, "user"
+		}
+	}
+	return "", ""
+}
+
+func (s slashSkill) installedFile() (os.FileInfo, bool) {
 	canonical, err := filepath.EvalSymlinks(s.Path)
 	if err != nil || canonical != s.Path {
 		return nil, false
@@ -65,11 +135,19 @@ func (c *client) slashCommands(ctx context.Context, target inputTarget, nonce st
 	}
 	if target.status == "inProgress" {
 		items = nil
+	} else if mode := target.options.CollaborationMode.Mode; mode == "default" || mode == "plan" {
+		description := "切换到计划模式，先讨论方案再执行"
+		if mode == "plan" {
+			description = "退出计划模式，恢复默认模式"
+		}
+		items = append(items, slashCommand{Command: session.Command{
+			ID: handle("plan", mode), Name: "plan", Description: description, Source: "builtin",
+		}})
 	}
 	if target.side {
 		items = append(items, slashCommand{Command: session.Command{ID: handle("btw", nil), Name: "btw", Description: "在独立侧边会话中提问，保留主会话上下文", Source: "builtin", Args: true}})
 	}
-	if p.general() || target.status == "inProgress" {
+	if target.status == "inProgress" {
 		return items, false
 	}
 	var result struct {
@@ -89,21 +167,36 @@ func (c *client) slashCommands(ctx context.Context, target inputTarget, nonce st
 	// One spelling must identify one enabled skill, even when another
 	// scope also defines it. Never let a skill shadow a built-in command.
 	names := map[string]int{}
-	for _, s := range entry.Skills {
-		if s.Enabled {
-			names[strings.ToLower(s.Name)]++
-		}
+	spellings := map[string]int{}
+	type candidate struct {
+		slashSkill
+		name, source string
 	}
+	var candidates []candidate
 	for _, s := range entry.Skills {
-		if !s.Enabled || s.Scope != "repo" || s.PluginID != "" {
+		if !s.Enabled {
 			continue
 		}
+		names[strings.ToLower(s.Name)]++
+		name, source := s.menuName(c.serverHome, p)
+		if name == "" || s.PluginID != "" && slices.Contains(target.options.DisabledPluginIDs, s.PluginID) {
+			continue
+		}
+		spellings[strings.ToLower(name)]++
+		candidates = append(candidates, candidate{s, name, source})
+	}
+	for _, candidate := range candidates {
+		s, name, source := candidate.slashSkill, candidate.name, candidate.source
 		if len(items) >= 192 {
 			partial = true
 			break
 		}
-		file, ok := s.projectSkill(p)
-		if !ok || names[strings.ToLower(s.Name)] != 1 {
+		if names[strings.ToLower(s.Name)] != 1 || spellings[strings.ToLower(name)] != 1 {
+			partial = true
+			continue
+		}
+		file, ok := s.installedFile()
+		if !ok {
 			partial = true
 			continue
 		}
@@ -114,16 +207,16 @@ func (c *client) slashCommands(ctx context.Context, target inputTarget, nonce st
 		if description == "" {
 			description = s.Description
 		}
-		if c.cfg.Redact || strings.Contains(description, p.Dir) {
+		if c.cfg.Redact || strings.Contains(description, p.Dir) || c.serverHome != "" && strings.Contains(description, c.serverHome) {
 			description = ""
 		}
 		revision := []any{s, file.Size(), file.ModTime().UnixNano()}
-		cmd := session.Command{ID: handle(s.Name, revision), Name: s.Name, Description: panelText(description), Source: "skill", Args: true}
+		cmd := session.Command{ID: handle(s.Name, revision), Name: name, Description: panelText(description), Source: source, Args: true}
 		if !cmd.Valid() {
 			partial = true
 			continue
 		}
-		items = append(items, slashCommand{Command: cmd, path: s.Path})
+		items = append(items, slashCommand{Command: cmd, path: s.Path, skillName: s.Name})
 	}
 	return items, partial
 }
@@ -201,6 +294,13 @@ func (c *client) RunCommand(ctx context.Context, q session.RunCommand) (session.
 			c.mu.Lock()
 			delete(c.commandNonces, id)
 			c.mu.Unlock()
+			if cmd.Source == "builtin" && cmd.Name == "plan" {
+				text, err := c.togglePlan(ctx, target)
+				if err != nil {
+					return zero, err
+				}
+				return session.CommandResult{SessionID: q.SessionID, Project: q.Project, ID: q.ID, Text: text}, nil
+			}
 			if side {
 				child, err := c.askSide(ctx, target, q.Args)
 				if err != nil {
@@ -237,18 +337,18 @@ func (c *client) dispatchSlash(ctx context.Context, target inputTarget, cmd slas
 		if args != "" {
 			params["target"] = object{"type": "custom", "instructions": args}
 		}
-	case cmd.Source == "skill" && cmd.path != "":
+	case cmd.path != "" && cmd.skillName != "":
 		method = "turn/start"
 		if target.project.worktreeRoot != "" {
 			setCheckout(params, target.project.Dir)
 		}
-		text := "$" + cmd.Name
+		text := "$" + cmd.skillName
 		if args != "" {
 			text += " " + args
 		}
 		params["input"] = []object{
 			{"type": "text", "text": text, "text_elements": []any{}},
-			{"type": "skill", "name": cmd.Name, "path": cmd.path},
+			{"type": "skill", "name": cmd.skillName, "path": cmd.path},
 		}
 	default:
 		return errUnavailable

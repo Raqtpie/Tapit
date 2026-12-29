@@ -11,7 +11,7 @@ import { activeStep, presentStep, timelineSummary, visibleSteps, type TimelinePh
 import type { Client, Room } from '../data/client'
 import type { FileTarget } from '../data/replyFiles'
 import { AssistantMarkdown } from './AssistantMarkdown'
-import { UploadedImage } from './Attachments'
+import { thumbnailSize, UploadedImage } from './Attachments'
 import { activityRows, timelineIdentity, viewFiles, type ActivityRow, type ViewFile } from './turnActivity'
 
 type ActivityContext = {
@@ -141,13 +141,16 @@ function Viewed({ activity, files, count }: { activity: ActivityContext; files: 
   const t = useCopy()
   const originals = files.map(f => f.original)
   const missing = Math.max(0, count - files.length)
-  return <View style={{ gap: 7 }}>
+  return <View style={{ gap: 7, alignSelf: 'stretch' }}>
     <View style={[u.line, { gap: 7 }]}>
       <Icon icon="image" size={14} color={p.muted} />
       <Text style={[styles.label, { color: p.muted }]}>{t('timeline.viewed', { count })}</Text>
       {!!missing && <Text style={[styles.label, { color: p.muted, flexShrink: 1 }]}>{t('timeline.missingImages', { count: missing })}</Text>}
     </View>
+    {/* A horizontal list inside a transcript cell can otherwise grow to the
+        entire vertical scroll extent on Android, pushing later rows offscreen. */}
     {!!files.length && <FlatList
+      style={{ height: thumbnailSize.height, flexGrow: 0, flexShrink: 0 }}
       horizontal data={files} initialNumToRender={5} windowSize={3} maxToRenderPerBatch={5}
       showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}
       keyExtractor={(file, i) => file.original.id + '-' + i}
@@ -156,7 +159,7 @@ function Viewed({ activity, files, count }: { activity: ActivityContext; files: 
         const open = () => activity.open({ uri: item.original.uri, ref: item.original, gallery: originals, index })
         return item.preview
           ? <UploadedImage c={activity.c} r={activity.r} {...item.preview} thumbnail={label} open={open} />
-          : <Press compact label={label} onPress={open} style={{ ...u.center, width: 66, height: 94, borderRadius: 9, backgroundColor: p.inset }}>
+          : <Press compact label={label} onPress={open} style={{ ...u.center, ...thumbnailSize, borderRadius: 9, backgroundColor: p.inset }}>
               <Icon icon="image" size={20} color={p.muted} />
             </Press>
       }}
@@ -164,8 +167,9 @@ function Viewed({ activity, files, count }: { activity: ActivityContext; files: 
   </View>
 }
 
-export function ActivityImages({activity,entry}:{activity: ActivityContext;entry: Entry}) {
-  return <Viewed activity={activity} files={viewFiles(entry)} count={entry.process?.viewed ?? 0} />
+export function ActivityImages({ activity, entries }: { activity: ActivityContext; entries: readonly Entry[] }) {
+  return <Viewed activity={activity} files={entries.flatMap(viewFiles)}
+    count={entries.reduce((total, e) => total + (e.process?.viewed ?? 0), 0)} />
 }
 
 function BriefStep({ row, expanded, toggle }: {

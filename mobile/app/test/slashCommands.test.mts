@@ -85,7 +85,7 @@ test('only the command word is normalized and arguments stay tied to an exact ma
 test('new drafts and rooms without command support have only supported local actions', async t => {
   const { c, r, svc, draft, writes, calls } = await fixture(t)
   draft('/')
-  assert.deepEqual(localCommands(c, r, '/', '').map(([cmd]) => cmd), ['/sessions', '/details', '/status', '/rename'])
+  assert.deepEqual(localCommands(c, r, '/', '').map(([cmd]) => cmd), ['/new', '/sessions', '/details', '/status', '/rename'])
   assert.equal(localCommands(c, r, '/details', 'something').length, 0)
   const group = c.groups[0]
   group.capabilities = group.capabilities.filter(k => k !== 'agent.route')
@@ -103,6 +103,45 @@ test('new drafts and rooms without command support have only supported local act
   assert.equal(blank.draft, '／compact')
   assert.deepEqual(writes(), [])
   assert.ok(!calls.some(row => row.type === 'session.commands.read'))
+})
+
+test('Codex shortcuts follow project and session grants and do not write when filtering', async t => {
+  const { c, r, draft, writes } = await fixture(t)
+  const group = c.groups[0]
+  group.capabilities.push('message.model', 'message.effort', 'session.archive')
+  group.models = [{ id: 'm', name: 'Example', efforts: ['low', 'high'] }]
+  c.thread(r)!.can_archive = true
+  draft('/')
+  const names = (query = '/') => localCommands(c, r, query, '').map(([name]) => name)
+  assert.ok(names().includes('/reasoning'))
+  assert.ok(!names().includes('/fast'))
+  assert.deepEqual(names('/eff'), ['/effort'])
+  assert.ok(names().includes('/archive'))
+  group.capabilities = group.capabilities.filter(k => k !== 'session.start')
+  r.phase = 'running'
+  assert.ok(!names().includes('/new'))
+  assert.ok(!names().includes('/archive'))
+  assert.deepEqual(writes(), [])
+})
+
+test('a qualified plugin can be found by leaf and confirmed only by its full name', async t => {
+  const { svc, hooks, r, draft, writes } = await fixture(t)
+  const plugin = { name: 'pages:write-page', source: 'plugin', args: true, id: 'opaque' }
+  hooks['session.commands.read'] = () => catalog([plugin])
+  draft('/write')
+  const list = await svc.discover(r)
+  const cmd = list!.items[0]
+  assert.ok(matchesCommand(cmd, '/write', ''))
+  assert.equal(svc.prepare(r, cmd), undefined)
+  assert.equal(r.draft, '/pages:write-page ')
+  draft('/write-page demo')
+  assert.equal(svc.prepare(r, cmd), undefined)
+  draft('/pages:write-page demo')
+  const pending = svc.prepare(r, cmd)!
+  assert.equal(pending.args, 'demo')
+  assert.deepEqual(writes(), [])
+  assert.equal((await svc.confirm(r, pending)).state, 'done')
+  assert.deepEqual(writes().map(q => q.body), [{ ...target, id: 'opaque', args: 'demo', confirmed: true }])
 })
 
 test('paths and unknown slash commands cannot send until explicitly kept as text', async t => {
@@ -375,6 +414,21 @@ for (const ok of [true, false]) {
 }
 
 const btw = { id: 'side-offer', name: 'btw', args: true, source: 'builtin' }
+
+test('only Codex accepts /side as an exact alias of the attached /btw action', async ctx => {
+  const { c, r, svc, hooks, draft, writes } = await fixture(ctx)
+  c.groups[0].capabilities.push('session.commands.side', 'session.panel')
+  hooks['session.commands.read'] = () => catalog([btw])
+  assert.ok(!matchesCommand(btw, '/side', 'text', 'cc'))
+  assert.ok(!matchesCommand(btw, '/sid', 'text', 'codex'))
+  assert.ok(matchesCommand(btw, '/sid', '', 'codex'))
+  draft('/side original question')
+  const list = await svc.discover(r)
+  const prepared = svc.prepare(r, list!.items[0])
+  assert.equal(prepared?.command.id, btw.id)
+  assert.equal(prepared?.args, 'original question')
+  assert.deepEqual(writes(), [])
+})
 const sideRow = { id: 'item', kind: 'side', title: 'Side', project: 'p', session_id: 'side', can_open: true, can_send: true }
 
 test('a running Codex parent offers only /btw and follows the independently verified receipt', async ctx => {

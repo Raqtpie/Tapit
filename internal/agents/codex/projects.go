@@ -41,6 +41,7 @@ type thread struct {
 	Ephemeral, Archived                                                   bool
 }
 type threadResult struct {
+	commandSettings
 	InitialTurnsPage       page[turn]
 	Thread                 thread
 	Model, ReasoningEffort string

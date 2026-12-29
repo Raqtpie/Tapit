@@ -15,7 +15,7 @@ type Props = {
   r: Room
   query: string
   dock: number
-  pop: (target: 'model' | 'tree' | 'info' | 'perm') => void
+  pop: (target: 'model' | 'tree' | 'info' | 'perm' | 'add') => void
   openChanges: () => void
   focus: () => void
 }
@@ -60,7 +60,6 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
   }
   const draft = useStore(c.store, s => query ? s.draft : undefined)
   const [list, setList] = useState<CommandList | 'loading' | 'error'>()
-  const [host, showHost] = useState(true)
   const [choosing, choose] = useState<string>()
   const [reload, refresh] = useState(0)
   const [review, setReview] = useState<CommandReview>()
@@ -71,7 +70,6 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
   useEffect(() => {
     if (!discover) {
       setList(undefined)
-      showHost(true)
       return
     }
     let open = true
@@ -141,10 +139,15 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
   const args = parseSlash(draft.text)?.args ?? ''
   const invalid = !validCommandArgs(args)
   const commands = discover && list && typeof list === 'object' && c.slashCommands.visible(r, list) ? list : undefined
-  const tabs = query === '/' && !args && !!commands?.items.length
-  const local = localCommands(c, r, query, args).filter(item =>
-    item[2] === 'side' ? !commands?.items.some(isBtw) && (!tabs || host) : !tabs || !host)
-  const native = tabs && !host ? [] : commands?.items.filter(item => matchesCommand(item, query, args)) ?? []
+  const local = localCommands(c, r, query, args).filter(item => item[2] !== 'side' || !commands?.items.some(isBtw))
+  const native = commands?.items.filter(item => matchesCommand(item, query, args, r.agent)) ?? []
+  // Keep built-ins and quick actions above long skill catalogs, in the same
+  // searchable list. A shortcut always retains its local handler and label.
+  const items = [
+    ...native.filter(item => item.source === 'builtin'),
+    ...local,
+    ...native.filter(item => item.source !== 'builtin'),
+  ]
   const { version, turn } = r
   const current = () => c.active === r && r.version === version && r.turn === turn &&
     c.canEdit(r) && draft === c.store.getState().draft
@@ -154,10 +157,13 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
     Keyboard.dismiss()
     if (action === 'side') return choose(draft.text)
     c.store.getState().actions.setDraft(r, '')
-    if (action === 'rename') {
+    if (action === 'new') {
+      const group = c.group(r.agent), project = c.project(r)
+      if (group && project) c.newRoom(group, project)
+    } else if (action === 'rename' || action === 'archive') {
       c.management.open(r)
       const menu = c.management.menu
-      if (menu?.room === r) void c.management.choose(menu, 'rename')
+      if (action === 'rename' && menu?.room === r) void c.management.choose(menu, 'rename')
     } else if (action === 'changes') openChanges()
     else if (action === 'status') showStatus(true)
     else pop(action)
@@ -176,7 +182,7 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
   const message = invalid ? 'slash.invalidArgs' : list === 'loading' ? 'slash.loading' :
     busy && !local.length && !native.length ? 'slash.idleOnly' :
     list === 'error' && !local.length ? 'slash.unavailable' : !local.length && !native.length ? 'slash.empty' :
-      commands?.incomplete && (!tabs || host) ? 'slash.partial' : undefined
+      commands?.incomplete ? 'slash.partial' : undefined
   return (
     <View pointerEvents="box-none" style={{
       position: 'absolute', left: 14, right: 14, top: 6, bottom: dock + 24, zIndex: 30, justifyContent: 'flex-end',
@@ -185,40 +191,28 @@ export function CommandMenu({ c, r, query, dock, pop, openChanges, focus }: Prop
         maxHeight: 338, flexShrink: 1, padding: 6, gap: 2, borderRadius: 20,
         backgroundColor: p.surface, borderWidth: 1, borderColor: p.border,
       }]}>
-        {tabs && (
-          <View style={{ ...u.line, borderRadius: 14, padding: 3, backgroundColor: p.code }}>
-            {['Tapit', titleOf(r.agent)].map((name, i) => (
-              <Press compact key={name} selected={host === !!i} label={name} onPress={() => showHost(!!i)}
-                style={{ ...u.fill, ...u.center, paddingVertical: 6, borderRadius: 11,
-                  backgroundColor: host === !!i ? p.surface : 'transparent' }}>
-                <Text numberOfLines={1} style={[u.small, { fontWeight: '600', color: host === !!i ? p.text : p.sub }]}>
-                  {name}
-                </Text>
-              </Press>
-            ))}
+        {!!items.length && (
+          <View style={{ ...u.line, justifyContent: 'space-between' }}>
+            <Text numberOfLines={1} style={[label, { flexShrink: 1 }]}>{busy ? t('slash.availableNow') : titleOf(r.agent)}</Text>
+            <Text style={label}>{t('slash.count', { count: items.length })}</Text>
           </View>
         )}
         <FlatList
-          key={query + (host ? ':host' : ':local')}
+          key={query}
           keyboardShouldPersistTaps="handled"
           style={{ flexGrow: 0, flexShrink: 1 }}
-          data={native}
-          keyExtractor={item => item.id}
-          ListHeaderComponent={<>
-            {!tabs && local.length > 0 && <Text style={label}>Tapit</Text>}
-            {local.map(item => (
-              <Press key={item[0]} compact label={item[0]} onPress={() => localAction(item)} style={{ ...u.line, ...row }}>
-                <Text numberOfLines={1} style={nameStyle}>{item[0]}</Text>
-                <Text numberOfLines={1} style={[u.small, { color: p.sub, maxWidth: '52%' }]}>{t(item[1])}</Text>
-              </Press>
-            ))}
-            {!tabs && native.length > 0 && <Text style={label}>{titleOf(r.agent)}</Text>}
-          </>}
-          renderItem={({ item }) => (
+          data={items}
+          keyExtractor={item => 'id' in item ? 'host-' + item.id : item[0]}
+          renderItem={({ item }) => !('id' in item) ? (
+            <Press compact label={item[0] + ' · ' + t(item[1])} onPress={() => localAction(item)} style={{ ...u.line, ...row }}>
+              <Text numberOfLines={1} style={nameStyle}>{item[0]}</Text>
+              <Text numberOfLines={1} style={[u.small, { color: p.sub, maxWidth: '56%' }]}>{t(item[1])} · Tapit</Text>
+            </Press>
+          ) : (
             <Press compact label={['/' + item.name, sourceName(item.source), item.description].filter(Boolean).join(' · ')}
               disabled={invalid} style={row} onPress={() => select(item)}>
               <View style={u.line}>
-                <Text numberOfLines={1} style={nameStyle}>/{item.name}</Text>
+                <Text numberOfLines={1} ellipsizeMode="middle" style={nameStyle}>/{item.name}{r.agent === 'codex' && isBtw(item) && ' · /side'}</Text>
                 <Text numberOfLines={1} style={[u.small, { color: p.sub, maxWidth: '46%' }]}>
                   {isBtw(item) ? t('slash.question') + ' · ' : item.args ? t('slash.args') + ' · ' : ''}{sourceName(item.source)}
                 </Text>

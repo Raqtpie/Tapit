@@ -12,6 +12,7 @@ import { Icon, Press, usePalette, u } from './design'
 type Props = { c: Client; r: Room }
 type Open = (file: FileTarget) => void
 const imageName = /\.(png|jpe?g|gif|webp|heic)$/i
+export const thumbnailSize = { width: 66, height: 94 }
 
 export function SentFiles({ names }: { names: string[] }) {
   const p = usePalette()
@@ -111,7 +112,7 @@ export function UploadedImage({ c,r,id,uri,open,thumbnail }: Props & FileRef & {
   }, [c, r, id, uri, online])
   return <Press compact label={thumbnail ?? t('chat.message.image')} onPress={() => open({uri, ref:{uri,id}})}
       disabled={!online || (!thumbnail && !source && !failed)}
-      style={{ ...u.center, borderRadius: thumbnail ? 9 : 14, overflow: 'hidden', ...(thumbnail ? { width: 66, height: 94, borderWidth: 0.5, borderColor: p.border } : generated ? {width:'100%', aspectRatio:failed ? undefined : ratio, height:failed ? 48 : undefined} : {width:180, height:failed ? 48 : 166}), backgroundColor:p.bubble }}>
+      style={{ ...u.center, borderRadius: thumbnail ? 9 : 14, overflow: 'hidden', ...(thumbnail ? { ...thumbnailSize, borderWidth: 0.5, borderColor: p.border } : generated ? {width:'100%', aspectRatio:failed ? undefined : ratio, height:failed ? 48 : undefined} : {width:180, height:failed ? 48 : 166}), backgroundColor:p.bubble }}>
     {failed ? <Icon icon="image" size={20} color={p.muted} /> : source
       ? <Image source={{uri:source}} style={{width:'100%',height:'100%'}} resizeMode="contain" onLoad={({nativeEvent:{source: img}}) => {
           if (generated && img.width && img.height) setRatio(Math.min(3, Math.max(0.65, img.width / img.height)))

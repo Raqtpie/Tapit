@@ -33,10 +33,15 @@ export function isCommandDraft(r: Room) {
   return !!query && query !== r.commandAsText?.query
 }
 
-export function matchesCommand(cmd: HostCommand, query: string, args: string) {
+export function matchesCommand(cmd: HostCommand, query: string, args: string, agent?: string) {
   const name = '/' + cmd.name.toLowerCase()
+  const side = agent === 'codex' && isBtw(cmd)
   // Never discard arguments or attach them to a different prefix match.
-  return args ? !!cmd.args && name === query : name.startsWith(query)
+  if (args) return !!cmd.args && (name === query || (side && query === '/side'))
+  if (name.startsWith(query) || (side && '/side'.startsWith(query))) return true
+  // A leaf-name search can find a qualified skill. Selection completes its
+  // full spelling before accepting arguments, even when two plugins match.
+  return cmd.source === 'plugin' && name.includes(':') && ('/' + name.split(':').at(-1)).startsWith(query)
 }
 
 const unsafe = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\p{Cs}]/u
@@ -211,7 +216,7 @@ export class SlashCommands {
     const draft = c.store.getState().draft
     const parsed = parseSlash(draft.text)
     if (!parsed || !this.current(r) || r.draft !== draft.text || !this.list?.items.includes(command) ||
-        !matchesCommand(command, parsed.query, parsed.args) || !validCommandArgs(parsed.args)) return
+        !matchesCommand(command, parsed.query, parsed.args, r.agent) || !validCommandArgs(parsed.args)) return
     this.review = undefined
     if (command.args && !parsed.args &&
         (isBtw(command) || draft.text.trimEnd() === draft.text || parsed.query !== '/' + command.name.toLowerCase())) {
