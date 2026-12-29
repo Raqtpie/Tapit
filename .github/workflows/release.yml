@@ -1,0 +1,245 @@
+name: Build and release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tapit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: '1.26.x'
+  NODE_VERSION: '22.23.2'
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      certificate: ${{ steps.meta.outputs.certificate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: meta
+        name: Check versions and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py prepare >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Test desktop agents and Go packages
+        run: |
+          node --test internal/agents/cc/mod/*.test.mjs
+          make check GOFLAGS='-mod=readonly -p=2'
+      - name: Package and smoke-test Apple silicon binaries
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          test "$(uname -m)" = arm64
+          make package
+          ./scripts/smoke.sh
+          test "$(bin/tapit-server --version)" = "tapit-server version $VERSION"
+          cp bin/tapit-server "dist/tapit-server-$VERSION-darwin-arm64"
+          cd dist
+          shasum -a 256 -c "tapit-$VERSION-darwin-arm64.tar.gz.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-mac
+          path: |
+            dist/*.tar.gz
+            dist/tapit-server-*
+          if-no-files-found: error
+          retention-days: 2
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build Linux relays
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            GOARCH="$arch" go build -trimpath -mod=readonly -o "dist/tapit-server-$VERSION-linux-$arch" ./cmd/tapit-server
+          done
+          server="dist/tapit-server-$VERSION-linux-amd64"
+          test "$("$server" --version)" = "tapit-server version $VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-linux
+          path: dist/tapit-server-*
+          if-no-files-found: error
+          retention-days: 2
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: mobile/app/package-lock.json
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check the mobile app
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm test
+      - name: Build and verify the unsigned Android ARM64 APK
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+          npm run release:android -- --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g'
+          python3 tool/check-native-config.py --platform android
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 tool/check-android-release.py "$apk"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          version=$(jq -r .expo.version app.json)
+          code=$(jq -r .expo.android.versionCode app.json)
+          grep -F "package: name='io.github.raqtpie.tapit' versionCode='$code' versionName='$version'" "$RUNNER_TEMP/badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-android
+          path: mobile/app/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 2
+
+  # No checkout or project build runs in the job with the signing key.
+  sign:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [prepare, android, mac, linux]
+    environment: release
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-android
+          digest-mismatch: error
+      - name: Sign and verify the production APK
+        env:
+          KEYSTORE_B64: ${{ secrets.TAPIT_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.TAPIT_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TAPIT_ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.TAPIT_ANDROID_KEY_PASSWORD }}
+          CERTIFICATE: ${{ needs.prepare.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          key="$RUNNER_TEMP/tapit-release.p12"
+          trap 'rm -f "$key"' EXIT
+          : "${KEYSTORE_B64:?Missing release keystore}" "${STORE_PASS:?Missing store password}"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          unset KEYSTORE_B64
+          export KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias "${KEY_ALIAS:-tapit-release}" \
+            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false \
+            --out signed.apk app-release-unsigned.apk
+          unset KEY_PASS STORE_PASS
+          "$tools/apksigner" verify --verbose --print-certs signed.apk > "$RUNNER_TEMP/cert.txt"
+          test "$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert.txt")" = "$CERTIFICATE"
+          "$tools/zipalign" -c -P 16 4 signed.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-signed
+          path: signed.apk
+          if-no-files-found: error
+          retention-days: 2
+
+  bundle:
+    needs: [prepare, mac, linux, android, sign]
+    if: >-
+      !cancelled() && !failure() &&
+      (github.event_name == 'workflow_dispatch' || needs.sign.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: incoming
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Validate files and generate SHA256SUMS
+        run: python3 scripts/release.py bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tapit-${{ needs.prepare.outputs.version }}-${{ github.event_name == 'push' && 'release' || 'unsigned' }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [prepare, bundle]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tapit-${{ needs.prepare.outputs.version }}-release
+          path: dist
+          digest-mismatch: error
+      - name: Publish the verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py publish

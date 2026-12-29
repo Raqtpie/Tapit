@@ -43,6 +43,29 @@ npm test
 
 The [mobile build guide](mobile/app/README.md) covers native builds and the checks that require generated Android or iOS projects. Keep UI strings in both languages and include a screenshot for visual changes. If you change a Claude Code Mod source module, follow its [build instructions](internal/agents/cc/mod/README.md#开发和构建) to refresh the embedded artifact.
 
+## Build and release
+
+Run **Actions → Build and release → Run workflow** to test a commit. The
+manual run skips production signing and publication, even when run on a tag.
+Download `tapit-<version>-unsigned` from the run for the Mac CLI, three relays,
+unsigned Android ARM64 APK and `SHA256SUMS`. The unsigned APK is for inspection.
+
+For a release, commit the version changes, Android build number, download
+links and bilingual changelog on `main` first. Push a new stable `vX.Y.Z` tag
+on that commit. The workflow checks the version against Latest, runs the
+builds, verifies the APK certificate and compares each uploaded asset with
+its local SHA-256 before publishing the draft. Reruns can resume a matching
+draft. Published releases are never overwritten.
+
+Before the first tagged build, restrict the GitHub `release` environment to
+release tags and configure its environment secrets. Use
+`TAPIT_ANDROID_KEYSTORE_BASE64` for the base64-encoded production PKCS#12
+keystore and `TAPIT_ANDROID_STORE_PASSWORD` for its password. Set
+`TAPIT_ANDROID_KEY_ALIAS` if the alias differs from `tapit-release`, and
+`TAPIT_ANDROID_KEY_PASSWORD` if the key has a separate password. Only the
+isolated signing job receives these values. The fingerprint must match
+[SECURITY.md](SECURITY.md#android-releases).
+
 ## Commit messages
 
 Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) with a short, imperative English subject. Use `type: summary` for a project-wide change or `type(scope): summary` for a specific component. Keep each commit focused on one change.
