@@ -207,7 +207,6 @@ export const en: Record<CopyKey, string> = {
   'receipt.steered': 'Submitted to the current task',
   'note.steerRejected': 'The current task did not accept the message. It has been kept.',
   'note.steerUnknown': 'Delivery is unconfirmed. Check the chat before retrying. There is no automatic resend.',
-  'note.steerTextOnly': 'Steering keeps the current model and permissions. Slash commands cannot steer a turn.',
   'permission.confirmElevated': 'This chat may run commands, read and write files, and access the network without asking. Change permissions?',
   'permission.fullHint': 'Allows access to files and the network. Use only for trusted tasks.',
   'permission.agyReview': 'Request Review',
@@ -576,7 +575,9 @@ export const en: Record<CopyKey, string> = {
 
   'note.actionUnconfirmed': 'The last action was not confirmed. Sync first.',
   'note.resynced': 'Synced. Check the last result. Nothing was resent.',
-  'note.ccHistoryPending': 'Waiting for Claude Desktop. Try /reload-plugins on the computer.',
+  'note.ccDesktopOffline': 'Claude Desktop is unavailable. Open it on your computer and retry once it’s ready.',
+  'note.ccWaking': 'Waking the Claude session…',
+  'note.ccHistoryPending': 'Couldn’t connect to this session. Check that Claude Desktop is open and try again.',
   'note.historyIncomplete': 'Latest messages are unavailable. Retrying automatically.',
   'note.historyOlderUnavailable': 'Earlier messages are unavailable. Your current messages are still here.',
   'note.ccSyncPending': 'Waiting for Claude Desktop…',

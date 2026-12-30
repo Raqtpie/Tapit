@@ -79,8 +79,10 @@ export class MessageQueue {
     return true
   }
   canSteer(r: Room, item?: Queued) {
-    if (!item && (isCommandDraft(r) ||
-        ((r.agent === 'cc' || r.agent === 'agy') && r.draft.trimStart().startsWith('/')))) return false
+    if (!item && isCommandDraft(r)) return false
+    // CC and AGY reject slash-prefixed steers even when queued as literal text.
+    const text = item?.text ?? r.draft
+    if ((r.agent === 'cc' || r.agent === 'agy') && text.trimStart().startsWith('/')) return false
     return !r.action && !r.picking && this.steerTarget(r, item)
   }
   private steerTarget(r: Room, item?: Queued) {
@@ -100,9 +102,8 @@ export class MessageQueue {
     const files = item ? item.attachments : r.attachments
     const text = item ? item.text.trim() : draftText(r)
     if (!text) return false
-    const command = (r.agent === 'cc' || r.agent === 'agy') && text.startsWith('/')
-    if (utf8Length(text) > 16384 || command) {
-      r.noteKey = command ? 'note.steerTextOnly' : 'note.messageTooLarge'
+    if (utf8Length(text) > 16384) {
+      r.noteKey = 'note.messageTooLarge'
       this.client.emit()
       return false
     }

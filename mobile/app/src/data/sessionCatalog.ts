@@ -19,7 +19,7 @@ export class SessionCatalog {
       const catalogAtRequest = this.catalogRequest
       const page = await this.ctx.connection.rpc('session.list', body)
       if (ticket !== this.readinessRequest || this.appliedCatalog > catalogAtRequest) return
-      return page?.type === 'session.snapshot' ? page : undefined
+      return page?.type === 'session.snapshot' || page?.type === 'session.result' ? page : undefined
     }, (r, g, p) => this.updateDraft(r, g, p))
   }
   private readonly threads = new WeakMap<Thread[], Map<string, Thread>>()
@@ -238,6 +238,7 @@ export class SessionCatalog {
     const byId = new Map<string, Thread>()
     this.threads.set(group.sessions, byId)
     const activity = agent.capabilities.includes('session.activity')
+    const repeatsProjects = name === 'codex' || name === 'agy'
     let failed = false
     let offset = 0
     for (;;) {
@@ -264,7 +265,7 @@ export class SessionCatalog {
         group.projects = page.body.projects ?? []
         group.models = page.body.models ?? []
         group.startDefault = draftDefault(agent, page.body)
-      } else if (agent.name === 'codex' || agent.name === 'agy') {
+      } else if (repeatsProjects) {
         // Both agents repeat the complete project scope on every page. A changed
         // scope invalidates the earlier rows and their creation permissions.
         const projects = page.body.projects ?? []
@@ -313,7 +314,7 @@ export class SessionCatalog {
     // A usable but incomplete first visit can render immediately and heal
     // on the next heartbeat. Verify before replacing an existing catalog.
     const unstable = failed || (!!group.partial && (!group.sessions.length || !!prior))
-    const verify = lost || ((offset > 0 || agent.name === 'codex' || agent.name === 'agy') && unstable)
+    const verify = lost || ((offset > 0 || repeatsProjects) && unstable)
     return { group, verify }
   }
   private async verifiedGroup(agent: Agent, current: () => boolean) {
@@ -476,7 +477,7 @@ export class SessionCatalog {
       // inScope stays false until the same agent, project and ID return.
       if (r.id && !this.thread(r) && (unavailable.has(r.agent) || this.group(r.agent)?.partial)) {
         this.ctx.state.suspendRoom(r)
-        if (!r.uncertain) r.noteKey = r.agent === 'cc' && !this.isCLI(r) ? 'note.ccSyncPending' : 'note.stateUnavailable'
+        if (!r.uncertain) r.noteKey = this.isClaudeDesktop(r) ? 'note.ccSyncPending' : 'note.stateUnavailable'
         this.client.permissions.clear()
         this.client.modelSettings.clear()
       } else {
@@ -531,6 +532,11 @@ export class SessionCatalog {
   isCLI(r: Room) {
     return r.agent === 'cc' && this.project(r)?.origin === 'cli' &&
       !!this.group('cc')?.capabilities.includes('session.origins')
+  }
+  // Legacy Claude projects have no origin. Only an explicitly negotiated CLI
+  // origin changes their routing. Individual operations still need their offers.
+  isClaudeDesktop(r: Room) {
+    return r.agent === 'cc' && !this.isCLI(r)
   }
   async refreshModels(r: Room) {
     const group = this.group(r.agent)

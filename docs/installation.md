@@ -4,7 +4,7 @@
 
 ## 平台与构建
 
-[v0.4.1 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
+[v0.4.2 安装包](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.2)支持 Apple 芯片 Mac 和 Android ARM64。Linux 可运行中继，Windows amd64 做命令行工具编译检查。三家桌面 Agent 的接入方式依赖 macOS。iOS 提供原生工程配置与源码，需要完整的 Xcode、iOS SDK 和 CocoaPods。
 
 正式 Android 客户端的应用 ID 为 `io.github.raqtpie.tapit`。旧的 Tapit Preview 单独安装，迁移时请在正式版重新配对。正式版升级请保留原应用及其数据，直接安装后续同签名版本。
 
@@ -45,7 +45,7 @@ CLI 的安装记录为相邻的 `.tapit-install.json`，包含版本、二进制
 
 只用一部开启 USB 调试的 Android 手机或一个 ARM64 模拟器即可。连接手机并在电脑上确认 `adb devices` 能看到它。如果有多台设备，请用 `adb -s 序列号 reverse …` 指定一台。
 
-若使用发布包，在下载目录运行 `chmod +x tapit-server-0.4.1-darwin-arm64` 和 `./tapit-server-0.4.1-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
+若使用发布包，在下载目录运行 `chmod +x tapit-server-0.4.2-darwin-arm64` 和 `./tapit-server-0.4.2-darwin-arm64 --listen 127.0.0.1:7788`。若使用源码构建，则在仓库根目录运行下方命令。保留中继所在的终端。
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788
@@ -120,6 +120,8 @@ tapit plugins list
 - 新服务健康或版本检查失败时尝试恢复旧文件和原服务。回退只覆盖此次程序文件替换，不回滚 SQLite 迁移或 Agent 执行的工具操作。突然断电、强杀、磁盘故障不能保证整个过程原子完成。若报告残余锁或备份，先确认没有另一个安装进程，并保留备份作排查。
 
 ## Claude Desktop 新建诊断
+
+Claude Desktop 更新后，手机可能仍能看到旧会话，但没有在线引擎。保持 Claude Desktop 运行，在手机点开需要的会话，等待约 20 秒。若显示未就绪，请先在电脑上打开应用，等启动完成后在手机点「重试」。此过程可能切换桌面的 Code 页面，不会发送草稿。[查看唤醒流程](../internal/agents/cc/mod/README.md#打开休眠会话)
 
 运行 `tapit doctor`。已接入 CC 时会列出在线和空闲的桌面会话数。项目序号按照接入顺序编号，单独指定的普通对话目录排在最后。`tapit doctor --json` 的 `cc_creation` 对象只包含状态和数量，不含目录、标题、模型、规则原文或账户字段。不会启动新的 Claude 进程、发送模型消息或请求批准。未接入 CC 的电脑不显示这一段。
 

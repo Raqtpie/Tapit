@@ -1,5 +1,5 @@
 import { isScratchProject } from './projects.ts'
-import type { Agent, Client, Group, Json, Project, Room } from './client.ts'
+import type { Agent, Client, Group, Json, Project, Reply, Room } from './client.ts'
 
 export function supportsStartRecovery(agent?: Agent) {
   return agent?.name === 'cc' && agent.capabilities.includes('session.prepare-start')
@@ -39,12 +39,12 @@ export function desktopStartHint(g: Group | undefined, online: boolean) {
   return hasSession ? 'sessions.ccStartUnavailable' : 'sessions.ccNeedsSession'
 }
 
-type Host = Pick<Client, 'active' | 'capability' | 'group' | 'project'>
-type Snapshot = { type: string; body: { agent?: string; projects?: Project[] } }
+type Host = Pick<Client, 'active' | 'capability' | 'group' | 'project' | 'emit'>
+type Snapshot = Extract<Reply, { type: 'session.snapshot' | 'session.result' }>
 type Visit = { room: Room; openedAt: number; lastRead: number; reading?: Promise<void> }
 
-// Preparing Desktop may change the active window. Only a tap on New Chat
-// can request it. Refreshes, app resumes, and reconnects only read readiness.
+// Only New Chat and an explicit retry may change the desktop window.
+// Refreshes, app resumes and reconnects only read readiness.
 export class StartRecovery {
   private host: Host
   private list: (body: Json) => Promise<Snapshot | undefined>
@@ -61,6 +61,18 @@ export class StartRecovery {
   }
   pending(r: Room) {
     return this.visit?.room === r ? this.visit.reading : undefined
+  }
+  async retry(r: Room) {
+    const visit = this.visit
+    if ((visit && visit.room !== r) || r.noteKey !== 'note.ccDesktopOffline') return
+    const version = r.version
+    if (visit?.reading) await visit.reading
+    if (this.visit !== visit || this.host.active !== r || r.id || r.version !== version ||
+        r.action || r.uncertain || r.noteKey !== 'note.ccDesktopOffline') return
+    this.clear()
+    r.noteKey = undefined
+    this.host.emit()
+    await this.read(r, 'open')
   }
   async notDispatched(r: Room) {
     const g = this.host.group(r.agent), p = this.host.project(r)
@@ -108,6 +120,11 @@ export class StartRecovery {
       const project = this.host.project(r)
       if (!current || !desktopTarget(current, project) || p.id !== project.id ||
           (current !== g && !canOpenDraft(current, project))) return
+      if (prepare && reply?.type === 'session.result' && !reply.body.accepted && reply.body.code === 'desktop_offline') {
+        r.noteKey = 'note.ccDesktopOffline'
+        this.host.emit()
+        return
+      }
       const projects = reply?.type === 'session.snapshot' && reply.body.agent === 'cc'
         ? reply.body.projects : undefined
       const target = projects?.length === 1 ? projects[0] : undefined
@@ -115,6 +132,10 @@ export class StartRecovery {
         if (recheck && current === g)
           this.publish(r, current, { ...project, can_create: false, can_prepare: false, start_models: undefined })
         return
+      }
+      if (r.noteKey === 'note.ccDesktopOffline' && (target.can_create || !target.can_prepare)) {
+        r.noteKey = undefined
+        this.host.emit()
       }
       const models = target.can_create ? target.start_models : undefined
       this.publish(r, current, { ...project, can_create: target.can_create, can_prepare: target.can_prepare === true,

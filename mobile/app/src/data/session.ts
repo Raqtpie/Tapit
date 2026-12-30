@@ -4,6 +4,7 @@ import { type PermissionSnapshot, type PermissionMode } from './permissions.ts'
 import { type QuestionForm, type QuestionRequest } from './questions.ts'
 import type { ChangePage, ChangeScope, SessionContext, TurnStep } from './telemetry.ts'
 import { t, type CopyKey, type LanguageMode } from '../i18n.ts'
+
 export type Json = Record<string, unknown>
 export interface Bridge {
   push?: import('./push.ts').PushBridge
@@ -121,6 +122,11 @@ export type Entry = {
   sent_at_ms?: number
   duration_ms?: number
 }
+export function isDesktopSyncNote(key: CopyKey | undefined) {
+  return key === 'note.ccHistoryPending' || key === 'note.ccSyncPending' ||
+    key === 'note.ccWaking' || key === 'note.ccDesktopOffline'
+}
+
 export type Phase = 'unknown' | 'waiting' | 'running' | 'pending' | 'completed' | 'cancelled' | 'failed'
 export type Page = {
   type: 'session.page'

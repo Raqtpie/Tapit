@@ -30,12 +30,13 @@ func hostInstallPath(path string) string {
 	return hostProjectPath(path)
 }
 
-// Query only the running app's LaunchServices serial number. Don't open
-// Desktop on an absent, ambiguous or changed app instance.
+// Capture the LaunchServices identity only after Desktop has registered
+// and entered its main run loop. An updater may have started a new process
+// before it can receive session links.
 func desktopInstance(ctx context.Context) string {
 	check, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(check, "/usr/bin/lsappinfo", "find", "bundleid="+claudeDesktopBundle)
+	cmd := exec.CommandContext(check, "/usr/bin/lsappinfo", "find", "bundleid="+claudeDesktopBundle, "isregistered=true", "isready=true")
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	raw, err := cmd.Output()
 	asn := strings.TrimSpace(string(raw))

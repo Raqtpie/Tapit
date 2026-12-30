@@ -165,3 +165,54 @@ func TestCCPrepareStartResponseProjection(t *testing.T) {
 		}
 	}
 }
+
+type sleepingDesktop struct {
+	*prepareRuntime
+	calls int
+}
+
+func (s *sleepingDesktop) History(context.Context, session.History) (session.Page, error) {
+	s.calls++
+	return session.Page{}, s.err
+}
+
+func TestHistoryWakeReturnsStatusOnlyOnClaimedAction(t *testing.T) {
+	rt := &sleepingDesktop{prepareRuntime: &prepareRuntime{capabilities: []string{"session.history"}}}
+	db := &stopStore{seen: map[string]bool{}}
+	call := func(name, id string, wake bool) session.Result {
+		reg := agents.Registry{prepareAdapter{name: name, runtime: rt}}
+		f := negotiatedRequest(t, id, name, protocol.SessionHistory{SessionID: "sleeping", Wake: wake}, "session.history")
+		return deviceReply(t.Context(), db, repo.Link{DeviceID: "test-phone"}, f, reg).(session.Result)
+	}
+	rt.err = agents.ErrDesktopOffline
+	if got := call("cc", "passive", false); got.Code != "not_available" || len(db.seen) != 0 {
+		t.Fatal(got)
+	}
+	if got := call("cc", "initial", true); got.Accepted || got.Code != "desktop_offline" {
+		t.Fatal(got)
+	}
+	rt.err = agents.ErrDesktopWaking
+	if got := call("cc", "initial", true); got.Code != "duplicate_or_revoked" {
+		t.Fatal(got)
+	}
+	if got := call("cc", "retry", true); got.Accepted || got.Code != "desktop_waking" {
+		t.Fatal(got)
+	}
+	if got := call("codex", "other", true); got.Code != "not_available" || rt.calls != 3 {
+		t.Fatal(got, rt.calls)
+	}
+}
+
+func TestOfflineDraftNoticeRequiresClaimedPrepare(t *testing.T) {
+	rt := &prepareRuntime{capabilities: []string{"session.list", "session.start", "message.start-options", "session.prepare-start"}, err: agents.ErrDesktopOffline}
+	db := &stopStore{seen: map[string]bool{}}
+	registry := agents.Registry{prepareAdapter{name: "cc", runtime: rt}}
+	for _, prepare := range []bool{false, true} {
+		q := session.List{Agent: "cc", Project: "p", IncludeStartRecovery: true, IncludeStartModels: true, PrepareStart: prepare}
+		f := ccPrepareFrame(t, "visit", q)
+		got := deviceReply(t.Context(), db, repo.Link{DeviceID: "phone"}, f, registry).(session.Result)
+		if got.Accepted || (got.Code == "desktop_offline") != prepare || db.seen["visit"] != prepare {
+			t.Fatal(got)
+		}
+	}
+}

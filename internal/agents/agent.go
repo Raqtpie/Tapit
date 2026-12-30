@@ -31,6 +31,8 @@ var (
 	ErrPromptNotSubmitted      = errors.New("host did not accept the prompt")
 	ErrStartNotDispatched      = errors.New("session creation was not dispatched to the host")
 	ErrContinuationUnavailable = errors.New("this continuation was not dispatched")
+	ErrDesktopOffline          = errors.New("desktop application is not ready")
+	ErrDesktopWaking           = errors.New("waiting for the desktop session to reconnect")
 	ErrDesktopConfirmation     = errors.New("permission change pending confirmation by the desktop")
 	ErrApprovalUnavailable     = errors.New("approval is no longer available")
 )
@@ -89,6 +91,18 @@ type UsageProvider interface {
 // An empty or absent key requires a fresh observation on each hello.
 type UsageSource interface {
 	UsageSource() string
+}
+
+// WakeActivityReader lists activity for push notifications without opening
+// sleeping sessions. A runtime may support this independently of WakeStatusReader.
+type WakeActivityReader interface {
+	WakeActivity(context.Context) ([]session.Info, error)
+}
+
+// WakeStatusReader observes the current turn without opening a conversation.
+// A desktop-only prompt is informational and does not authorize a decision.
+type WakeStatusReader interface {
+	WakeStatus(context.Context, string) (turn string, ref approval.Ref, desktop bool, err error)
 }
 
 // SessionManager implements only the operations explicitly offered by the

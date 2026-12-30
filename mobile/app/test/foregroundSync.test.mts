@@ -455,3 +455,88 @@ test('an AGY drawer reuses an in-flight catalog and verifies a transient first-p
   assert.equal(c.store.getState().draft.text, 'protected')
   assert.equal(c.group('agy')!.projects.at(-1)?.id, 'fresh')
 })
+
+test('an explicit Claude visit reports offline, retries only by tap and restores a sleeping session', async t => {
+  const { c, hooks, tick, requests, open } = rig(t, 'cc')
+  const ready = { ...hooks }
+  hooks.read = () => unavailable
+  hooks.history = () => frame('session.result', { accepted: false, code: 'desktop_offline' })
+  await c.start()
+  const r = c.all[0]
+  const wakes = () => requests('session.history').filter(q => q.body.wake).map(q => q.body.session_id)
+  r.draft = 'unsent'
+  r.queue = [{ text: 'for later' }]
+  await open(r)
+  assert.equal(r.noteKey, 'note.ccDesktopOffline')
+  assert.deepEqual(wakes(), [r.id])
+  hooks.history = () => unavailable
+  await tick(3200)
+  assert.equal(r.noteKey, 'note.ccDesktopOffline')
+  assert.deepEqual(wakes(), [r.id])
+  hooks.history = () => frame('session.result', { accepted: false, code: 'desktop_waking' })
+  await c.resync(r)
+  assert.equal(r.noteKey, 'note.ccWaking')
+  hooks.history = () => unavailable
+  for (let i = 0; i < 5; i++) await tick(3100)
+  assert.equal(r.noteKey, 'note.ccWaking')
+  assert.ok(requests('session.history').length > 3)
+  assert.equal(r.loaded, false)
+  hooks.read = ready.read
+  hooks.history = id => frame('session.page', { session_id: id, entries: [{ step: 1, role: 'user', text: 'before' }] })
+  await tick(3200)
+  assert.equal(r.noteKey, undefined)
+  assert.equal(r.loaded, true)
+  assert.equal(r.phase, 'completed')
+  assert.equal(r.history[0].text, 'before')
+  assert.equal(r.draft, 'unsent')
+  assert.ok(r.paused && r.queue.length === 1)
+  assert.deepEqual(wakes(), [r.id, r.id])
+  assert.ok(requests('model.read').length && requests('permission.read').length)
+  assert.ok(!requests('message.send').length && !requests('session.start').length)
+})
+
+test('a stale Claude wake reply and reconnect cannot reactivate the prior visit', async t => {
+  const { c, hooks, requests, open } = rig(t, 'cc')
+  const prior = Promise.withResolvers<Json>()
+  hooks.history = id => id === 'a' ? prior.promise : frame('session.page', { session_id: id, entries: [] })
+  await c.start()
+  const [a,b] = c.all
+  await open(a)
+  await open(b)
+  prior.resolve(frame('session.result', { accepted: false, code: 'desktop_waking' }))
+  await flush()
+  assert.equal(c.active, b)
+  assert.equal(b.noteKey, undefined)
+  assert.equal(a.noteKey, undefined)
+  c.setForeground(false)
+  c.setForeground(true)
+  await flush()
+  assert.deepEqual(requests('session.history').filter(q => q.body.wake).map(q => q.body.session_id), [a.id, b.id])
+})
+
+test('Claude wake receipts do not change the behavior of other hosts', async t => {
+  const { c, hooks, requests, open } = rig(t, 'agy')
+  hooks.history = () => frame('session.result', { accepted: false, code: 'desktop_offline' })
+  hooks.read = () => unavailable
+  await c.start()
+  const r = c.all[0]
+  await open(r)
+  assert.equal(c.isClaudeDesktop(r), false)
+  assert.equal(r.noteKey, 'note.stateUnavailable')
+  assert.ok(!requests('session.history').some(q => q.body.wake))
+})
+
+test('an uncertain write cannot wake Claude or lose its warning during recovery', async t => {
+  const { c, hooks, requests, open } = rig(t, 'cc')
+  hooks.read = hooks.history = () => unavailable
+  await c.start()
+  const r = c.all[0]
+  r.uncertain = true
+  r.noteKey = 'note.actionUnconfirmed'
+  await open(r)
+  await c.resync(r)
+  assert.equal(r.noteKey, 'note.actionUnconfirmed')
+  assert.equal(r.uncertain, true)
+  assert.ok(!requests('session.history').some(q => q.body.wake))
+  assert.ok(!requests('message.send').length)
+})

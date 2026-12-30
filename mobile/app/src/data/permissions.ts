@@ -20,7 +20,7 @@ export type PermissionSnapshot = {
 }
 
 type Request = (type: 'permission.read' | 'permission.set', body: Json, room: Room) => Promise<unknown>
-type PermissionHost = Pick<Client, 'active' | 'capability' | 'emit' | 'subscribe' | 'modelSettings' | 'isCLI' | 'project'>
+type PermissionHost = Pick<Client, 'active' | 'capability' | 'emit' | 'subscribe' | 'modelSettings' | 'isCLI' | 'isClaudeDesktop' | 'project'>
 type Scope = {
   room: Room
   value?: PermissionSnapshot
@@ -225,7 +225,7 @@ export class PermissionSync {
       !this.host.modelSettings.changing(r) && !value.plan_exit &&
       ((r.agent === 'codex' && value.mode !== 'custom') ||
        (r.agent === 'agy' && this.availableAGYPresets(r, value).some(m => m !== value.mode)) ||
-       (r.agent === 'cc' && !this.host.isCLI(r) && value.mode !== 'plan' && value.mode !== 'dontAsk'))
+       (this.host.isClaudeDesktop(r) && value.mode !== 'plan' && value.mode !== 'dontAsk'))
   }
   private availableAGYPresets(r: Room, value: PermissionSnapshot): readonly PermissionMode[] {
     if (value.choices.length) return value.choices
@@ -374,7 +374,7 @@ export class PermissionSync {
     return s.reading
   }
   supportsPlanExit(r: Room) {
-    return r.agent === 'cc' && !this.host.isCLI(r) &&
+    return this.host.isClaudeDesktop(r) &&
       this.host.capability(r, 'permission.plan-exit')
   }
   private async fetch(r: Room) {

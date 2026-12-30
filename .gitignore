@@ -10,6 +10,7 @@ coverage.out
 .env.*
 !.env.example
 .DS_Store
+/.idea/
 # Tapit identity and disposable Android pairing artifacts
 identity.pem
 relay-*.key

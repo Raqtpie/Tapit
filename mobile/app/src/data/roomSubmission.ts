@@ -167,7 +167,7 @@ export class RoomSubmission {
       r.receiptKey = 'receipt.startNotDispatched'
       this.client.emit()
       if (this.client.active === r) {
-        if (r.agent !== 'cc' || this.ctx.catalog.isCLI(r) || !this.ctx.catalog.capability(r, 'session.prepare-start')) {
+        if (!this.ctx.catalog.isClaudeDesktop(r) || !this.ctx.catalog.capability(r, 'session.prepare-start')) {
           this.client.emit()
           await this.ctx.catalog.refreshModels(r)
         } else await this.ctx.catalog.startRecovery.notDispatched(r)

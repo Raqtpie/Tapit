@@ -40,7 +40,7 @@ The installer places `tapit` in `~/.local/bin` and leaves your shell files alone
 
 ## Android app
 
-Install the signed ARM64 APK from [GitHub Releases](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1). Tapit Preview uses a different application ID. Pair the new app first and revoke the old pairing once you have confirmed the new one. For future upgrades, install the new Tapit APK over the existing app without clearing its data.
+Install the signed ARM64 APK from [GitHub Releases](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.2). Tapit Preview uses a different application ID. Pair the new app first and revoke the old pairing once you have confirmed the new one. For future upgrades, install the new Tapit APK over the existing app without clearing its data.
 
 ### Build from source
 
@@ -58,7 +58,7 @@ Keep Metro running for this development build. Expo Go cannot load the native Ta
 
 For an Android emulator or a USB-connected phone, `adb reverse` lets the app reach the Mac’s loopback relay. Keep the device connected. If several devices are attached, select one with `adb -s SERIAL reverse …`.
 
-For the downloaded Mac relay, run `chmod +x tapit-server-0.4.1-darwin-arm64` and `./tapit-server-0.4.1-darwin-arm64 --listen 127.0.0.1:7788` in the download directory. Keep it running. If you built from source, run this instead from the repository root.
+For the downloaded Mac relay, run `chmod +x tapit-server-0.4.2-darwin-arm64` and `./tapit-server-0.4.2-darwin-arm64 --listen 127.0.0.1:7788` in the download directory. Keep it running. If you built from source, run this instead from the repository root.
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788
@@ -150,6 +150,7 @@ If you upgraded the CLI, check `tapit plugins list` for outdated plugins. When t
 | Empty projects | Confirm the same desktop account, project scope and agent instance. Open the session in the desktop app. Check `tapit plugins list`. |
 | Codex is offline | Run `tapit status`. For `waiting-for-desktop`, open Desktop from the Dock. If `private` persists after startup, finish your work, quit with ⌘Q and open Desktop again. For `offline` or `conflict`, check the login item and any other Codex launch settings. For `restart-required`, [activate the upgrade](#upgrade-the-cli-and-plugins). |
 | Claude deletion is pending | Check the chat named on the phone or look for **Awaiting input** in Claude Desktop. Respond there, then refresh **Chats**. Check the result before requesting deletion again. |
+| Claude shows chats but no active engine | Open Claude Desktop on the Mac, then tap the chat on the phone. Allow about 20 seconds for the session to reconnect. If Desktop is still starting, tap Retry once it is ready. This may switch the Code page on the Mac. Drafts stay on the phone. |
 | Claude cannot start a session | Run `tapit doctor`. If the Mod was installed while a session was open, use `/reload-plugins` in that session. Make sure an eligible session is idle and the host allows creation. |
 | A tool is waiting on the computer | Check the original desktop prompt. Some request types require desktop confirmation. After an uncertain result, check the session before resending. |
 | No background notification | Push is optional and off by default. A short Android background connection is separate from [push delivery](push-delivery.md). |

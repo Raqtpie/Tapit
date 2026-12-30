@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.2](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.2) · 2026-12-30
+
+**Open a sleeping Claude Code conversation from your phone after a Desktop update.**
+
+- With Claude Desktop running, tap a conversation to reconnect its engine. If all engines are asleep, Tapit may briefly open a blank Code page on the Mac before returning to the selected conversation. Allow about 20 seconds.
+- If Claude Desktop is closed or still starting, open it on your Mac and tap **Retry** on the phone. Your draft stays on the phone until you send it. Background refreshes and reconnects do not initiate a wake.
+- In Claude Code and Antigravity, queued text starting with `/` no longer shows an unavailable option to steer the current task. You can still queue paths such as `/tmp/report.txt` as plain text for the next turn. Codex behavior is unchanged.
+
+**Upgrading from 0.4.1** requires the Android update and the [Mac CLI and device service](https://github.com/Raqtpie/Tapit/blob/v0.4.2/docs/getting-started.md#upgrade-the-cli-and-plugins). To keep your current Codex helper running, use `./tapit upgrade --skip-codex-worker` from the verified Mac package. Existing pairings and the Claude Code and Antigravity plugins carry over.
+
+### 中文
+
+**Claude Desktop 更新后，手机可以按需唤醒休眠的 Claude Code 会话。**
+
+- 保持 Claude Desktop 运行，在手机点开会话即可尝试恢复。若所有引擎都已休眠，Mac 可能短暂显示 Code 空白页，再回到选中的会话。整个过程请预留约 20 秒。
+- 如果 Claude Desktop 已退出或还没就绪，请在 Mac 上打开应用，等启动完成后在手机点「重试」。草稿会保留，点发送后才会提交。后台刷新和重连不会主动唤醒会话。
+- 在 Claude Code 和 Antigravity 中，以 `/` 开头的排队消息不再显示无法执行的「立即用于当前任务」。像 `/tmp/report.txt` 这样的路径仍可按普通文本排到下一轮。Codex 的行为保持不变。
+
+**从 0.4.1 升级**时，请更新 Android 应用和 [Mac CLI 与设备后台](https://github.com/Raqtpie/Tapit/blob/v0.4.2/docs/installation.md#升级与版本检查)。如需保留现有 Codex 辅助程序，在校验后的 Mac 包目录运行 `./tapit upgrade --skip-codex-worker`。无需重新配对，也无需更新 Claude Code 和 Antigravity 插件。
+
 ## [0.4.1](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1) · 2026-12-30
 
 **Claude Code now shows more custom model names and keeps follow-up messages in order.**
