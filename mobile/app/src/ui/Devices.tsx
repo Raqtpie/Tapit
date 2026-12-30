@@ -104,6 +104,7 @@ export function Devices({ c, onSelected }: { c: Client; onSelected: () => void }
                         ? t('device.offline')
                         : t('device.connecting')
                     : t('device.offline')}
+                  {online && c.transport && (' · ' + t(c.transport === 'lan' ? 'device.lan' : 'device.relay'))}
                 </Text>
               </View>
               {active ? (

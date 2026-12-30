@@ -24,6 +24,7 @@ const text =
   /^(?:dockerfile|makefile)(?:\.|$)|\.(md|mdx|txt|go|py|tsx?|jsx?|[mc][jt]s|json[cl]?|html?|s?css|sh|bash|zsh|yml|yaml|ini|toml|sql|log|csv|rs|java|kts?|swift|cc|cpp|c|h|hpp|cs|m|mm|rb|php|xml|patch|diff|vue|svelte|dart|lua|graphql|proto|ps1)$/i
 const image = /\.(png|webp|gif|jpe?g)$/i
 const androidDocument = () => requireNativeModule<{
+  installerEnabled?: boolean
   saveDownload(uri: string): Promise<void>
   openReply(uri: string): Promise<void>
 }>('TapitDocument')
@@ -97,7 +98,8 @@ function FileContent({ client, room, target, close, select }: Props & { select?:
         )
         if (file.size !== size || !current()) throw Error('unavailable')
         const body = text.test(name) && size <= 4 * 1024 * 1024 ? await file.text() : undefined
-        const action = select ? undefined : replyOpenAction(name, Platform.OS)
+        const action = select ? undefined : replyOpenAction(name, Platform.OS,
+          Platform.OS === 'android' && androidDocument().installerEnabled === true)
         const supported = action !== 'quickLook' || await file.canPreview().catch(() => false)
         if (!disposed) setLoaded({ file, body, action: supported ? action : undefined })
       } catch {

@@ -25,9 +25,9 @@ export type FileTarget = { uri: string; ref?: FileRef; gallery?: FileRef[]; inde
 
 // Keep interactive documents inside the offline viewer. Other files can be
 // handed to Android or, when supported, to iOS Quick Look on an explicit tap.
-export function replyOpenAction(name: string, platform: string) {
+export function replyOpenAction(name: string, platform: string, installerEnabled = false) {
   if (!name || /\.(?:html?|xhtml|svgz?)$/i.test(name)) return
-  if (/\.apk$/i.test(name)) return platform === 'android' ? 'installer' : undefined
+  if (/\.apk$/i.test(name)) return platform === 'android' && installerEnabled ? 'installer' : undefined
   if (platform === 'android') return 'viewer'
   if (platform === 'ios') return 'quickLook'
 }

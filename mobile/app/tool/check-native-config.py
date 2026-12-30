@@ -10,6 +10,7 @@ Verify the signature of a built artifact separately.
 """
 import argparse
 import json
+import os
 import plistlib
 import re
 from pathlib import Path
@@ -58,6 +59,11 @@ def check_android(expo):
     manifest = ElementTree.parse(main / 'AndroidManifest.xml')
     app = manifest.find('application')
     ns = '{http://schemas.android.com/apk/res/android}'
+    channel = os.environ.get('TAPIT_ANDROID_CHANNEL', 'github')
+    require(channel in ('github', 'play'), 'Unknown Android distribution channel')
+    installer = [p.get('{http://schemas.android.com/tools}node') for p in manifest.findall('uses-permission')
+                 if p.get(ns + 'name') == 'android.permission.REQUEST_INSTALL_PACKAGES']
+    require(installer == (['remove'] if channel == 'play' else [None]), 'Incorrect installer permission for ' + channel)
     require(config['allowBackup'] is False and app is not None and app.get(ns + 'allowBackup') == 'false'
             and app.get(ns + 'fullBackupContent') == 'false'
             and app.get(ns + 'dataExtractionRules') == '@xml/tapit_extraction_rules'

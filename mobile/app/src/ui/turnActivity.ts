@@ -1,6 +1,36 @@
-import type { Entry, Phase } from '../data/session.ts'
+import type { Entry, Phase, Room } from '../data/session.ts'
 import type { TurnStep } from '../data/telemetry.ts'
 import type { FileRef } from '../data/replyFiles.ts'
+import type { SteerEcho } from '../data/steerEcho.ts'
+
+// Codex's live cursor still points at the previous note after a steer has
+// appeared in history. Match that exact item even across intervening rows.
+// A new item with identical text must still appear.
+export function livePlacement(r: Pick<Room, 'history' | 'live' | 'liveKey' | 'agent' | 'phase'>) {
+  const rows = r.history
+  const last = rows.at(-1)
+  if (!r.live) return { partial: false, newText: false }
+  if (r.liveKey) {
+    const saved = rows.findLast(e => e.role === 'assistant' && e.reply_key === r.liveKey)
+    if (!saved) return { partial: false, newText: true }
+    const growing = r.live.length > saved.text.length && r.live.startsWith(saved.text)
+    return { partial: growing && last === saved, newText: growing && last === saved,
+      replace: growing && last !== saved ? saved : undefined }
+  }
+  const previous = last?.process?.kind === 'view' ? rows.findLast(e => e.process?.kind !== 'view') : last
+  if (r.agent === 'codex' && r.phase === 'running' && previous?.role === 'user') {
+    const note = rows.findLast(e => e.role === 'assistant' && e.process?.kind !== 'view')
+    if (note?.intermediate && note.text === r.live) return { partial: false, newText: false }
+  }
+  const partial = last?.role === 'assistant' && !!last.text && r.live.length > last.text.length && r.live.startsWith(last.text)
+  return { partial, newText: partial || previous?.role !== 'assistant' || !previous.text.startsWith(r.live) }
+}
+
+export function followsLive(echo: SteerEcho, r: Pick<Room, 'agent' | 'turn' | 'step' | 'liveKey'>) {
+  if (r.agent !== 'codex') return true
+  const a = echo.anchor
+  return !!a && a.turn === r.turn && (a.key ? a.key === r.liveKey : a.step === r.step)
+}
 
 // Keep the original entries and cursor intact. A partial answer, question,
 // steer, separate deliverable or unclassified message ends a candidate run.

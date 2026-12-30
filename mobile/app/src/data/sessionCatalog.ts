@@ -1,6 +1,6 @@
 import { canOpenDraft, desktopTarget, StartRecovery } from './startRecovery.ts'
 import { t } from '../i18n.ts'
-import { GENERAL, isGeneral, hasHostTitle } from './projects.ts'
+import { GENERAL, generalRoom, isGeneral, hasHostTitle } from './projects.ts'
 import { type Agent, type Project, type Thread, type Group, type Room, roomKey, room, validPick, draftDefault } from './session.ts'
 import type { Client, ClientRuntime } from './client.ts'
 
@@ -97,7 +97,7 @@ export class SessionCatalog {
     return g && this.projectById(g, id)
   }
   projectName(r: Room) {
-    return isGeneral(r.project) ? t('project.general') : this.project(r)?.name || t('project.fallback')
+    return generalRoom(this, r) ? t('project.general') : this.project(r)?.name || t('project.fallback')
   }
   capability(r: Room, key: string) {
     const g = this.group(r.agent)

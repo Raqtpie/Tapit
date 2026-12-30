@@ -1,0 +1,51 @@
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tapit-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.2'
+          cache: npm
+          cache-dependency-path: mobile/app/package-lock.json
+      - name: Check Go and cross-compile Windows commands
+        run: make check windows-build GOFLAGS='-mod=readonly -p=2'
+      - name: Test Claude Mod
+        run: node --test internal/agents/cc/mod/*.test.mjs
+      - name: Check mobile code and both Android manifests
+        working-directory: mobile/app
+        env:
+          EXPO_OFFLINE: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm test
+          node --test modules/tapit-core/ios/Tests/pushIOS.test.cjs
+          for channel in github play; do
+            export TAPIT_ANDROID_CHANNEL="$channel"
+            node node_modules/expo/bin/cli prebuild --platform android --no-install --no-clean --template "$PWD/node_modules/expo/template.tgz"
+            python3 tool/check-native-config.py --platform android
+          done

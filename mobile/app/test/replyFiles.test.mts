@@ -16,7 +16,10 @@ import {
 test('only an Android APK gets the explicit installer action', () => {
   for (const uri of ['/work/app.apk', 'tapit-output:///build%20%231.APK', 'C:\\files\\app.Apk']) {
     const name = fileName(uri)
-    assert.equal(replyOpenAction(name, 'android'), 'installer')
+    assert.equal(replyOpenAction(name, 'android', true), 'installer')
+    assert.equal(replyOpenAction(name, 'android', false), undefined)
+    assert.equal(replyOpenAction(name, 'android'), undefined)
+    assert.equal(replyOpenAction(name, 'ios', true), undefined)
     assert.equal(replyOpenAction(name, 'ios'), undefined)
   }
   for (const name of ['note.apk.txt', 'bundle.apks', 'image.png', 'report.pdf', 'table.xlsx', 'archive.zip']) {

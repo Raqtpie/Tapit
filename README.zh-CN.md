@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0">v0.3.0 全部文件</a>
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/tapit-0.4.0-android-arm64.apk"><b>下载 Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/tapit-0.4.0-darwin-arm64.tar.gz"><b>下载 Mac 客户端</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0">v0.4.0 全部文件</a>
 </p>
 
 <p align="center">
@@ -42,11 +42,11 @@
 - **中途补充要求。** 发文字或截图给当前任务，也可以把消息排到下一轮，或停止当前任务。
 - **处理待办。** 回答 Agent 的提问，审批电脑端发来的请求。具体能做哪些操作，取决于宿主能力和你的接入授权。
 
-Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。** 通过 Mac 桌面应用接入 Codex 时，请保持 Codex Desktop 运行。退出应用后，手机上的 Codex 会离线。
+Tapit 通过自托管中继配对。已配对设备在同一私有 IPv4 子网内优先[局域网直连](docs/pairing.md#局域网直连)，离开后自动回到中继。手机和电脑相互验证身份，会话内容端到端加密。无需注册 Tapit 账号。**使用期间请让电脑保持唤醒和联网。** 通过 Mac 桌面应用接入 Codex 时，请保持 Codex Desktop 运行。退出应用后，手机上的 Codex 会离线。
 
 ## 在 Android 上开始使用
 
-**v0.3.0** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
+**v0.4.0** 提供 Android ARM64 客户端、Apple 芯片 Mac 的命令行工具，以及适用于 Linux AMD64、Linux ARM64 和 macOS ARM64 的中继。另提供 [iOS 源码和 Windows 编译说明](docs/installation.md#平台与构建)。
 
 **已接入 Codex 的用户**请先结束任务并[升级 CLI](docs/installation.md#升级与版本检查)，再按 ⌘Q 退出 Codex Desktop。在终端运行 `tapit plugins restart codex`，成功后从 Dock 重新打开桌面应用。通过 `--socket` 接入的外部服务不受影响。
 
@@ -54,7 +54,7 @@ Tapit 使用自托管中继，手机和电脑相互验证身份，会话内容�
 
 安装上方的 APK。首次从 Tapit Preview 切换时，两个应用可共存，请在正式版重新配对。以后安装同一签名的新版 APK 即可覆盖升级。[查看签名指纹及更新说明](SECURITY.md#android-releases)。
 
-在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/SHA256SUMS) 核对文件，解压后在包内运行
+在 Mac 上下载 CLI 压缩包，按 [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/SHA256SUMS) 核对文件，解压后在包内运行
 
 ```sh
 shasum -a 256 -c SHA256SUMS

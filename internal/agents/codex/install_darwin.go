@@ -227,7 +227,7 @@ func (d dock) cleanFiles(keepEntry bool) error {
 			return err
 		}
 	}
-	names := []string{"peer.json", "resume.json", "upgrade.json", "plan.json", "tapit"}
+	names := []string{"diagnostic.json", "peer.json", "resume.json", "upgrade.json", "plan.json", "tapit"}
 	if !keepEntry {
 		names = append(names, "codex", "status.json")
 	}
@@ -479,7 +479,8 @@ func DockStatus(home string) string {
 	if !d.bridgeActive() {
 		return "conflict"
 	}
-	if desktopPID() == 0 {
+	desktop := desktopPID()
+	if desktop == 0 {
 		return "waiting-for-desktop"
 	}
 	cfg, err := (&Adapter{Home: home}).config()
@@ -488,7 +489,7 @@ func DockStatus(home string) string {
 	}
 	p, ok := d.bridgePeer(cfg)
 	if !ok {
-		return "private"
+		return d.privateStatus(r.Generation, desktop, r.Boot)
 	}
 	path, e := filepath.EvalSymlinks(cfg.Socket)
 	if e != nil || !unixPeer(p.Relay, p.Server, path) {

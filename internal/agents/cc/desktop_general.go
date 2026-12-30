@@ -6,10 +6,46 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 
 	"tapit/protocol/session"
 )
+
+// Claude Desktop gives chats created without a project their own temporary
+// roots. These remain independent identities for opening and managing chats.
+// Only automatically discovered Desktop paths qualify. Never infer this
+// from a display name, and never adopt a scratch root as the general target.
+var scratchFolder = regexp.MustCompile(`^scratch-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$`)
+
+func (b *bridge) desktopScratch(p project) bool {
+	if !scratchFolder.MatchString(filepath.Base(p.Path)) || !discoveryEnabled(b.cfg) ||
+		p.ID == session.GeneralProject || slices.ContainsFunc(b.cfg.Projects, func(named project) bool { return named.ID == p.ID || named.Path == p.Path }) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return false
+	}
+	// The App and the provider-specific App keep two UUID namespaces
+	// between scratch-workspaces and the per-conversation directory.
+	parent := filepath.Dir(p.Path)
+	for range 2 {
+		if !localID.MatchString("local_" + strings.ToLower(filepath.Base(parent))) {
+			return false
+		}
+		parent = filepath.Dir(parent)
+	}
+	support := filepath.Join(home, "Library", "Application Support")
+	return parent == filepath.Join(support, "Claude", "scratch-workspaces") ||
+		parent == filepath.Join(support, "Claude-3p", "scratch-workspaces")
+}
+
+func (b *bridge) creationTarget(id string) (project, bool) {
+	p, ok := b.project(id)
+	return p, ok && !b.desktopScratch(p)
+}
 
 // Auto-provision only for an installed user Mod with BOTH discovery and
 // native creation. Keep the install journal and all tool scopes immutable.

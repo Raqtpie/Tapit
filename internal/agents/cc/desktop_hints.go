@@ -18,9 +18,10 @@ const desktopHintsFile = "desktop-open.json"
 const maxHintBytes = maxBridgeBody
 
 type desktopHint struct {
-	ID       string `json:"id"`
-	Project  string `json:"project"`
-	Identity string `json:"directory"`
+	ID               string `json:"id"`
+	Project          string `json:"project"`
+	Identity         string `json:"directory"`
+	AwaitingCheckout bool   `json:"awaiting_checkout,omitempty"`
 }
 type desktopHints struct {
 	Registration string        `json:"registration"`
@@ -96,6 +97,12 @@ func (b *bridge) restoreDesktopHints() {
 			}
 			b.insert(session.Info{Project: v.Project, ID: v.ID})
 			b.dormant[v.ID] = v.Identity
+			if v.AwaitingCheckout && discoveryEnabled(b.cfg) {
+				if b.discovered.checkouts == nil {
+					b.discovered.checkouts = make(map[string]desktopCheckoutBinding)
+				}
+				b.discovered.checkouts[v.ID] = desktopCheckoutBinding{project: v.Project, awaiting: true}
+			}
 		}
 		return nil
 	})
@@ -117,7 +124,10 @@ func (b *bridge) storeDesktopHints(rows []session.Info) {
 			continue
 		}
 		seen[v.ID] = true
-		data.Rows = append(data.Rows, desktopHint{v.ID, v.Project, identity})
+		data.Rows = append(data.Rows, desktopHint{
+			ID: v.ID, Project: v.Project, Identity: identity,
+			AwaitingCheckout: b.discovered.checkouts[v.ID].awaiting,
+		})
 	}
 	prev, stopped := b.lastHints, b.stopped
 	b.mu.Unlock()

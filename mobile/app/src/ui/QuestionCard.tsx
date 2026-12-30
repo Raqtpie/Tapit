@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useCopy } from '../i18n.ts'
 import type { Client, Room } from '../data/client'
-import { isGeneral } from '../data/projects'
+import { generalRoom } from '../data/projects'
 import { waitLabel } from '../data/messageTime'
 import {
   customLimit,
@@ -122,7 +122,7 @@ export function QuestionCard({ c, r, form, exclude }: {
       <View style={[u.line, { gap: 6, alignItems: 'flex-start' }]}>
         <Icon icon="laptop" size={14} color={p.sub} />
         <Text style={[u.small, u.fill, { color: p.sub }]}>
-          {[c.current?.name, titleOf(r.agent), !isGeneral(r.project) && c.projectName(r)]
+          {[c.current?.name, titleOf(r.agent), !generalRoom(c, r) && c.projectName(r)]
             .filter(Boolean).join(' · ')}
         </Text>
       </View>

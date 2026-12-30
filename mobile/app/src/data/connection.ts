@@ -17,6 +17,17 @@ export class Connection {
     this.client = ctx.client
   }
   handle = ''
+  transport?: 'lan' | 'relay'
+  private routePending = false
+  // A route notification can arrive during a native download. Count batches
+  // on this generation only, including concurrent attachment previews.
+  private downloads = 0
+  routeChanged() {
+    // Re-open through normal recovery. Never move an RPC or upload from
+    // one handle to another, even if the OS delivers several path events.
+    this.routePending = true
+    this.nextRetry = 0
+  }
   generation = 0
   private retained?: { device: string; handle: string; at: number; reload: boolean }
   private probing = false
@@ -44,6 +55,7 @@ export class Connection {
     this.close()
   }
   private close() {
+    this.transport = undefined
     this.closeHandle(this.retained?.handle ?? this.handle)
     this.retained = undefined
     this.suspend()
@@ -56,6 +68,7 @@ export class Connection {
     this.client.modelSettings.clear()
     this.client.permissions.clear()
     ++this.generation
+    this.downloads = 0
     this.probing = false
     this.handle = ''
     this.client.latency = undefined
@@ -106,7 +119,9 @@ export class Connection {
     if (this.client.active !== r || !this.polling || !this.foreground || !this.client.online) return
     this.cancelStream()
     if (!streaming(r) || r.action || r.uncertain) return
-    const delay = this.canFollow(r) ? (quiet ? quietDelay : frameDelay) : pollDelay
+    const waiting = r.phase === 'waiting' && r.requestedAt !== undefined ? Date.now() - r.requestedAt : 0
+    const delay = this.canFollow(r) ? (quiet ? quietDelay : frameDelay)
+      : waiting > 10_000 ? 1200 : waiting > 2500 ? 500 : pollDelay
     const timer = setTimeout(() => {
       if (this.stream?.timer !== timer) return
       this.stream = undefined
@@ -143,6 +158,8 @@ export class Connection {
     }
   }
   private down(err: unknown) {
+    const r = this.client.active
+    if (r?.phase === 'waiting' && !r.uncertain) this.waiting = r
     this.close()
     this.ctx.issueKey = errorKey(err)
     this.nextRetry = Date.now() + Math.min(30000, 1500 * 2 ** Math.min(this.retries++, 5))
@@ -180,6 +197,7 @@ export class Connection {
     const epoch = this.generation,
       handle = this.handle
     if (!this.foreground || !handle || this.passive) return
+    ++this.downloads
     try {
       const res = await this.ctx.io.call({ op: 'download', handle, agent: room.agent, ...body })
       if (this.generation !== epoch) return
@@ -189,6 +207,8 @@ export class Connection {
         if (this.probing) await this.connect(true)
         else this.down(e)
       }
+    } finally {
+      if (epoch === this.generation) --this.downloads
     }
   }
   async connect(passive = false) {
@@ -197,14 +217,15 @@ export class Connection {
       if (this.retained && this.retained.device !== device) this.disconnect()
       return
     }
-    const kept = passive && this.retained?.device === device ? this.retained : undefined
+    const kept = passive && !this.routePending && this.retained?.device === device ? this.retained : undefined
+    this.routePending = false
     if (kept) {
       this.retained = undefined
       this.handle = kept.handle
       this.probing = true
     } else this.close()
     this.passive = passive
-    if (!passive) this.waiting = undefined
+    if (!passive && this.waiting !== this.client.active) this.waiting = undefined
     const epoch = this.generation
     this.client.status = kept ? 'syncing' : 'connecting'
     this.ctx.issueKey = undefined
@@ -218,12 +239,13 @@ export class Connection {
         agents = snap.body.agents
         push = snap.body.push
       } else {
-        const res = await this.ctx.io.call({ op: 'open', device })
+        const res = await this.ctx.io.call({ op: 'open', device, prefer_lan: this.client.preferences.preferLAN !== false })
         if (epoch !== this.generation) {
           this.closeHandle(String(res.handle))
           return
         }
         this.handle = String(res.handle)
+        this.transport = res.transport === 'lan' || res.transport === 'relay' ? res.transport : undefined
         this.client.status = 'syncing'
         this.client.emit()
         const snapshot = res.snapshot as DeviceSnapshot
@@ -343,6 +365,13 @@ export class Connection {
       return
     }
     if (!this.client.online || !this.client.current || this.client.active?.action) return
+    if (this.routePending && !this.downloads) {
+      const current = this.client.active
+      if (current?.upload || current?.sendingDraft || this.ctx.management.menu?.stage === 'working') return
+      if (current?.phase === 'waiting' && !current.uncertain) this.waiting = current
+      await this.connect(true)
+      return
+    }
     const epoch = this.generation
     this.pulseBusy = true
     try {

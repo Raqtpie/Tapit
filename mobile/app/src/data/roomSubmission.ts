@@ -264,6 +264,7 @@ export class RoomSubmission {
       r.phase = 'waiting'
       r.requestedAt = Date.now()
       r.live = ''
+      r.liveKey = undefined
     } else if (answering) {
       this.closedQuestions.set(r, answering.key, answering.turn_id, 'submitted')
       const first = answering.answers[0]

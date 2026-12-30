@@ -37,7 +37,7 @@ func (s *startBinding) active() bool {
 // the named target, including when both share a sidebar project ID.
 func (b *bridge) startRoots(p parentOffer, target string) (string, string) {
 	source, ok := b.desktopRoot(p.id, p.project)
-	dest, known := b.project(target)
+	dest, known := b.creationTarget(target)
 	if !ok || !known {
 		return "", ""
 	}

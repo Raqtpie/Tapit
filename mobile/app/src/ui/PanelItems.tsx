@@ -9,7 +9,7 @@ import { isChat, type PanelItem, type PanelKind } from '../data/panel'
 import { useCopy } from '../i18n'
 import { CopyFeedback } from './chatInteraction'
 import { Action, Card, Divider, Dot, Heading, Icon, Press, u, usePalette, type Glyph } from './design'
-import { filterItems, groupTitle, running, statusCounts, statusName } from './panelPresentation'
+import { chatAccessLabel, filterItems, groupTitle, running, statusCounts, statusName } from './panelPresentation'
 
 const symbols: Record<PanelKind, Glyph> = {
   side: 'chatCircle', parent: 'chatCircle', child: 'sessions', fork: 'sessions', agent: 'spark',
@@ -44,14 +44,14 @@ function ItemIcon({ item, color }: { item: PanelItem; color: string }) {
 }
 type Choose = (item: PanelItem) => void
 
-function ItemRow({ item, choose }: { item: PanelItem; choose: Choose }) {
+function ItemRow({ agent, item, choose }: { agent: string; item: PanelItem; choose: Choose }) {
   const p = usePalette(), t = useCopy()
   const chat = isChat(item.kind)
-  const disabled = chat && !item.can_open
+  const access = chat && chatAccessLabel(agent, item)
   const status = item.status || item.kind === 'pr' || item.kind === 'agent' ? statusName(item.status) : undefined
   const info = [
     status, item.branch !== item.title && item.branch,
-    chat && !item.can_send && t(disabled ? 'timeline.brief' : 'panel.readOnly'),
+    access && t(access),
     !chat && item.detail,
   ].filter(Boolean).join(' · ')
   return (
@@ -104,7 +104,7 @@ export function PanelGroup({ agent, items, choose, browse }: {
           {items.slice(0, toggle && expanded ? undefined : limit).map((item, i) => (
             <View key={item.id}>
               {i > 0 && <Divider />}
-              <ItemRow item={item} choose={choose} />
+              <ItemRow agent={agent} item={item} choose={choose} />
             </View>
           ))}
           {items.length > limit && <>
@@ -123,7 +123,7 @@ export function PanelGroup({ agent, items, choose, browse }: {
   )
 }
 
-function ItemList({ items, title, choose }: { items: PanelItem[]; title: string; choose: Choose }) {
+function ItemList({ agent, items, title, choose }: { agent: string; items: PanelItem[]; title: string; choose: Choose }) {
   const p = usePalette(), t = useCopy()
   const [query, search] = useState('')
   const [status, setStatus] = useState<string>()
@@ -160,7 +160,7 @@ function ItemList({ items, title, choose }: { items: PanelItem[]; title: string;
       ref={list} data={rows} keyExtractor={x => x.id}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       contentContainerStyle={s.content} initialNumToRender={14}
-      renderItem={({ item }) => <View style={{ backgroundColor: p.surface }}><ItemRow item={item} choose={choose} /></View>}
+      renderItem={({ item }) => <View style={{ backgroundColor: p.surface }}><ItemRow agent={agent} item={item} choose={choose} /></View>}
       ItemSeparatorComponent={Divider}
       ListEmptyComponent={<Text style={[u.note, { color: p.sub, textAlign: 'center' }]}>{t('filter.empty')}</Text>}
     />
@@ -240,7 +240,7 @@ export function PanelBrowser({ c, r, items, initial, onClose, open }: {
           <View style={u.fill}>
             {!initial && <View style={u.fill} pointerEvents={item ? 'none' : 'auto'}
               accessibilityElementsHidden={!!item} importantForAccessibility={item ? 'no-hide-descendants' : 'auto'}>
-              <ItemList items={items} title={title} choose={choose} />
+              <ItemList agent={r.agent} items={items} title={title} choose={choose} />
             </View>}
             {item && <View style={[StyleSheet.absoluteFill, { backgroundColor: p.canvas }]}>
               <ItemDetails c={c} r={r} item={item} choose={open} />

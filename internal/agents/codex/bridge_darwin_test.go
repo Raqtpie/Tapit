@@ -31,8 +31,8 @@ func TestDesktopBridgeArgs(t *testing.T) {
 	for _, a := range [][]string{{"app-server"}, {"app-server", "--stdio"}, {"app-server", "--listen=stdio://"}, {"app-server", "--listen", "stdio://"}} {
 		extra := []string{"-c", "demo.flag=true", "--analytics-default-enabled"}
 		want := append(append([]string{"app-server"}, extra...), "--listen", "unix:///private/tmp/test.sock")
-		got, ok := bridgeArgs(append(a, extra...), "/private/tmp/test.sock")
-		if !ok || !slices.Equal(got, want) {
+		got, mode := bridgeArgs(append(a, extra...), "/private/tmp/test.sock")
+		if mode != bridgeShare || !slices.Equal(got, want) {
 			t.Fatalf("unexpected args %q", got)
 		}
 	}
@@ -41,8 +41,8 @@ func TestDesktopBridgeArgs(t *testing.T) {
 		"--mcp-launch-cwd", "first", "/tmp/program", "/tmp", "--mcp-launch-cwd", "second", "/tmp/program", "/tmp")
 	for _, a := range [][]string{base, withCWD, {"--config=features.code_mode_host=true", "app-server"}} {
 		want := append(slices.Clone(a), "--listen", "unix:///private/tmp/test.sock")
-		got, ok := bridgeArgs(a, "/private/tmp/test.sock")
-		if !ok || !slices.Equal(got, want) {
+		got, mode := bridgeArgs(a, "/private/tmp/test.sock")
+		if mode != bridgeShare || !slices.Equal(got, want) {
 			t.Fatalf("did not preserve Desktop launch arguments %q", got)
 		}
 	}
@@ -55,12 +55,12 @@ func TestDesktopBridgeArgs(t *testing.T) {
 		{"app-server", "-c", "--startup-sign-out"}, {"app-server", "--config="},
 		{"app-server", "-c", "app-server"}, {"app-server", "--config=--startup-oauth"},
 	} {
-		if _, ok := bridgeArgs(a, "/private/tmp/test.sock"); ok {
+		if got, mode := bridgeArgs(a, "/private/tmp/test.sock"); mode == bridgeShare || got != nil {
 			t.Fatalf("took over a noninteractive call %q", a)
 		}
 	}
 	for _, a := range [][]string{{"exec"}, {"app-server", "--startup-oauth"}, {"app-server", "--print-startup-config"}, {"app-server", "daemon", "start"}, {"app-server", "proxy"}, {"app-server", "--listen", "unix:///elsewhere"}, {"app-server", "--listen"}, {"app-server", "--stdio", "--listen", "stdio://"}, {"app-server", "-c"}, {"app-server", "--unknown"}} {
-		if _, ok := bridgeArgs(a, "/private/tmp/test.sock"); ok {
+		if got, mode := bridgeArgs(a, "/private/tmp/test.sock"); mode == bridgeShare || got != nil {
 			t.Fatalf("changed a different command %q", a)
 		}
 	}

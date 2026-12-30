@@ -77,6 +77,7 @@ export class ApprovalQueue {
     if (r.queue.length) r.paused = true
     if (r.turn !== q.turn_id) {
       r.live = ''
+      r.liveKey = undefined
       r.step = -1
       r.offset = 0
     }

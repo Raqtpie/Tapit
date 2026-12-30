@@ -1,6 +1,7 @@
 import AVFoundation
 import ExpoModulesCore
 import Foundation
+import Network
 
 private func callGo(_ command: JSONObject) throws -> JSONObject {
   let json = String(decoding: try encode(command), as: UTF8.self)
@@ -18,6 +19,8 @@ public final class TapitModule: Module {
     return queue
   }()
   private let vault = Vault()
+  private let pathMonitor = NWPathMonitor()
+  private var previousPath: LANPath?
   private let uploads = UploadPicker()
   private let lock = NSLock()
   private var invitation: String?
@@ -79,11 +82,18 @@ public final class TapitModule: Module {
       result.removeValue(forKey: "record")
       return result
     case "open":
-      let (epoch, record) = try lock.withLock { (generation, try vault.record(id)) }
-      let result = try callGo(["op": "open", "record": record])
+      let preferLAN = input["prefer_lan"] as? Bool ?? false
+      let (epoch, record, networks) = try lock.withLock {
+        // An open can win the race with the monitor's first update.
+        if preferLAN && previousPath == nil { previousPath = LANPath(pathMonitor.currentPath) }
+        return (generation, try vault.record(id), previousPath?.prefixes ?? [])
+      }
+      var result = try callGo(["op": "open", "record": record, "prefer_lan": preferLAN, "networks": networks])
+      let updated = result.removeValue(forKey: "record") as? String
       if let h = result["handle"] as? String {
         let stale = lock.withLock {
           if disposed || epoch != generation { return true }
+          if let updated { try? vault.refresh(id, replacing: record, with: updated) }
           owners[h] = id
           return false
         }
@@ -125,8 +135,19 @@ public final class TapitModule: Module {
     Constant("appVersion") {
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     }
-    Events("onPushRoute", "onPushToken")
+    Events("onPushRoute", "onPushToken", "onNetworkChange")
     OnCreate {
+      self.pathMonitor.pathUpdateHandler = { [weak self] path in
+        guard let self else { return }
+        let next = LANPath(path)
+        let changed = self.lock.withLock {
+          guard !self.disposed else { return false }
+          defer { self.previousPath = next }
+          return self.previousPath.map { $0 != next } ?? false
+        }
+        if changed { self.sendEvent("onNetworkChange", [:]) }
+      }
+      self.pathMonitor.start(queue: self.control)
       DispatchQueue.main.async { [weak self] in TapitPushSubscriber.module = self }
     }
     AsyncFunction("pushStatus") { (requestPermission: Bool) async -> [String: String] in
@@ -174,6 +195,7 @@ public final class TapitModule: Module {
       }
     }
     OnDestroy {
+      self.pathMonitor.cancel()
       DispatchQueue.main.async { [weak self] in
         if TapitPushSubscriber.module === self { TapitPushSubscriber.module = nil }
       }

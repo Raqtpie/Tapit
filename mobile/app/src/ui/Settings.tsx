@@ -14,7 +14,7 @@ export function Settings({ c, close }: { c: Client; close: () => void }) {
   const p = usePalette(),
     [lang, expand] = useState(false),
     system = useColorScheme()
-  const { mode, language, haptics, midTurn } = useStore(c.store, (s) => s.preferences)
+  const { mode, language, haptics, midTurn, preferLAN = true } = useStore(c.store, (s) => s.preferences)
   const languages = [
     ['system', t('settings.language.system')],
     ['zh', localeMeta.zh.name],
@@ -149,9 +149,9 @@ export function Settings({ c, close }: { c: Client; close: () => void }) {
             </View>
             <Divider />
             {[
-              [t('settings.remote.lanTitle'), t('settings.remote.lanDesc')],
-              [t('settings.remote.hapticsTitle'), t('settings.remote.hapticsDesc')],
-            ].map(([key, text], i) => (
+              { key: t('settings.remote.lanTitle'), text: t('settings.remote.lanDesc'), setting: 'preferLAN', checked: preferLAN },
+              { key: t('settings.remote.hapticsTitle'), text: t('settings.remote.hapticsDesc'), setting: 'haptics', checked: haptics },
+            ].map(({ key, text, setting, checked }, i) => (
               <React.Fragment key={key}>
                 {!!i && <Divider />}
                 <View style={{ ...u.row, paddingVertical: 12 }}>
@@ -161,10 +161,9 @@ export function Settings({ c, close }: { c: Client; close: () => void }) {
                   </View>
                   <Toggle
                     label={key}
-                    disabled={i !== 1}
-                    value={i === 1 && haptics}
+                    value={checked}
                     onChange={(value) => {
-                      c.change({ haptics: value })
+                      c.change({ [setting]: value })
                       c.haptic()
                     }}
                   />

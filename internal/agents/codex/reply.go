@@ -5,6 +5,13 @@ import (
 	"unicode/utf8"
 )
 
+func replyKey(turn, item string) string {
+	if turn == "" || item == "" {
+		return ""
+	}
+	return stepKey(turn + "\x00" + item)
+}
+
 type replyMark struct{ turn, item, text string }
 
 func lastVisibleReply(items []item) (item, bool) {

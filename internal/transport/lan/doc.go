@@ -1,3 +1,4 @@
-// Package lan reserves local discovery and direct transport for paired devices.
-// No LAN listener or discovery broadcast is started in this build.
+// Package lan connects already paired peers over a private local network.
+// Only an authenticated control request can enable a per-device listener.
+// Discovery uses that encrypted link, without broadcasts or port scans.
 package lan

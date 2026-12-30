@@ -1,5 +1,7 @@
 package session
 
+import "tapit/protocol/textsafe"
+
 // GeneralProject is a host-authorized target for conversations outside named
 // projects. An empty or missing project ID never grants creation.
 const GeneralProject = "@general"
@@ -83,7 +85,8 @@ func (p *Process) Valid(e Entry) bool {
 }
 
 type Entry struct {
-	Process *Process `json:"process,omitempty"`
+	ReplyKey string   `json:"reply_key,omitempty"`
+	Process  *Process `json:"process,omitempty"`
 	// Outputs are assistant artifacts from completed native tool calls. The
 	// daemon exchanges their bytes for scoped file handles before encoding.
 	Outputs        []Output        `json:"-"`
@@ -138,6 +141,9 @@ func (v Page) Valid() bool {
 	}
 	last := -1
 	for _, e := range v.Entries {
+		if e.ReplyKey != "" && (e.Role != "assistant" || !textsafe.ReplyKey(e.ReplyKey)) {
+			return false
+		}
 		if !e.Process.Valid(e) || (e.Progress != nil && (e.Role != "assistant" || !e.Progress.Valid())) || e.Step <= last || (e.Role != "user" && e.Role != "assistant") {
 			return false
 		}

@@ -25,6 +25,14 @@ import (
 // host is a loopback fixture. Set TAPIT_TEST_AGY_SLOW_START=1 to exercise
 // five independent HTTP calls whose total exceeds the former 16s deadline.
 func TestLinkStartFromRenderedBundle(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { testLinkStart(t, false) })
+	if os.Getenv("TAPIT_TEST_AGY_SLOW_START") != "1" {
+		t.Run("sidecar_metadata", func(t *testing.T) { testLinkStart(t, true) })
+	}
+}
+
+func testLinkStart(t *testing.T, helper bool) {
+	t.Helper()
 	root, err := os.MkdirTemp("/private/tmp", "tapit-start-")
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +64,24 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 	if err = renderPlugin(state, plugin, owner, "projects", "", false); err != nil {
 		t.Fatal(err)
 	}
-	stub := "#!/usr/bin/python3 -I\nimport json,sys\nwith open('argv','a') as f: print(json.dumps(sys.argv[1:]),file=f)\n"
+	help := "  send-message"
+	expectedCalls := int32(5)
+	if helper {
+		help += "\\n  get-conversation-metadata <conversation_id>"
+		expectedCalls--
+	}
+	stub := `#!/usr/bin/python3 -I
+import json,sys
+if sys.argv[1:] == ["--help"]:
+    print("` + help + `")
+    sys.exit(0)
+if sys.argv[1] == "get-conversation-metadata":
+    assert sys.argv[2:] == ["` + sid + `"]
+    meta = dict(rootConversationId=sys.argv[2], projectId="` + project + `", parentConversationId="", nestingDepth=0)
+    print(json.dumps(dict(response=dict(conversationMetadata=dict(metadata=meta)))))
+    sys.exit(0)
+with open('argv','a') as f: print(json.dumps(sys.argv[1:]),file=f)
+`
 	if err = os.WriteFile(filepath.Join(bin, "agentapi"), []byte(stub), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +215,7 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 	start.Project = project
 	now := time.Now()
 	info, err := c.Start(ctx, start)
-	if err != nil || info.ID != sid || info.Project != project || !info.Created || starts.Load() != 1 || calls.Load() != 5 {
+	if err != nil || info.ID != sid || info.Project != project || !info.Created || starts.Load() != 1 || calls.Load() != expectedCalls {
 		t.Fatalf("start: %v (%d calls, %d creations)", err, calls.Load(), starts.Load())
 	}
 	if slow && time.Since(now) < 16*time.Second {
@@ -202,7 +227,7 @@ func TestLinkStartFromRenderedBundle(t *testing.T) {
 		!slices.Equal(args, []string{"send-message", "--as-user", "--model=fixture-low", "--", sid, start.Text}) {
 		t.Fatal("agentapi did not get one intact message", err)
 	}
-	t.Logf("5 host calls, 1 allocation and 1 recorded send in %s", time.Since(now).Round(time.Millisecond))
+	t.Logf("%d direct RPCs, 1 allocation and 1 recorded send in %s", calls.Load(), time.Since(now).Round(time.Millisecond))
 	if slow {
 		return
 	}

@@ -37,8 +37,8 @@ func TestDesktopBridgeTestChild(t *testing.T) {
 		// the relay. The signed CLI is still our direct, isolated child.
 		desktop, socket = 2147483646, filepath.Join(root, "unreachable.sock")
 	}
-	args, ok := bridgeArgs(desktopBridgeArgs(), socket)
-	if !ok {
+	args, mode := bridgeArgs(desktopBridgeArgs(), socket)
+	if mode != bridgeShare {
 		t.Fatal("transport argument")
 	}
 	t.Fatal(d.startBridge(plan, desktop, os.Getppid(), desktopBridgeArgs(), args))
@@ -191,6 +191,9 @@ func runBridgeFixture(t *testing.T, r, profile string, env []string, exercise bo
 		}
 		if _, err := os.Lstat(r + "/codex-dock/peer.json"); !os.IsNotExist(err) || !bridgeSocketFree(ctx, DefaultSocket(r)) {
 			t.Error("Desktop EOF left a peer or an active socket")
+		}
+		if paths, _ := filepath.Glob(r + "/codex-dock/hint-*.sock"); len(paths) != 0 {
+			t.Error("Desktop EOF left a sampling endpoint")
 		}
 		if t.Failed() {
 			t.Log(logs.String())

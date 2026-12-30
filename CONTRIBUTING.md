@@ -45,6 +45,8 @@ The [mobile build guide](mobile/app/README.md) covers native builds and the chec
 
 ## Build and release
 
+Business-code pull requests to `main` run [read-only checks](.github/workflows/ci.yml) for Go, Windows command builds, the Claude Mod, mobile tests and both Android permission variants. These checks do not use signing secrets.
+
 Run **Actions → Build and release → Run workflow** to test a commit.
 Pull requests to `main` that change the release workflow or its Python scripts
 run the same checks. These jobs use Linux, skip production signing and never

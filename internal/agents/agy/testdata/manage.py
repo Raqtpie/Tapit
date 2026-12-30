@@ -219,5 +219,67 @@ with tempfile.TemporaryDirectory() as tmp:
     with patch.object(w, "SID", one):
         assert "can_archive" not in listing()[one]
         deny(manage, one, "archive", "@general")
-    sql.close()
     print("PASS native archive/delete verification, stale state, pending, remote, wrong scope and lost acknowledgement")
+
+    # The helper can establish identity, but it does not provide a live
+    # trajectory or a step count. Never treat missing data as "empty".
+    import link_rpc
+    import session_actions
+
+    def metadata(args, timeout, limit):
+        path, name, sid = args
+        assert (path, name) == ("/fixture/agentapi", "get-conversation-metadata")
+        calls.append(name)
+        pid, tid = states[sid]
+        meta = dict(rootConversationId=sid, projectId=pid, nestingDepth=0, parentConversationId="")
+        result = dict(metadata=meta)
+        if failure == "wrong_root":
+            meta["rootConversationId"] = uid()
+        if failure == "wrong_project":
+            meta["projectId"] = blocked
+        if failure == "child":
+            meta["parentConversationId"] = uid()
+        if failure == "remote":
+            meta["remoteControlDetails"] = {}
+        if failure == "allocated":
+            result["numSteps"] = 1
+        if failure == "trajectory":
+            result["trajectoryId"] = uid()
+        if failure == "busy":
+            update(sid, not_fully_idle=1)
+        if failure == "stale":
+            update(sid, raw_summary=summary(tid, extra=b"\\x10\\x01"))
+        if failure == "has_steps":
+            (root/"conversations").mkdir(exist_ok=True)
+            with sqlite3.connect(root/"conversations"/(sid+".db")) as trace:
+                trace.execute("CREATE TABLE steps(idx)")
+                trace.execute("INSERT INTO steps VALUES(0)")
+        if failure == "refusal":
+            raise link_rpc.LinkFailure("host_rejected")
+        if failure == "damaged":
+            return '{"response": {}, "response": {}}'
+        if failure == "timeout":
+            raise link_rpc.LinkFailure("host_timeout")
+        if failure == "embedded_error":
+            return json.dumps(dict(error="host rejected", response=dict(conversationMetadata=result)))
+        return json.dumps(dict(response=dict(conversationMetadata=result)))
+
+    with patch.object(session_actions, "metadata_tool", return_value="/fixture/agentapi"), \
+         patch.object(link_rpc, "_agentapi_output", side_effect=metadata), patch.object(w, "send", return_value=True) as submit:
+        for pid in (project, "@general"):
+            for failure in ("", "wrong_root", "wrong_project", "child", "remote", "allocated",
+                            "trajectory", "busy", "stale", "has_steps", "refusal", "damaged",
+                            "timeout", "embedded_error"):
+                calls.clear()
+                submit.reset_mock()
+                try:
+                    result = dispatch("start", agent="agy", text="test", model="sample", project=pid)
+                except w.LinkFailure as exc:
+                    assert failure and exc.not_submitted and not submit.called, failure
+                else:
+                    assert not failure and result["created"]["project"] == pid, failure
+                    submit.assert_called_once_with(result["created"]["id"], "test", "sample", base="new")
+                assert calls.count("StartCascade") == calls.count("get-conversation-metadata") == 1
+                assert "GetConversationMetadata" not in calls
+    print("PASS agentapi root reads, independent empty proof and single-attempt delivery")
+    sql.close()

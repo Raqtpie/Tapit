@@ -47,6 +47,7 @@ func (v Send) Valid() bool {
 }
 
 type Delta struct {
+	ReplyKey               string `json:"reply_key,omitempty"`
 	PromptSuggestion       string `json:"prompt_suggestion,omitempty"`
 	DesktopApprovalPending bool   `json:"desktop_approval_pending,omitempty"`
 	ApprovalExpired        bool   `json:"approval_expired,omitempty"`
@@ -76,6 +77,9 @@ func (v Delta) CanSuggest() bool {
 }
 
 func (v Delta) Valid() bool {
+	if v.ReplyKey != "" && (v.TurnID == "idle" || !textsafe.ReplyKey(v.ReplyKey)) {
+		return false
+	}
 	if v.PromptSuggestion != "" && (!v.CanSuggest() || !ValidPromptSuggestion(v.PromptSuggestion)) {
 		return false
 	}

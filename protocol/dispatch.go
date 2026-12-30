@@ -143,6 +143,9 @@ func readAllowed(q session.Read, r ReadResult, o Offer) bool {
 		return false
 	}
 	if d := r.Delta; d != nil {
+		if d.ReplyKey != "" && (!q.IncludeReplyKey || !o.Has("telemetry", "reply-key")) {
+			return false
+		}
 		if d.PromptSuggestion != "" && (!q.IncludePromptSuggestion || !o.Has("telemetry", "prompt-suggestion") || !o.Has("controls", "agent.route")) {
 			return false
 		}
@@ -212,20 +215,25 @@ func projectActions(p Payload, o Offer) Payload {
 	case *session.Page:
 		tasks := o.Has("controls", "session.task") && o.Has("controls", "agent.route")
 		replies := o.Has("telemetry", "replies")
-		if tasks && replies {
+		keys := o.Has("telemetry", "reply-key")
+		if tasks && replies && keys {
 			return p
 		}
 		var out *session.Page
 		for i, e := range v.Entries {
 			stripActions := !tasks && e.Progress != nil && slices.ContainsFunc(e.Progress.Tasks, func(task session.SuggestedTask) bool { return len(task.Actions) > 0 })
 			stripReplies := !replies && len(e.Replies) > 0
-			if !stripActions && !stripReplies {
+			stripKey := !keys && e.ReplyKey != ""
+			if !stripActions && !stripReplies && !stripKey {
 				continue
 			}
 			if out == nil {
 				copyPage := *v
 				copyPage.Entries = slices.Clone(v.Entries)
 				out = &copyPage
+			}
+			if stripKey {
+				out.Entries[i].ReplyKey = ""
 			}
 			if stripReplies {
 				out.Entries[i].Replies = nil
@@ -311,7 +319,14 @@ func ClientReply(request, reply Payload, o Offer) (Payload, bool) {
 		if !ok {
 			return nil, false
 		}
-		out := &device.Snapshot{Push: Negotiate(o, s.Offer).Push.Features, Agents: make([]device.Agent, len(s.Agents))}
+		negotiated := Negotiate(o, s.Offer)
+		out := &device.Snapshot{Push: negotiated.Push.Features, Agents: make([]device.Agent, len(s.Agents))}
+		if len(s.LAN) > 0 {
+			if !negotiated.Has("controls", "device.lan") || !device.ValidLAN(s.LAN) {
+				return nil, false
+			}
+			out.LAN = slices.Clone(s.LAN)
+		}
 		now := time.Now().Unix()
 		for i, a := range s.Agents {
 			offer := Negotiate(o, a.Offer).ForAgent(a.Name)

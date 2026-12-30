@@ -21,7 +21,7 @@ func (b *bridge) worktreeRoot(id string) (project, bool) {
 	if b.stopped || !b.cfg.Create || !discoveryEnabled(b.cfg) || id == session.GeneralProject {
 		return project{}, false
 	}
-	p, ok := b.project(id)
+	p, ok := b.creationTarget(id)
 	if !ok || p.checkDir(filepath.Dir(filepath.Dir(b.cfg.Socket))) != nil {
 		return project{}, false
 	}
@@ -65,7 +65,7 @@ func (b *bridge) checkWorktreeStart(ctx context.Context, p project, w session.Wo
 // Recheck the exact ref at the dispatch boundary. A branch may advance
 // while the create command waits for its parent to poll.
 func (b *bridge) checkReservedBase(j *command) bool {
-	p, ok := b.project(j.Project)
+	p, ok := b.creationTarget(j.Project)
 	if !ok {
 		return false
 	}
@@ -123,7 +123,7 @@ func (b *bridge) confirmStartCheckout(parent *engine, v event) any {
 		v.CheckoutSID != "" && !localID.MatchString("local_"+v.CheckoutSID) {
 		return nil
 	}
-	p, ok := b.project(j.Project)
+	p, ok := b.creationTarget(j.Project)
 	resolver := desktopResolver{cfg: b.cfg, cache: make(map[string]desktopLocation)}
 	loc := resolver.location(*row)
 	if !ok || loc.path == "" || loc.root != p.Path || loc.root == loc.path || loc.identity == j.start.sourceDir ||

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { Client, type Json } from '../src/data/client.ts'
+import { downloadReplyFile } from '../src/data/replyFiles.ts'
 
 const frame = (type: string, body: Json) => ({ type, body })
 const done = (turn = 't1', final = true) => frame('message.delta', {
@@ -19,7 +20,7 @@ async function rig(t: TestContext, name = 'codex', cli = false) {
   const agent = { name, available: true, capabilities: [
     'session.list', 'session.read', 'session.history', 'session.stream', 'agent.route', 'session.origins',
     'session.start', 'permission.start', 'message.start-options', 'message.send', 'message.model',
-    'attachment.chunks', 'approval.details', 'approval.decision', 'session.delete',
+    'session.file.read', 'session.file.stream', 'attachment.chunks', 'approval.details', 'approval.decision', 'session.delete',
   ] }
   const snapshot = () => structuredClone({ agents: [agent] })
   const hooks: Record<string, (q: Call) => Json | Promise<Json>> = {}
@@ -205,7 +206,7 @@ for (const scenario of ['short', 'expired', 'reopen']) {
     r.queue = [{ text: 'another' }]
     c.setForeground(false)
     if (scenario === 'reopen') hooks['device.hello'] = () => { throw Error('expired') }
-    await tick(scenario === 'expired' ? 16000 : 500)
+    await tick(scenario === 'expired' ? 46000 : 500)
     c.setForeground(true)
     await flush()
     assert.equal(r.phase, 'waiting')
@@ -373,4 +374,121 @@ test('a changed offer forces a new catalog before restoring access, even on an i
   await c.send(r)
   assert.deepEqual(writes(), [])
   assert.equal(r.draft, 'keep')
+})
+
+test('AGY waits for a readable new turn through transient misses without submitting twice', async t => {
+  const { c, r, hooks, tick, writes } = await rig(t, 'agy')
+  r.draft = 'once'
+  hooks['session.read'] = () => frame('session.result', { accepted: false, code: 'not_available' })
+  await c.send(r)
+  assert.equal(r.phase, 'waiting')
+  assert.equal(r.noteKey, undefined)
+  assert.equal(c.canPost(r), false)
+  await tick(18_000)
+  assert.equal(r.phase, 'waiting')
+  assert.ok(!r.uncertain)
+  hooks['session.read'] = () => done()
+  await tick(2000)
+  assert.equal(r.phase, 'waiting')
+  hooks['session.read'] = () => done('t2', false)
+  await tick(2000)
+  assert.equal(r.phase, 'running')
+  assert.equal(r.turn, 't2')
+  assert.deepEqual(writes(), ['message.send'])
+})
+
+test('network changes coalesce and recover an accepted send without replay or losing its turn guard', async t => {
+  const { c, r, calls, hooks, snapshot, tick, writes } = await rig(t)
+  let path = 'lan'
+  hooks.open = () => ({ handle: 'route-' + path, snapshot: snapshot(), transport: path })
+  c.networkChanged()
+  c.networkChanged()
+  await tick(400)
+  assert.equal(c.transport, 'lan')
+  assert.equal(calls('open').length, 2)
+  r.draft = 'do not repeat'
+  await c.send(r)
+  path = 'relay'
+  c.networkChanged()
+  await tick(400)
+  assert.equal(c.transport, 'relay')
+  assert.equal(r.phase, 'waiting')
+  assert.equal(r.outgoing, 'do not repeat')
+  assert.equal(c.canPost(r), false)
+  hooks['session.read'] = () => done('t2', false)
+  await tick(500)
+  assert.equal(r.turn, 't2')
+  c.change({ preferLAN: false })
+  await tick(400)
+  assert.equal((calls('open').at(-1) as unknown as Json).prefer_lan, false)
+  const count = calls('open').length
+  c.networkChanged()
+  await tick(400)
+  assert.equal(calls('open').length, count)
+  assert.deepEqual(writes(), ['message.send'])
+})
+test('a route change drains concurrent previews and a multi-batch APK before reconnecting once', async t => {
+  const { c, r, hooks, calls, tick, writes } = await rig(t)
+  const first = Promise.withResolvers<Json>(), last = Promise.withResolvers<Json>()
+  const preview = Promise.withResolvers<Json>()
+  hooks.download = () => [first, preview, last][calls('download').length - 1].promise
+  const start = (name: string) => downloadReplyFile(
+    r.id, { uri: '/work/' + name, id: name }, 'file:///cache/' + name, 1000000,
+    () => c.online && c.active === r, q => c.downloadFile(r, q),
+  )
+  const apk = start('tapit.apk'), image = start('preview.jpg')
+  c.networkChanged()
+  await tick(400)
+  assert.equal(calls('close').length, 0)
+  first.resolve({ name: 'tapit.apk', size: 200000, version: 'a', offset: 131072, done: false })
+  preview.resolve({ name: 'preview.jpg', size: 1000, version: 'b', offset: 1000, done: true })
+  assert.equal(await image, 1000)
+  c.networkChanged()
+  await tick(700)
+  assert.deepEqual(calls('download').map(q => q.handle), ['A1', 'A1', 'A1'])
+  assert.equal(calls('close').length, 0)
+  last.resolve({ name: 'tapit.apk', size: 200000, version: 'a', offset: 200000, done: true })
+  assert.equal(await apk, 200000)
+  await tick(700)
+  assert.deepEqual(calls('close').map(q => q.handle), ['A1'])
+  assert.equal(calls('open').length, 2)
+  assert.equal(calls('download').length, 3)
+  assert.deepEqual(writes(), [])
+})
+
+test('a lost download does not block a new link or release a newer transfer on a late callback', async t => {
+  const { c, r, hooks, calls, tick } = await rig(t)
+  const old = Promise.withResolvers<Json>(), current = Promise.withResolvers<Json>()
+  const read = () => c.downloadFile(r, {session_id: r.id, ref: 'ref', name: 'a', offset: 0, dest: 'a'})
+  hooks.download = () => old.promise
+  const stale = read()
+  await c.connect()
+  assert.equal(calls('open').length, 2)
+  hooks.download = () => current.promise
+  const next = read()
+  old.reject(Error('stale connection'))
+  assert.equal(await stale, undefined)
+  c.networkChanged()
+  await tick(400)
+  assert.equal(calls('open').length, 2)
+  current.resolve({ file_error: 'storage' })
+  assert.equal((await next)?.file_error, 'storage')
+  await tick(400)
+  assert.equal(calls('open').length, 3)
+  assert.equal(calls('download').length, 2)
+})
+
+test('a broken transport still drops the link during download without replay', async t => {
+  const { c, r, hooks, calls, tick } = await rig(t)
+  const gate = Promise.withResolvers<Json>()
+  hooks.download = () => gate.promise
+  const transfer = c.downloadFile(r, {session_id: r.id, ref: 'ref', name: 'a', offset: 0, dest: 'a'})
+  c.networkChanged()
+  gate.reject(Error('offline'))
+  assert.equal(await transfer, undefined)
+  assert.equal(c.online, false)
+  await tick(2000)
+  assert.equal(c.online, true)
+  assert.equal(calls('download').length, 1)
+  assert.equal(calls('open').length, 2)
 })

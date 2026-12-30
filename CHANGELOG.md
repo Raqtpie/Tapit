@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0) · 2026-12-30
+
+**Paired devices can now connect directly on the same local network.** Update the phone and Mac, then connect through the relay once. No new pairing is needed. The phone prefers a reachable address on the same private IPv4 subnet and falls back to your relay when you leave. **Devices** shows the current connection. You can turn off this preference under **Settings → General**.
+
+- A network change waits for an active download to finish if the connection still works. If it breaks, reopen the file to download it again.
+- Codex keeps previous replies in place when you steer a running task. Side chats that can be activated on open no longer appear read-only. The Mac bridge reports startup problems more precisely.
+- Claude Code groups temporary scratch workspaces under **Conversations**. Eligible conversations stay listed after Claude cleans up a worktree. Opening one asks Desktop to restore it in the original repository.
+- Antigravity uses the bundled `agentapi` to verify the destination of supported new sessions. After a message is accepted, Tapit waits longer for the new turn to appear before asking you to sync. It retries the read without sending your message again.
+
+**Upgrade** the Android ARM64 app and [Mac CLI and device service](https://github.com/Raqtpie/Tapit/blob/v0.4.0/docs/getting-started.md#upgrade-the-cli-and-plugins). For Antigravity, run `tapit plugins upgrade agy`. If your managed Codex connection reports `restart-required`, finish your tasks, quit Desktop with ⌘Q, run `tapit plugins restart codex` and reopen Desktop. Keep the relay available for pairing and remote access.
+
+### 中文
+
+**已配对的手机和电脑现在可以在局域网内直连。** 两端升级后，先通过中继连接一次，无需重新配对。在同一私有 IPv4 子网内，手机会优先直连，离开局域网或直连不可用时自动回到中继。在「设备」页能看到当前连接方式，也可以在「设置 → 通用」关闭「局域网优先直连」。
+
+- 网络变化时，只要原连接仍可用，手机就会等正在下载的文件传完再切换。若连接已断开，需重新打开文件下载。
+- Codex 任务运行中补充要求时，上一条回复会留在原位，避免重复显示。打开即可激活的侧边会话不再标成只读。Mac 上的启动诊断也更具体。
+- Claude Code 自动创建的临时工作区归入「普通对话」。Claude 清理工作树后，能核实归属的会话会保留在列表中，点开时才请求桌面恢复原仓库下的工作区。
+- Antigravity 在支持的场景下通过桌面自带的 `agentapi` 核对新会话归属。消息被接收后，手机会给新回合更多同步时间，减少过早出现的「重新同步」提示。重试只读取状态，不会重发消息。
+
+**升级时**请同时更新 Android ARM64 应用和 [Mac CLI、设备后台](https://github.com/Raqtpie/Tapit/blob/v0.4.0/docs/installation.md#升级与版本检查)。使用 Antigravity 的用户请运行 `tapit plugins upgrade agy`。如果托管的 Codex 接入提示 `restart-required`，请在任务结束后按 ⌘Q 退出桌面，运行 `tapit plugins restart codex`，再自行打开桌面。请保留中继以便配对和跨网使用。
+
 ## [0.3.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0) · 2026-12-30
 
 **Keep Codex Desktop running to use Codex from your phone.** On Mac, Tapit and Desktop now share the same official App Server. When you quit Desktop, Codex goes offline in Tapit. Tapit no longer runs a separate Codex worker in the background or schedules Desktop restarts.

@@ -35,6 +35,7 @@ type desktopCheckoutBinding struct {
 	listed          desktopLocation // sidebar still lists the main tree or an earlier checkout
 	pid             int             // Unix peer that proved the discrepancy
 	pinned          bool            // Tapit created this checkout and verified the first turn
+	awaiting        bool            // sidebar and explicit open only, no workspace until a fresh self report
 }
 
 // Read one bounded, user-owned regular file, never a symlink or device.
@@ -169,6 +170,64 @@ func (r *desktopResolver) location(row desktopCatalogRow) desktopLocation {
 	return loc
 }
 
+// Desktop keeps a conversation after removing its managed checkout. Only an
+// absent, direct child of the original repo's .claude/worktrees is eligible
+// for navigation. An existing but unverifiable directory is never eligible.
+// The result is a lookup key for an independently known project, not a root
+// to authorize or a substitute working directory.
+func (r *desktopResolver) missingCheckout(row desktopCatalogRow) string {
+	if !localID.MatchString(row.ID) || row.Archived || row.Remote || row.WorktreePath == "" || row.OriginCWD == "" {
+		return ""
+	}
+	path, root := discoveryPath(row.CWD), discoveryPath(row.OriginCWD)
+	if root == "" || path == "" || discoveryPath(row.WorktreePath) != path ||
+		filepath.Dir(path) != filepath.Join(root, ".claude", "worktrees") {
+		return ""
+	}
+	origin := r.resolve(root)
+	if origin.identity == "" || origin.root != root {
+		return ""
+	}
+	if git, err := os.Lstat(filepath.Join(root, ".git")); err != nil || !git.IsDir() {
+		return ""
+	}
+	// Do not follow a symlink or treat an access failure as deletion.
+	for _, dir := range []string{filepath.Join(root, ".claude"), filepath.Dir(path), path} {
+		st, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return root
+		}
+		if err != nil || !st.IsDir() {
+			return ""
+		}
+	}
+	return ""
+}
+
+// Under b.mu, retain the ID for navigation without assigning a working
+// directory. A stale sibling report must not overwrite a live or pinned
+// checkout, including a new checkout restored under a different name.
+func (b *bridge) retainMissingCheckout(id, projectID, path string) bool {
+	if projectID == "" || projectID == session.GeneralProject || b.created[id] != "" ||
+		!b.accepts(session.Info{ID: id, Project: projectID}) || !b.hintAllowed(id, projectID) {
+		return false
+	}
+	checkouts := b.discovered.checkouts
+	co, known := checkouts[id]
+	if co.pinned || !known && len(checkouts) >= maxDesktopIndex ||
+		known && !co.awaiting && (co.path != path || co.current()) {
+		return false
+	}
+	if e := b.engines[id]; e != nil {
+		b.pruneEngine(id, e, time.Now(), engineTTL)
+		if b.engines[id] != nil {
+			return false
+		}
+	}
+	checkouts[id] = desktopCheckoutBinding{project: projectID, awaiting: true}
+	return true
+}
+
 // EnterWorktree can leave the main tree in the sidebar. A restored chat
 // may also move from one checkout to another. The live destination must
 // always be a verified checkout of that same repo, bound to both IDs.
@@ -185,7 +244,7 @@ func (r *desktopResolver) workspace(v event, listed desktopLocation) desktopLoca
 }
 
 func (co desktopCheckoutBinding) current() bool {
-	return co.identity == hintIdentity(project{Path: co.path}) &&
+	return co.identity != "" && co.identity == hintIdentity(project{Path: co.path}) &&
 		(co.listed.path == "" || co.listed.identity == hintIdentity(project{Path: co.listed.path}))
 }
 
@@ -254,6 +313,12 @@ func (b *bridge) matchesDesktopLocation(id, projectID string, loc desktopLocatio
 		}
 	}
 	if co, ok := b.discovered.checkouts[id]; ok {
+		if co.awaiting {
+			// Claude may allocate a different checkout. Only the verified Git
+			// linkage to this same project can replace the navigation hint.
+			return co.project == projectID && loc.identity != "" && loc.path != loc.root &&
+				projectID != session.GeneralProject && b.hintAllowed(id, projectID)
+		}
 		if co.project != projectID || co.desktopLocation != loc && co.listed != loc {
 			return false
 		}

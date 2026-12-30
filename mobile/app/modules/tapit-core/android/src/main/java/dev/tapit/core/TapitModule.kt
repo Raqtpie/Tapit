@@ -26,13 +26,15 @@ class TapitModule : Module() {
   private val network = Executors.newFixedThreadPool(3)
   private val control = Executors.newSingleThreadExecutor()
   private val context get() = requireNotNull(appContext.reactContext)
+  private val path by lazy { NetworkPath(context) { signal("onNetworkChange") } }
   private val vault by lazy { Vault(context) }
   private val invite = AtomicReference<String?>()
   private val uploads = UploadStore()
   private val picking = AtomicBoolean()
-  private val pushSignal: (String) -> Unit = { name ->
-    // Bridge teardown may race an SDK callback. Taps remain queued.
-    runCatching { sendEvent(name) }
+  // An SDK callback may already be queued when the bridge starts teardown.
+  // Never call into the event emitter while holding the handle lock.
+  private val signal: (String) -> Unit = { name ->
+    if (!synchronized(handles) { disposed }) runCatching { sendEvent(name) }
     Unit
   }
   private lateinit var picker: AppContextActivityResultLauncher<Int, List<Uri>?>
@@ -98,12 +100,19 @@ class TapitModule : Module() {
       }
       "open" -> {
         val (generation, record) = synchronized(handles) { epoch to vault.get(id).getString("record") }
-        val result = TapitCore.call(JSONObject().put("op","open").put("record",record))
+        val result = TapitCore.call(JSONObject().put("op","open").put("record",record)
+          .put("prefer_lan",cmd.optBoolean("prefer_lan")).put("networks",path.networks()))
+        val updated = result.remove("record") as? String
         if (result.has("handle")) {
           val h=result.getString("handle")
           val stale = synchronized(handles) {
             if (disposed || epoch != generation) true
             else {
+              // A failed cache update must never discard a working connection.
+              if (updated != null) runCatching {
+                val stored = vault.get(id)
+                if (stored.getString("record") == record) vault.put(id,stored.put("record",updated))
+              }
               handles[h]=id
               syncLease()
               false
@@ -146,8 +155,11 @@ class TapitModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("TapitCore")
-    Events(PushInbox.ROUTE, PushInbox.TOKEN)
-    OnCreate { PushInbox.listen(pushSignal) }
+    Events(PushInbox.ROUTE, PushInbox.TOKEN, "onNetworkChange")
+    OnCreate {
+      PushInbox.listen(signal)
+      path.start()
+    }
     AsyncFunction("pushStatus") Coroutine { requestPermission: Boolean ->
       withContext(Dispatchers.Main) {
         TapitPush.status(context, appContext.permissions, requestPermission && appContext.currentActivity != null)
@@ -213,11 +225,12 @@ class TapitModule : Module() {
     }
     OnActivityEntersForeground { appContext.currentActivity?.let(ConnectionLease::resumed) }
     OnDestroy {
-      PushInbox.detach(pushSignal)
       val old = synchronized(handles) {
         disposed=true
         handles.keys.toList().also { handles.clear(); syncLease() }
       }
+      path.stop()
+      PushInbox.detach(signal)
       control.execute { old.forEach { closeGo(it) }; invite.set(null); Capture.clear(); uploads.close() }
       control.shutdown()
       network.shutdown()

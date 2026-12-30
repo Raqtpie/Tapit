@@ -82,6 +82,7 @@ type binding struct {
 	Pin     string
 	Relay   string
 	Key     []byte
+	LAN     []string `json:",omitempty"`
 }
 
 func (b binding) certificate() (tls.Certificate, error) {
@@ -127,15 +128,17 @@ func pinnedHost(pin string) func(tls.ConnectionState) error {
 }
 
 type link struct {
-	wire   controlWire
-	mu     sync.Mutex
-	follow *readWindow
-	broken bool
-	conn   *tls.Conn
-	raw    net.Conn
-	ctx    context.Context
-	cancel context.CancelFunc
-	once   sync.Once
+	preferLAN bool
+	direct    bool
+	wire      controlWire
+	mu        sync.Mutex
+	follow    *readWindow
+	broken    bool
+	conn      *tls.Conn
+	raw       net.Conn
+	ctx       context.Context
+	cancel    context.CancelFunc
+	once      sync.Once
 }
 
 var keepaliveInterval atomic.Int64
@@ -184,6 +187,14 @@ func (l *link) keepalive(interval time.Duration) {
 }
 
 func (b binding) dial(deadline time.Time) (*link, error) {
+	return b.openTransport(deadline, func(ctx context.Context) (net.Conn, error) {
+		return relay.Stream(ctx, b.Relay, b.Channel, relay.Mobile)
+	})
+}
+
+// Direct connections and relay streams have identical identity checks.
+// Only the relay may be used to enroll a new device.
+func (b binding) openTransport(deadline time.Time, dial func(context.Context) (net.Conn, error)) (*link, error) {
 	cert, err := b.certificate()
 	if err != nil {
 		return nil, err
@@ -191,7 +202,7 @@ func (b binding) dial(deadline time.Time) (*link, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	timeout := time.AfterFunc(time.Until(deadline), cancel)
 	defer timeout.Stop()
-	raw, err := relay.Stream(ctx, b.Relay, b.Channel, relay.Mobile)
+	raw, err := dial(ctx)
 	if err != nil {
 		cancel()
 		return nil, errLink
@@ -278,6 +289,9 @@ func (l *link) exchange(frame protocol.Frame) (protocol.Frame, error) {
 	if h, ok := frame.Body.(*protocol.DeviceHello); ok {
 		copy := *h
 		copy.Offer = protocol.ClientOffer()
+		if l.preferLAN {
+			copy.Offer = copy.Offer.WithLAN()
+		}
 		frame.Body = &copy
 	}
 	data, err := frame.Encode()
@@ -325,19 +339,15 @@ func (l *link) exchange(frame protocol.Frame) (protocol.Frame, error) {
 }
 
 func (b binding) connect() (*link, *device.Snapshot, error) {
-	if uuid.Validate(b.Device) != nil || !relay.ValidChannel(b.Channel) || !relay.ValidChannel(b.Pin) {
-		return nil, nil, errAuth
-	}
-	l, err := b.dial(time.Now().Add(12 * time.Second))
-	if err != nil {
-		return nil, nil, err
-	}
-	snap, err := l.exchange(protocol.Frame{ID: uuid.NewString(), Body: &protocol.DeviceHello{DeviceID: b.Device}})
+	return b.connectWith(false, nil)
+}
+
+func (l *link) hello(id string) (*device.Snapshot, error) {
+	snap, err := l.exchange(protocol.Frame{ID: uuid.NewString(), Body: &protocol.DeviceHello{DeviceID: id}})
 	caps, ok := snap.Body.(*device.Snapshot)
 	if err != nil || !ok {
 		l.close()
-		return nil, nil, errAuth
+		return nil, errAuth
 	}
-	go l.keepalive(time.Duration(keepaliveInterval.Load()))
-	return l, caps, nil
+	return caps, nil
 }

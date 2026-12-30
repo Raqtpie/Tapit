@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client, type Project, type Thread } from '../src/data/client.ts'
-import { confirmedTitle, GENERAL, projectRows } from '../src/data/projects.ts'
+import { confirmedTitle, GENERAL, generalRoom, newChatProject, projectRows } from '../src/data/projects.ts'
 
 // The daemon sends a public title in the creation acknowledgement.
 function hostTitle(text: string) {
@@ -349,5 +349,55 @@ test('host display titles remain authoritative across languages, including empty
     const display = confirmedTitle(row)
     assert.ok(display.length && !display.includes(body))
     if (title) assert.equal(display, title)
+  }
+})
+
+test('Claude scratch sessions share General in both lists while keeping their real bindings', async t => {
+  const { c, projects, sessions, agent, starts } = await setup(t, true, 'cc')
+  agent.capabilities.push('session.origins')
+  const name = 'scratch-2026-12-29-225479'
+  projects.push({ id: 'named', name, can_create: true })
+  for (const id of ['first', 'second', 'empty']) {
+    projects.push({ id, name, origin: 'scratch', can_create: false })
+    if (id !== 'empty') sessions.push({ id: 'chat-' + id, project: id, title: 'Chat' })
+  }
+  await c.refresh()
+  const group = c.groups[0]
+  for (const drawer of [false, true]) {
+    const rows = projectRows(c, group, false, drawer)
+    assert.deepEqual(rows.map(p => p.id), [GENERAL, 'b', 'a', 'locked', 'named'])
+    assert.deepEqual(rows[0].rooms.map(r => r.id), ['legacy', 'chat-first', 'chat-second'])
+    assert.equal(rows.at(-1)?.name, name)
+  }
+  const chat = projectRows(c, group)[0].rooms[1]
+  assert.equal(chat.project, 'first')
+  assert.equal(c.project(chat)?.id, 'first')
+  assert.equal(c.projectName(chat), '普通对话')
+  assert.equal(generalRoom(c, chat), true)
+  assert.ok(c.capability(chat, 'message.send'))
+  chat.phase = 'running'
+  const active = projectRows(c, group, true)
+  assert.equal(active.length, 1)
+  assert.equal(active[0].id, GENERAL)
+  assert.deepEqual(active[0].rooms, [chat])
+  const target = newChatProject(c, chat)
+  assert.ok(target && target.id === GENERAL)
+  c.newRoom(group, target)
+  assert.equal(c.active?.project, GENERAL)
+  assert.equal(starts().length, 0)
+})
+
+test('a scratch origin grants no draft target and only affects Claude Desktop', async t => {
+  for (const name of ['cc', 'codex']) {
+    const { c, projects, sessions } = await setup(t, false, name)
+    projects.push({ id: 'standalone', name: 'scratch', origin: 'scratch', can_create: true })
+    sessions.push({ id: 'scratch-chat', project: 'standalone', title: 'Independent' })
+    await c.refresh()
+    const g = c.groups[0]
+    const r = c.all.find(r => r.id === 'scratch-chat')!
+    assert.equal(c.projectName(r), name === 'cc' ? '普通对话' : 'scratch')
+    assert.equal(c.canCreate(g, c.project(r)!), name !== 'cc')
+    assert.equal(newChatProject(c, r)?.id, name === 'cc' ? undefined : 'standalone')
+    assert.equal(projectRows(c, g).some(p => p.id === 'standalone'), name !== 'cc')
   }
 })

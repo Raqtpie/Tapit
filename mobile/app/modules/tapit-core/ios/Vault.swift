@@ -79,6 +79,13 @@ final class Vault {
     return record
   }
 
+  func refresh(_ id: String, replacing old: String, with record: String) throws {
+    var item = try get(id)
+    guard item["record"] as? String == old else { return }
+    item["record"] = record
+    try put(id, item)
+  }
+
   func devices() throws -> [JSONObject] {
     var query = try key()
     query[kSecMatchLimit] = kSecMatchLimitAll

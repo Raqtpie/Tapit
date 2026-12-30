@@ -358,6 +358,9 @@ test('a submitted send waits for a new turn with plain reads and honors the conf
   await tick(100)
   assert.equal(r.phase, 'waiting')
   await tick(15000)
+  assert.equal(r.phase, 'waiting')
+  assert.ok(!r.uncertain)
+  await tick(31000)
   assert.ok(r.uncertain)
   const count = reads().length
   await tick(1050)

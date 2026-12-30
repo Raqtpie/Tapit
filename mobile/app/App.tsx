@@ -18,7 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Client } from './src/data/client'
 import { resetTimeFormats } from './src/data/messageTime'
-import { transport } from './src/data/core'
+import { transport, watchNetwork } from './src/data/core'
 import { Chat } from './src/ui/Chat'
 import { SessionActions } from './src/ui/SessionActions'
 import { Dashboard, FilterList, Settings, type Filter, type Tab } from './src/ui/Home'
@@ -79,6 +79,7 @@ function Mobile({ c }: { c: Client }) {
   useEffect(() => c.setSystemLocale(systemLocale), [c, systemLocale])
   useEffect(() => {
     void c.start()
+    const network = watchNetwork(() => c.networkChanged())
     const listener = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         resetTimeFormats()
@@ -88,6 +89,7 @@ function Mobile({ c }: { c: Client }) {
     })
     return () => {
       listener.remove()
+      network.remove()
       c.dispose()
     }
   }, [c])

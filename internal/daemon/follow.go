@@ -11,6 +11,7 @@ import (
 
 	"tapit/internal/security"
 	repo "tapit/internal/storage/repository"
+	"tapit/internal/transport/lan"
 	"tapit/protocol"
 	"tapit/protocol/device"
 	"tapit/protocol/message"
@@ -29,6 +30,7 @@ type controlPeer struct {
 	link      repo.Link
 	wire      controlWire
 	keepalive atomic.Bool
+	lan       *lan.Access
 }
 
 type peerInput struct {
@@ -155,6 +157,9 @@ func (p *controlPeer) answer(ctx context.Context, frame controlRequest) error {
 		var body protocol.Payload
 		if _, hello := frame.Body.(*device.Hello); hello {
 			state := p.snapshot(ctx, frame.offer)
+			if p.lan != nil {
+				state.LAN = p.lan.Offer(frame.offer.Has("controls", "device.lan"))
+			}
 			if p.pushEnabled {
 				state.Push = []string{"fcm", "apns"}
 			}

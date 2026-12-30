@@ -550,6 +550,9 @@ func (c *client) Read(ctx context.Context, q session.Read) (protocol.Payload, er
 		status = "running"
 	}
 	d := message.Delta{SessionID: q.SessionID, TurnID: tid, Step: step, Offset: s.position.runes, Reset: reset, Final: final, State: status, Text: text}
+	if q.IncludeReplyKey && tid != "idle" {
+		d.ReplyKey = replyKey(s.turnID, s.item)
+	}
 	if q.IncludePromptSuggestion && d.CanSuggest() && !s.replaying && !s.reviewing && s.promptHint != "" {
 		if time.Now().Before(s.promptUntil) {
 			d.PromptSuggestion = s.promptHint

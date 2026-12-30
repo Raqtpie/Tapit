@@ -1,3 +1,4 @@
+import { isScratchProject } from './projects.ts'
 import type { Agent, Client, Group, Json, Project, Room } from './client.ts'
 
 export function supportsStartRecovery(agent?: Agent) {
@@ -10,6 +11,7 @@ export function desktopTarget(agent: Agent, p?: Project): p is Project {
 }
 
 export function canOpenDraft(agent: Agent, p: Project) {
+  if (isScratchProject(agent.name, p)) return false
   return p.can_create === true ||
     (desktopTarget(agent, p) && p.can_create === false && p.can_prepare === true)
 }

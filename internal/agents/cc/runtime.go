@@ -82,7 +82,7 @@ func (b *bridge) Capabilities() []string {
 	if modelWrite {
 		caps = append(caps, "model.set", "model.single-field")
 	}
-	if b.cfg.CLIPath != "" {
+	if b.cfg.CLIPath != "" || discoveryEnabled(b.cfg) {
 		caps = append(caps, "session.origins")
 	}
 	if b.cfg.Create || b.cfg.CLIPath != "" {
@@ -134,7 +134,7 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		if !b.cfg.Create || !b.cfg.UserPlugin || strings.HasPrefix(q.Project, cliProjectPrefix) || ctx.Err() != nil {
 			return out, errInactive
 		}
-		if _, ok := b.project(q.Project); !ok {
+		if _, ok := b.creationTarget(q.Project); !ok {
 			return out, errInactive
 		}
 		b.prepareStart(ctx, q.Project)
@@ -143,8 +143,29 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.pruneDeletes()
+	var occupied map[string]bool
 	for _, p := range b.discovered.projects(b.cfg) {
 		if q.Project == "" || q.Project == p.ID {
+			if b.desktopScratch(p) {
+				// The discovery cache outlives closed or deleted chats. Check the
+				// entire catalog, not just the page about to be returned.
+				if occupied == nil {
+					occupied = make(map[string]bool)
+					for _, id := range b.order {
+						if !isCLI(id) {
+							occupied[b.index[id].Project] = true
+						}
+					}
+				}
+				if occupied[p.ID] {
+					item := session.Project{ID: p.ID, Name: "普通对话"}
+					if q.IncludeOrigins {
+						item.Origin = "scratch"
+					}
+					out.Projects = append(out.Projects, item)
+				}
+				continue
+			}
 			name := filepath.Base(p.Path)
 			if p.ID == session.GeneralProject {
 				name = "普通对话"
@@ -264,15 +285,25 @@ func (b *bridge) wake(ctx context.Context, id string, requested bool) bool {
 	if isCLI(id) {
 		return b.wakeCLI(ctx, id, requested)
 	}
+	return b.wakeDesktop(ctx, id, requested, openDesktopURL)
+}
+
+func (b *bridge) wakeDesktop(ctx context.Context, id string, requested bool, open func(context.Context, string) error) bool {
 	b.mu.Lock()
 	if b.live(id) != nil {
 		b.mu.Unlock()
 		return true
 	}
 	v, ok := b.index[id]
-	if !requested || !ok || !localID.MatchString(id) || !b.hintAllowed(id, v.Project) || b.stopped || time.Since(b.opening[id]) < cacheGrace {
+	if !requested || ctx.Err() != nil || !ok || !localID.MatchString(id) || !b.hintAllowed(id, v.Project) || b.stopped || time.Since(b.opening[id]) < cacheGrace {
 		b.mu.Unlock()
 		return false
+	}
+	if b.discovered.checkouts[id].awaiting {
+		if _, known := b.project(v.Project); !known {
+			b.mu.Unlock()
+			return false
+		}
 	}
 	b.pruneOpenings()
 	if len(b.opening) >= maxDesktopIndex {
@@ -281,7 +312,7 @@ func (b *bridge) wake(ctx context.Context, id string, requested bool) bool {
 	}
 	b.opening[id] = time.Now()
 	b.mu.Unlock()
-	_ = openDesktopURL(ctx, desktopSessionPrefix+v.ID)
+	_ = open(ctx, desktopSessionPrefix+v.ID)
 	return false
 }
 func (b *bridge) Steer(ctx context.Context, q message.Steer) error {
@@ -318,7 +349,7 @@ func (b *bridge) Start(ctx context.Context, q session.Start) (_ session.Info, re
 		return b.startCLI(ctx, q)
 	}
 	defer func() { b.recordStart(resultErr) }()
-	target, ok := b.project(q.Project)
+	target, ok := b.creationTarget(q.Project)
 	if !b.cfg.Create || !ok || target.checkDir(filepath.Dir(filepath.Dir(b.cfg.Socket))) != nil {
 		return session.Info{}, agents.ErrStartNotDispatched
 	}

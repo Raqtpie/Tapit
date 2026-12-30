@@ -2,12 +2,29 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../src/data/session.ts'
 import type { TurnStep } from '../src/data/telemetry.ts'
-import { projectActivity, activityRows, timelineIdentity, viewFiles } from '../src/ui/turnActivity.ts'
+import { livePlacement, followsLive, projectActivity, activityRows, timelineIdentity, viewFiles } from '../src/ui/turnActivity.ts'
 import { replyFooters } from '../src/data/messageTime.ts'
 
 const user: Entry = { step: 0, role: 'user', text: 'check' }
 const note: Entry = { step: 1, role: 'assistant', text: 'checking', process: { kind: 'note', turn: 't' } }
 const answer: Entry = { step: 7, role: 'assistant', text: 'done', process: { kind: 'answer', turn: 't' } }
+test('a Codex live reply stays before a steer and appears exactly once after history catches up', () => {
+  const play = { ...note, reply_key: 'a', text: 'Play APK', intermediate: true }
+  const steer = { ...user, step: 3, text: 'check prediction' }
+  const r = { agent: 'codex', history: [user, play, steer], live: play.text, liveKey: 'a', phase: 'running' as const }
+  assert.equal(livePlacement(r).newText, false)
+  assert.equal(livePlacement({ ...r, liveKey: undefined }).newText, false)
+  assert.equal(livePlacement({ ...r, liveKey: 'b' }).newText, true)
+  assert.equal(livePlacement({ ...r, live: 'Play APK explained' }).replace, play)
+  assert.equal(livePlacement({ ...r, history: [user, play], live: 'Play APK explained' }).partial, true)
+  const echo = { entry: steer, after: 2, anchor: { turn: 't', step: 1, key: 'a' } }
+  const cursor = { ...r, turn: 't', step: 1 }
+  assert.ok(followsLive(echo, cursor))
+  assert.ok(!followsLive(echo, { ...cursor, liveKey: 'b', step: 2 }))
+  assert.ok(!followsLive({ entry: steer, after: 2 }, cursor))
+  assert.ok(!followsLive(echo, { ...cursor, turn: 'next' }))
+})
+
 function image(n: number, after = 's' + n): Entry {
   return { role: 'assistant', step: n, intermediate: true, text: '',
     process: { kind: 'view', turn: 't', after, viewed: 1,

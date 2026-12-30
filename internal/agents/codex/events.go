@@ -55,6 +55,9 @@ func (c *client) event(raw packet) (work func()) {
 		if len(raw.ID) == 0 {
 			c.mu.Lock()
 			c.usageSource = uuid.NewString()
+			for _, s := range c.states {
+				s.promptHint = ""
+			}
 			c.mu.Unlock()
 		}
 		return

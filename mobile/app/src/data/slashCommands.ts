@@ -300,6 +300,7 @@ export class SlashCommands {
       r.phase = 'waiting'
       r.requestedAt = Date.now()
       r.live = ''
+      r.liveKey = undefined
       r.receiptKey = undefined
       r.receiptFor = undefined
     }

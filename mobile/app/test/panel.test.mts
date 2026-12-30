@@ -6,8 +6,17 @@ import { parsePanel, type PanelItem, type PanelKind } from '../src/data/panel.ts
 import { GENERAL } from '../src/data/projects.ts'
 import { setLanguage } from '../src/i18n.ts'
 import {
-  deliveries, filterItems, groupTitle, panelGroups, panelSections, sections, statusCounts, statusName,
+  chatAccessLabel, deliveries, filterItems, groupTitle, panelGroups, panelSections, sections, statusCounts, statusName,
 } from '../src/ui/panelPresentation.ts'
+
+test('an openable Codex side chat can become writable only after activation', () => {
+  const side: PanelItem = { id: 's', title: 'Side', kind: 'side', can_open: true }
+  assert.equal(chatAccessLabel('codex', side), undefined)
+  assert.equal(chatAccessLabel('codex', { ...side, can_open: false }), 'timeline.brief')
+  assert.equal(chatAccessLabel('codex', { ...side, kind: 'parent' }), 'panel.readOnly')
+  assert.equal(chatAccessLabel('cc', side), 'panel.readOnly')
+  assert.equal(chatAccessLabel('cc', { ...side, can_send: true }), undefined)
+})
 
 const source = { id: 'root', project: 'p' }
 const body = { session_id: 'root', project: 'p' }

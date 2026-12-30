@@ -416,7 +416,7 @@ func (a *Adapter) Open(ctx context.Context) (agents.Runtime, error) {
 }
 func (c *client) Close() error { return nil }
 func (c *client) Capabilities() []string {
-	caps := []string{"session.list", "session.history", "session.process", "session.replies", "session.read", "message.send", "message.steer", "message.model", "message.effort", "session.stop", "session.continue"}
+	caps := []string{"session.list", "session.history", "session.process", "session.replies", "session.reply-key", "session.read", "message.send", "message.steer", "message.model", "message.effort", "session.stop", "session.continue"}
 	caps = append(caps, "session.step", "session.context", "session.changes", "session.panel", "session.prompt-suggestion")
 	if c.management {
 		caps = append(caps, "session.commands")

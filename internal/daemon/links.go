@@ -13,6 +13,7 @@ import (
 	"tapit/internal/push"
 	"tapit/internal/security"
 	repo "tapit/internal/storage/repository"
+	"tapit/internal/transport/lan"
 	"tapit/internal/transport/relay"
 	"tapit/protocol"
 	"tapit/protocol/model"
@@ -97,13 +98,18 @@ func (r *deviceRouter) watch(ctx context.Context, store repo.Store, host tls.Cer
 	if l.Relay == "" {
 		return
 	}
+	// The relay remains available while the phone uses a direct stream.
+	access := lan.New(ctx, func(local context.Context, raw net.Conn) {
+		_ = r.serveConnectedPeer(local, store, host, raw, l, nil)
+	})
+	defer access.Close()
 	delay := 250 * time.Millisecond
 	for ctx.Err() == nil {
 		start := time.Now()
 		raw, err := rc.Stream(ctx, l.Relay, l.Channel, relay.Daemon, nil)
 		if err == nil {
 			stop := context.AfterFunc(ctx, func() { raw.Close() })
-			err = r.serveConnectedPeer(ctx, store, host, raw, l)
+			err = r.serveConnectedPeer(ctx, store, host, raw, l, access)
 			stop()
 			raw.Close()
 		}
@@ -124,9 +130,9 @@ func (r *deviceRouter) watch(ctx context.Context, store repo.Store, host tls.Cer
 }
 
 func servePeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link, adapter agents.Registry) error {
-	return (&deviceRouter{adapters: adapter}).serveConnectedPeer(ctx, db, host, raw, link)
+	return (&deviceRouter{adapters: adapter}).serveConnectedPeer(ctx, db, host, raw, link, nil)
 }
-func (r *deviceRouter) serveConnectedPeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link) error {
+func (r *deviceRouter) serveConnectedPeer(ctx context.Context, db repo.Store, host tls.Certificate, raw net.Conn, link repo.Link, access *lan.Access) error {
 	conn, err := security.AcceptControl(ctx, raw, host, link.PeerPin)
 	if err != nil {
 		return err
@@ -137,7 +143,7 @@ func (r *deviceRouter) serveConnectedPeer(ctx context.Context, db repo.Store, ho
 	if conn.ConnectionState().NegotiatedProtocol != security.ControlALPN {
 		return errors.New("control protocol not negotiated")
 	}
-	peer := controlPeer{conn: conn, db: db, link: link, deviceRouter: r}
+	peer := controlPeer{conn: conn, db: db, link: link, deviceRouter: r, lan: access}
 	return peer.serve(ctx)
 }
 

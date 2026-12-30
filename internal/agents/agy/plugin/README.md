@@ -24,6 +24,22 @@ tapit connect agy --project Orbit --project Atlas --general --native-create --re
 
 `--general` 单独启用「普通对话」。普通桌面根会话包括宿主标为 `outside-of-project` 的记录，以及项目 ID 为空且没有工作区的记录。在该范围内接入的设备也能读取以前的普通对话。显式指定 `--project` 时需再加 `--general` 才包含普通对话。缺少项目 ID 但绑定了工作区的记录不能据此当作普通对话。CLI、子任务、非空父会话 ID 和已终止记录都不列入。普通对话的创建仍需 `--native-create`。升级已有 `--general` 安装后也会按上述规则识别普通对话。
 
+## 桌面接口的选择
+
+Tapit 操作 Antigravity App 的已有本地会话。替换接口时，需要确认它能访问相同的会话、保留原授权范围，并提供核实操作所需的字段。
+
+| 场景 | 当前路径和限制 |
+| --- | --- |
+| 发送消息 | 使用 [Sidecar 的 `agentapi send-message`](https://antigravity.google/docs/sidecars/#agentapi)。 |
+| 新建后核对归属 | 桌面自带的 `agentapi --help` 列出 `get-conversation-metadata`，且本地索引字段齐全时，无权限预设、无独立工作树的首轮使用该命令。这个子命令已在 App 2.43.1 本机帮助中确认，在线 Sidecar 文档尚未列出。 |
+| 项目列表和会话列表 | 保留桌面项目和索引的范围过滤。[ACP 的会话列表](https://antigravity.google/docs/ide/extensions/acp/)不包含 App、IDE 保存的会话。 |
+| 向指定项目或普通对话分配空会话 | 保留原有空会话分配。官方 [`agentapi new-conversation`](https://antigravity.google/docs/sidecars/#agentapi) 会在 Sidecar 专属项目携带提示词启动，无法保持先核对目标再发送的顺序。 |
+| 重命名、归档、删除、权限预设及工作树 | 仍依赖实验性的桌面原生接口。仅有项目和根会话标识无法确认实时轨迹、步骤数与授权。 |
+
+Link 在分配前检查工具能力。老版本不支持该命令或缺少所需索引结构时，沿用原来的读取路径。选择新命令后，若超时、拒绝、返回结构有误或目标冲突，操作终止，不切换接口重试。首条消息发送前在同一会话锁内核对唯一的空闲根记录、原始摘要、步骤库和待确认的提交，要求步骤数为零。分配成功后若核对失败，桌面可能留下空会话。
+
+社区在 [Antigravity CLI 的功能请求 #2000](https://github.com/google-antigravity/antigravity-cli/issues/2000) 中提到了 `product.v1.ConversationService`。目前没有找到 Google 为第三方桌面插件发布的对应接口约定。后续迁移需分别确认调用权限、项目和父子关系、并发修订、归档与删除的实际效果。Link 不会尝试对同一个写操作依次调用两套服务。
+
 ## 首轮权限与会话管理
 
 同时开放 `--native-create` 和 `--permission-switch` 后，手机可在可创建的项目中选择已授权的首轮权限。未选择时按桌面默认设置执行。明确选择时，Link 在新建的空白根会话中单独合并权限预设，再核对原生轨迹、会话覆盖和空闲状态。无法确认时不会发送首条消息，桌面可能保留空会话。

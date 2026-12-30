@@ -38,7 +38,27 @@ function withMessaging(config) {
   })
 }
 
+// Put this permission on the application, never on the reusable library.
+// Repeated prebuilds must also remove a previous direct-download declaration.
+function withInstaller(config) {
+  const channel = process.env.TAPIT_ANDROID_CHANNEL ?? 'github'
+  if (!['github', 'play'].includes(channel)) throw new Error('Expected TAPIT_ANDROID_CHANNEL=github or play')
+  return withAndroidManifest(config, c => {
+    const manifest = c.modResults.manifest
+    const permission = 'android.permission.REQUEST_INSTALL_PACKAGES'
+    const rows = (manifest['uses-permission'] || []).filter(row => row.$['android:name'] !== permission)
+    const attributes = { 'android:name': permission }
+    if (channel === 'play') {
+      manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools'
+      attributes['tools:node'] = 'remove'
+    }
+    manifest['uses-permission'] = [...rows, { $: attributes }]
+    return c
+  })
+}
+
 module.exports = config => {
+  withInstaller(config)
   // Keep the external path out of the public Expo config bundled into JS.
   const file = process.env.TAPIT_GOOGLE_SERVICES_JSON
   if (file) {
