@@ -3,6 +3,7 @@ package dev.tapit.core
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -38,12 +39,20 @@ private fun File.replyMimeType(): String = when (val ext = extension.lowercase()
   else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
 }
 
+// Inspect the merged manifest, not the user's current installation consent.
+@Suppress("DEPRECATION")
+private fun Context.declaresInstaller(): Boolean =
+  packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+    .requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
+
 class TapitDocument : Module() {
   override fun definition() = ModuleDefinition {
     Name("TapitDocument")
+    Constant("installerEnabled") { appContext.reactContext?.declaresInstaller() == true }
     AsyncFunction("openReply") { source: String ->
       val activity = requireNotNull(appContext.currentActivity)
       val file = replyFile(activity, source)
+      require(!file.extension.equals("apk", ignoreCase = true) || activity.declaresInstaller())
       val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.tapit.replies", file)
       // Android grants read access to the selected viewer for this intent.
       // For APKs the system installer owns both source approval and confirmation.

@@ -211,20 +211,27 @@ func (o *options) status(ctx context.Context) error {
 		if daemonVersion != "" {
 			mode += "\nDaemon version " + daemonVersion
 		}
-		if d := codex.DockStatus(home); d != "" {
-			r["codex_dock"] = d
-			mode += "\nCodex Dock     " + d
-			phase := codex.HandoffStatus(home, "")
-			if phase != "" {
-				r["codex_handoff"] = phase
-				mode += "\nCodex handoff  " + phase
-			}
-			if hint := codexStatusHint(d, phase); hint != "" {
-				mode += "\n" + hint
-			}
-		}
+		mode += codexSummary(home, r)
 		return o.emit(r, "Storage       %s\nActive devices %d\nDaemon         %s (reachable: %t)%s", c.Storage.Driver, count, c.Daemon.Listen, reachable, mode)
 	})
+}
+
+func codexSummary(home string, fields map[string]any) string {
+	d := codex.DockStatus(home)
+	if d == "" {
+		return ""
+	}
+	fields["codex_dock"] = d
+	summary := "\nCodex Dock     " + d
+	phase := codex.HandoffStatus(home, "")
+	if phase != "" {
+		fields["codex_handoff"] = phase
+		summary += "\nCodex handoff  " + phase
+	}
+	if hint := codexStatusHint(d, phase); hint != "" {
+		summary += "\n" + hint
+	}
+	return summary
 }
 
 func (o *options) serve(ctx context.Context) error {
@@ -290,7 +297,7 @@ func creationSummary(s *cc.CreationReport) string {
 
 func (o *options) doctor() *cobra.Command {
 	var addr string
-	cmd := simple("doctor", "Verify storage, report Claude Desktop creation readiness, and optionally check a relay", func(ctx context.Context) error {
+	cmd := simple("doctor", "Check storage, Codex Desktop, Claude Code readiness and an optional relay", func(ctx context.Context) error {
 		return o.withStore(ctx, false, func(c config.Config, s storage.Store) error {
 			if err := s.Ping(ctx); err != nil {
 				return err
@@ -312,6 +319,7 @@ func (o *options) doctor() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			header += codexSummary(home, out)
 			if s := cc.CreationStatus(ctx, home); s != nil {
 				out["cc_creation"] = s
 				header += creationSummary(s)

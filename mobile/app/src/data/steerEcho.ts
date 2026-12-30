@@ -2,13 +2,14 @@ import type { Entry, Queued, Room } from './session.ts'
 
 // Keep provisional messages separate from host history. Its step numbers
 // are also pagination cursors, and Codex can renumber them on each read.
-export type SteerEcho = { entry: Entry; after: number; pending?: boolean; item?: Queued }
+export type SteerEcho = { entry: Entry; after: number; anchor?: { turn: string; step: number; key?: string }; pending?: boolean; item?: Queued }
 
 export function previewSteer(r: Room, text: string, item?: Queued) {
   const files = item ? item.attachments : r.attachments
   const entry: Entry = { role: 'user', step: -3 - r.version, text, sent_at_ms: Date.now(),
     ...(files?.length && { uploadNames: files.map(f => f.name) }) }
   const echo: SteerEcho = { entry, after: r.history.length, pending: true, item }
+  if (r.agent === 'codex' && r.live) echo.anchor = { turn: r.turn, step: r.step, key: r.liveKey }
   r.steers = [...(r.steers ?? []), echo]
   return echo
 }
@@ -21,7 +22,7 @@ export function pendingSteer(r?: Room) {
 export function finishSteer(r: Room, echo: SteerEcho | undefined, accepted: boolean) {
   if (!echo || !r.steers?.includes(echo)) return
   r.steers = accepted
-    ? r.steers.map(e => e === echo ? { entry: e.entry, after: e.after } : e)
+    ? r.steers.map(e => e === echo ? { entry: e.entry, after: e.after, anchor: e.anchor } : e)
     : r.steers.filter(e => e !== echo)
 }
 
@@ -59,7 +60,9 @@ export function reconcileSteers(r: Room, old: Entry[], older: boolean) {
         !!e.files?.length || e.uploadNames?.join('\0') === echo.entry.uploadNames.join('\0')))
     if (i >= 0) matchedThrough = i + 1
     else if (echo.pending || !old.length || echo.after >= shift) {
-      echo.after = after
+      const anchor = echo.anchor?.key
+      const row = anchor ? next.findLastIndex(e => e.role === 'assistant' && e.reply_key === anchor) : -1
+      echo.after = Math.max(after, row + 1)
       remain.push(echo)
     }
   }

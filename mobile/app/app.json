@@ -2,12 +2,12 @@
   "expo": {
     "name": "Tapit",
     "slug": "tapit",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "icon": "./assets/icon.png",
     "orientation": "default",
     "android": {
       "package": "io.github.raqtpie.tapit",
-      "versionCode": 5,
+      "versionCode": 6,
       "allowBackup": false,
       "permissions": [
         "android.permission.CAMERA"
@@ -24,10 +24,11 @@
     },
     "ios": {
       "bundleIdentifier": "dev.tapit.mobile",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "userInterfaceStyle": "automatic",
       "supportsTablet": true,
       "infoPlist": {
+        "NSLocalNetworkUsageDescription": "优先直连已配对的电脑，无法直连时使用加密中继。",
         "NSCameraUsageDescription": "用于扫描配对二维码或拍摄要发送的照片。",
         "NSPhotoLibraryUsageDescription": "用于选择配对二维码或要发送的图片。"
       }
@@ -35,12 +36,14 @@
     "locales": {
       "en": {
         "ios": {
+          "NSLocalNetworkUsageDescription": "Connect directly to paired computers on this network and use the encrypted relay when unavailable.",
           "NSCameraUsageDescription": "Scan a pairing code or take a photo to attach to a message.",
           "NSPhotoLibraryUsageDescription": "Select a pairing code or an image to attach to a message."
         }
       },
       "zh-Hans": {
         "ios": {
+          "NSLocalNetworkUsageDescription": "优先直连已配对的电脑，无法直连时使用加密中继。",
           "NSCameraUsageDescription": "用于扫描配对二维码或拍摄要发送的照片。",
           "NSPhotoLibraryUsageDescription": "用于选择配对二维码或要发送的图片。"
         }

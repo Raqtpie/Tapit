@@ -3,6 +3,14 @@ import type { Entry, TurnProgress } from '../data/session.ts'
 import { deliveredName, type FileRef } from '../data/replyFiles.ts'
 import { type CopyKey, t } from '../i18n.ts'
 
+// Codex rechecks direct input after opening a dormant side chat. The
+// listing grants navigation only. The composer still requires can_send.
+export function chatAccessLabel(agent: string, item: PanelItem) {
+  if (!item.can_open) return 'timeline.brief'
+  if (item.can_send || (agent === 'codex' && item.kind === 'side')) return
+  return 'panel.readOnly'
+}
+
 export const sections = {
   overview: ['goal', 'artifact', 'task'],
   chats: ['parent', 'side', 'child', 'agent', 'fork'],

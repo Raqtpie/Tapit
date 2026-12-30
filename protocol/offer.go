@@ -162,7 +162,7 @@ var hostFeatures = []struct{ domain, prefix, names string }{
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
 	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.commands.side session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start session.delete-pending approval.expiry"},
-	{"telemetry", "session.", "timing activity step context changes replies process prompt-suggestion"},
+	{"telemetry", "session.", "timing activity step context changes replies process reply-key prompt-suggestion"},
 	{"telemetry", "agent.", "usage"},
 }
 
@@ -231,9 +231,15 @@ func (o Offer) ForAgent(name string) Offer {
 	if len(o.Controls.Features) == 0 {
 		o.Controls = Group{}
 	}
-	if o.Has("telemetry", "prompt-suggestion") && (name != "codex" && name != "cc" || !o.routedControl("session.read")) {
+	if o.Has("telemetry", "prompt-suggestion") || o.Has("telemetry", "reply-key") {
 		o.Telemetry.Features = slices.DeleteFunc(slices.Clone(o.Telemetry.Features), func(feature string) bool {
-			return feature == "prompt-suggestion"
+			switch feature {
+			case "prompt-suggestion":
+				return name != "codex" && name != "cc" || !o.routedControl("session.read")
+			case "reply-key":
+				return name != "codex" || !o.routedControl("session.read") || !o.Has("controls", "session.history")
+			}
+			return false
 		})
 		if len(o.Telemetry.Features) == 0 {
 			o.Telemetry = Group{}
@@ -257,14 +263,26 @@ type Agent struct {
 	Offer     Offer         `json:"offer"`
 	Usage     *device.Usage `json:"usage,omitempty"`
 }
+
+// WithLAN is a device-level opt-in. It is deliberately absent from all
+// agent capability lists and from the default offer of an older client.
+func (o Offer) WithLAN() Offer {
+	if o.Controls.Version == 1 && !o.Has("controls", "device.lan") {
+		o.Controls.Features = append(slices.Clone(o.Controls.Features), "device.lan")
+		slices.Sort(o.Controls.Features)
+	}
+	return o
+}
+
 type DeviceSnapshot struct {
-	Offer  Offer   `json:"offer,omitzero"`
-	Agents []Agent `json:"agents"`
+	LAN    []string `json:"lan,omitempty"`
+	Offer  Offer    `json:"offer,omitzero"`
+	Agents []Agent  `json:"agents"`
 }
 
 func (DeviceSnapshot) Kind() string { return "device.snapshot" }
 func (s DeviceSnapshot) Valid() bool {
-	if !s.Offer.Valid() {
+	if !s.Offer.Valid() || !device.ValidLAN(s.LAN) || len(s.LAN) > 0 && !s.Offer.Has("controls", "device.lan") {
 		return false
 	}
 	seen := map[string]bool{}
@@ -291,10 +309,16 @@ func HostSnapshot(s device.Snapshot, peer Offer) (DeviceSnapshot, bool) {
 		return DeviceSnapshot{}, false
 	}
 	supported := HostOffer([]string{"device.keepalive"})
+	if len(s.LAN) > 0 {
+		supported = supported.WithLAN()
+	}
 	if len(s.Push) > 0 {
 		supported.Push = Group{Version: 1, Features: s.Push}
 	}
 	out := DeviceSnapshot{Offer: Negotiate(supported, peer), Agents: make([]Agent, len(s.Agents))}
+	if out.Offer.Has("controls", "device.lan") {
+		out.LAN = slices.Clone(s.LAN)
+	}
 	now := time.Now().Unix()
 	for i, a := range s.Agents {
 		r := Agent{Name: a.Name, Available: a.Available}

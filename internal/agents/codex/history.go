@@ -192,6 +192,7 @@ func (t turn) appendHistory(dst []session.Entry, choice selection) []session.Ent
 		} else {
 			reply = len(dst)
 			e.Process = it.process
+			e.ReplyKey = replyKey(t.ID, it.ID)
 			if session.ValidMessageTime(it.CompletedAtMS) {
 				e.SentAtMS = it.CompletedAtMS
 			}

@@ -30,7 +30,7 @@ function transcript(c: Client) {
     steers: r.steers, history: r.history, historyRequest: r.historyRequest, loaded: r.loaded, older: r.older,
     taskResult: r.taskResult, outgoingFiles: r.outgoingFiles, attachments: r.attachments, upload: r.upload?.percent,
     cancelling: r.upload?.cancelled, picking: r.picking, uploadError: r.uploadError, sendingDraft: r.sendingDraft,
-    live: r.live, outgoing: previewText(r), pending: r.pending, question: r.question,
+    live: r.live, liveKey: r.liveKey, outgoing: previewText(r), pending: r.pending, question: r.question,
     receipt: r.receipt, note: r.noteKey, uncertain: r.uncertain, pick: r.pick,
     status: c.status, issue: c.issue, groups: c.groups, host: c.current?.name,
     language: currentLang(), catalogVersion: c.catalogVersion,
@@ -67,7 +67,7 @@ function workspace(c: Client) {
     host: c.current, groups: c.groups, desktops: c.desktops, status: c.status,
     language: currentLang(), catalogVersion: c.catalogVersion, trail: c.current?.trail,
     roomKey: c.active?.key, phase: c.active?.phase, action: c.active?.action, seen: c.active?.seen,
-    notice: c.notice, issue: c.issue, latency: c.latency, deviceAgents: c.deviceAgents, usage: c.usage,
+    notice: c.notice, issue: c.issue, latency: c.latency, transport: c.transport, deviceAgents: c.deviceAgents, usage: c.usage,
   }
 }
 

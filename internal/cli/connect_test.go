@@ -132,6 +132,7 @@ func TestCodexStatusHints(t *testing.T) {
 		{"waiting-for-desktop", "", "Open Codex Desktop from the Dock"},
 		{"waiting-for-desktop", "completed", "from the Dock to start its App Server"},
 		{"private", "", "fully quit Codex Desktop"},
+		{"unsupported-flag", "completed", "unrecognized App Server option"},
 		{"conflict", "", "conflicting Codex startup settings"},
 		{"offline", "", "login helper"},
 		{"offline", "restart-required", codexRestartHint},

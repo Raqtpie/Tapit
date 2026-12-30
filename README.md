@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-android-arm64.apk"><b>Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/tapit-0.3.0-darwin-arm64.tar.gz"><b>Mac CLI for Apple silicon</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.3.0">All v0.3.0 downloads</a>
+  <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/tapit-0.4.0-android-arm64.apk"><b>Android ARM64</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/tapit-0.4.0-darwin-arm64.tar.gz"><b>Mac CLI for Apple silicon</b></a> · <a href="https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0">All v0.4.0 downloads</a>
 </p>
 
 <p align="center">
@@ -42,11 +42,11 @@ Step away from your desk while an agent works. When it needs a decision, open th
 - **Change direction.** Send a message or screenshot, steer a running task, queue the next request, or stop a turn.
 - **Stay in control.** Answer questions and review requests from the desktop agent. Available actions depend on the host and the access you grant.
 
-Tapit uses a self-hosted relay. Your phone and computer authenticate each other and encrypt session traffic end to end. You don’t need a Tapit account. **Keep your computer awake and connected.** If you use Codex through the Mac app, leave Codex Desktop running. Quitting the app takes Codex offline in Tapit.
+Pair through a self-hosted relay. On the same private IPv4 subnet, paired devices can [connect directly](docs/pairing.md#局域网直连). The phone automatically falls back to the relay when you leave. Your phone and computer authenticate each other and encrypt session traffic end to end. You don’t need a Tapit account. **Keep your computer awake and connected.** If you use Codex through the Mac app, leave Codex Desktop running. Quitting the app takes Codex offline in Tapit.
 
 ## Get started on Android
 
-**v0.3.0** includes an Android ARM64 app, a Mac CLI for Apple silicon, and relay binaries for Linux AMD64, Linux ARM64 and macOS ARM64. See [platforms](docs/getting-started.md#platforms) for iOS source and Windows build coverage.
+**v0.4.0** includes an Android ARM64 app, a Mac CLI for Apple silicon, and relay binaries for Linux AMD64, Linux ARM64 and macOS ARM64. See [platforms](docs/getting-started.md#platforms) for iOS source and Windows build coverage.
 
 **Upgrading an existing Codex connection?** Finish your tasks, [upgrade the CLI](docs/getting-started.md#upgrade-the-cli-and-plugins) and quit Codex Desktop with ⌘Q. Run `tapit plugins restart codex` in Terminal, then reopen Desktop from the Dock. External servers connected with `--socket` are unchanged.
 
@@ -54,7 +54,7 @@ Tapit uses a self-hosted relay. Your phone and computer authenticate each other 
 
 Install the APK above. If you used Tapit Preview, keep it installed while you pair the new app. Subsequent releases use the same app ID and signing key for in-place upgrades. [Check the signing fingerprint](SECURITY.md#android-releases).
 
-On your Mac, verify the CLI archive against [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.3.0/SHA256SUMS), extract it and run these commands inside the extracted directory.
+On your Mac, verify the CLI archive against [SHA256SUMS](https://github.com/Raqtpie/Tapit/releases/download/v0.4.0/SHA256SUMS), extract it and run these commands inside the extracted directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS

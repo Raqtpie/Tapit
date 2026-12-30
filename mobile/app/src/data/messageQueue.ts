@@ -340,6 +340,7 @@ export class MessageQueue {
         r.previousTurn = r.turn
         r.phase = 'waiting'
         r.live = ''
+        r.liveKey = undefined
         r.requestedAt = Date.now()
       }
       this.ctx.connection.lastList = 0

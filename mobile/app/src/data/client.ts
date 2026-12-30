@@ -90,7 +90,9 @@ export class Client {
     }
   }
   change(next: Partial<Prefs>) {
+    const lanChange = next.preferLAN !== undefined && next.preferLAN !== (this.preferences.preferLAN ?? true)
     this.preferences = { ...this.preferences, ...next }
+    if (lanChange) this.ctx.connection.routeChanged()
     if (next.language) setLanguage(this.preferences.language, this.systemLocale)
     void this.ctx.io.call({ op: 'settings', value: this.preferences }).catch(() => {
       this.ctx.noticeKey = 'notice.settingsSessionOnly'
@@ -315,6 +317,10 @@ export class Client {
   get unreadKnown() { return this.ctx.catalog.unreadKnown }
   setForeground(value: boolean) { return this.ctx.connection.setForeground(value) }
   connect() { return this.ctx.connection.connect() }
+  networkChanged() {
+    if (this.preferences.preferLAN !== false) this.ctx.connection.routeChanged()
+  }
+  get transport() { return this.online ? this.ctx.connection.transport : undefined }
   get deviceAgents() { return this.online ? this.ctx.connection.deviceAgents : this.groups }
   get usage() { return this.online ? this.ctx.connection.usage : undefined }
   refreshDevices() { return this.ctx.connection.refreshDevices() }

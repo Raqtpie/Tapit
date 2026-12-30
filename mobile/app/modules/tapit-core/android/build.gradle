@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'dev.tapit'
-version = '0.3.0'
+version = '0.4.0'
 
 // Only a prebuild that enabled the Google Services plugin may link Firebase.
 def useFcm = findProperty('tapit.fcm.enabled') == 'true'
@@ -35,7 +35,7 @@ def buildGo = tasks.register('buildTapitCore', Exec) {
   environment 'TAPIT_OUT', "$buildDir/generated/tapit"
   commandLine 'bash','tool/native.sh','android',new File(sdkDir, "ndk/$ndkVersionName")
   inputs.files(fileTree(new File(appRoot, 'native')) { exclude '**/*_test.go' }, new File(appRoot, 'tool/native.sh'),new File(appRoot,'../../go.mod'),new File(appRoot,'../../go.sum'))
-  inputs.files(fileTree(new File(appRoot, '../../protocol')),fileTree(new File(appRoot, '../../internal/security')),new File(appRoot, '../../internal/transport/local.go'),fileTree(new File(appRoot, '../../internal/transport/relay')))
+  inputs.files(fileTree(new File(appRoot, '../../protocol')),fileTree(new File(appRoot, '../../internal/security')),new File(appRoot, '../../internal/transport/local.go'),fileTree(new File(appRoot, '../../internal/transport/relay')),fileTree(new File(appRoot, '../../internal/transport/lan')))
   inputs.property('abis',abis)
   outputs.dir("$buildDir/generated/tapit")
 }

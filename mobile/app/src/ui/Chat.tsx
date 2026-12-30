@@ -17,6 +17,7 @@ import { ChangesSheet, hasChanges, type OpenChanges } from './Diff'
 import { FileSheet } from './FileSheet'
 import { Models } from './ModelPicker'
 import { PermissionMenu, PlanExitConfirmation } from './Permissions'
+import { newChatProject } from '../data/projects'
 import { useChatDrawers } from './useChatDrawers'
 
 const headButton = { ...u.ic, minWidth: 32, width: 32 }
@@ -97,7 +98,7 @@ export function Chat({ c, r, jumpTo }: { c: Client; r: Room; jumpTo: (dest: Jump
     },
   }
   const g = c.group(r.agent),
-    project = c.project(r),
+    project = newChatProject(c, r),
     name = c.projectName(r)
   const ccNew = !c.firstTurnOptions(r)
   const canPick = !readOnly && !ccNew && c.capability(r, 'message.model') && c.availableModels(r).length > 0 && !r.action

@@ -2,6 +2,7 @@ package session
 
 // Read uses a pull cursor measured in Unicode code points within one reply.
 type Read struct {
+	IncludeReplyKey bool `json:"-"`
 	// Follow belongs to the authenticated link, never to an agent RPC.
 	Follow                   bool   `json:"-"`
 	IncludePromptSuggestion  bool   `json:"include_prompt_suggestion,omitempty"`

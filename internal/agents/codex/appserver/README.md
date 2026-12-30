@@ -73,6 +73,7 @@ tapit connect codex \
 - 测试对象是 `/Applications/ChatGPT.app` 中捆绑的 Codex CLI。Tapit 把自己的启动程序和接入计划保存在 `$TAPIT_HOME/codex-dock/`，登记当前用户的 `~/Library/LaunchAgents/dev.tapit.codex.plist`。macOS 可能提示新增后台项目。[Apple 的用户级后台任务说明](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)介绍了登录时的加载方式。
 - 为支持原 Dock 图标，登录项只在当前用户的图形登录环境中设置 `CODEX_CLI_PATH`，指向私有目录中的 `codex-dock/codex`。随后启动的其他图形应用也可能继承该路径。登录项本身不启动 App Server。Desktop 先于登录项恢复时，可能进入 `private`，请按上表处理。
 - 当官方桌面应用通过标准输入输出启动 `app-server` 时，Tapit 沿用桌面提供的运行环境和启动参数，将监听方式切换为私有 Unix 套接字并应用已保存的代理与时区设置。[本机转发程序](../bridge_relay_darwin.go)在桌面的标准输入输出和套接字上的 WebSocket 之间转换消息帧。桌面应用与 Tapit 的设备服务连接同一个 App Server。默认套接字是 `$TAPIT_HOME/codex.sock`。登录、独立 CLI、其他传输方式和无法识别的调用交给官方 CLI 处理。
+- 如果桌面端的交互式 App Server 使用尚未识别的启动选项，Tapit 保持原调用方式，`tapit status` 和 `tapit doctor` 会在该进程存活期间显示 `unsupported-flag`。诊断记录独立于升级状态，只保存固定原因码和验证当前进程所需的标识。首次握手遇到 EOF 或连接重置时，在原有 18 秒内退避重试，每次重新验证本地对端。收到 HTTP 响应、身份不匹配或已开始传输后不会重连。
 - Tapit 保留原应用、签名、图标及 Codex 配置，不复制登录凭证，不需要辅助功能权限。共享服务依赖 Desktop 版本支持。实测 Browser Use 可操作 Chrome 和应用内浏览器，常规 Git 命令也可用。使用 CLI 路径覆盖时，实测版本的 Desktop 跳过 ChatGPT Sites 专用的 Git 认证助手和部分 MCP 工作目录参数。通过插件授权推送并部署 Sites 站点、保存和导出演示文稿均已验证。如果其他 Git 认证方式或工具遇到兼容问题，可先断开接入，再使用原应用。
 - 使用独立服务时，运行 `tapit connect codex --socket /absolute/path/to/codex.sock --project /absolute/project`。这个入口只绑定已有服务，不安装启动项或改动桌面。服务的启停和升级由你负责。其他平台不提供本次 macOS 启动集成。
 

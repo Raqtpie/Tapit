@@ -44,6 +44,8 @@ func codexStatusHint(dock, handoff string) string {
 		return "Run tapit plugins upgrade codex to stage the login helper. " + codexRestartHint
 	case "waiting-for-desktop":
 		return codexOpenHint
+	case "unsupported-flag":
+		return "Codex Desktop supplied an unrecognized App Server option. Desktop is running privately. Check for a compatible Tapit update."
 	case "private":
 		return "Tapit could not verify the shared App Server. Finish active work, fully quit Codex Desktop and reopen it from the Dock."
 	case "offline":

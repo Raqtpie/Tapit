@@ -18,6 +18,8 @@ type Agent struct {
 }
 
 type Snapshot struct {
+	// Native routing data is never part of the app-facing JSON view.
+	LAN    []string `json:"-"`
 	Push   []string `json:"push,omitempty"`
 	Agents []Agent  `json:"agents"`
 }
@@ -30,7 +32,7 @@ func (v Snapshot) Valid() bool {
 			return false
 		}
 	}
-	if v.Agents == nil {
+	if v.Agents == nil || !ValidLAN(v.LAN) {
 		return false
 	}
 	for _, a := range v.Agents {

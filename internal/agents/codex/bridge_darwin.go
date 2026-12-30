@@ -127,8 +127,8 @@ func DesktopCLI() (bool, error) {
 		return true, (dock{home: home, dir: filepath.Dir(exe)}).relay()
 	}
 	pass := func() (bool, error) { return true, execBundled(exe, args, nil) }
-	changed, ok := bridgeArgs(args, DefaultSocket(home))
-	if !ok || os.Getenv(variable) != "" || os.Getenv(localFlag) != "" {
+	changed, mode := bridgeArgs(args, DefaultSocket(home))
+	if mode == bridgePass || os.Getenv(variable) != "" || os.Getenv(localFlag) != "" {
 		return pass()
 	}
 	root, parent := desktopPID(), os.Getppid()
@@ -141,6 +141,11 @@ func DesktopCLI() (bool, error) {
 	}
 	plan, err := d.readPlan()
 	if err != nil || !d.bridgeActive() || os.Getppid() != parent || desktopPID() != root || !bridgeUI(root, parent) {
+		return pass()
+	}
+	if mode == bridgeUnknownFlag {
+		// Keep the same private invocation, even when recording fails.
+		d.noteUnknownFlag(plan.Generation, root, parent)
 		return pass()
 	}
 	return true, d.startBridge(plan, root, parent, args, changed)
@@ -217,6 +222,7 @@ func (d dock) startBridge(plan dockPlan, desktop, parent int, original, args []s
 		return execBundled(exe, original, plan.Env)
 	}
 	defer lock.Close()
+	_ = os.Remove(d.file("diagnostic.json"))
 	defer d.clearPeer(p) // Runs only when exec fails.
 	private := func() error {
 		d.clearPeer(p)

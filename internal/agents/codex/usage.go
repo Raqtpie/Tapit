@@ -25,6 +25,11 @@ type rateLimitWindow struct {
 // Reconnects and account changes invalidate cached usage. Ordinary limit
 // updates keep the same source so they cannot trigger a polling loop.
 func (c *client) UsageSource() string {
+	select {
+	case <-c.done:
+		return ""
+	default:
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.usageSource == "" {

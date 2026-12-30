@@ -13,10 +13,10 @@ from typing import Callable
 from agy_wire import field
 from bridge_ipc import Operations
 from catalog import model_id
-from link_rpc import LinkFailure
+from link_rpc import LinkFailure, created_metadata, metadata_tool
 from presets import idle_root, initial_preset
 from session_access import GENERAL, OUTSIDE, SessionAccess, atomic, canonical
-from session_index import SessionIndex
+from session_index import SessionIndex, annotation_index
 from submissions import SUBMISSION_TTL, Submissions
 
 
@@ -97,6 +97,19 @@ class SessionActions:
         if not host_root(live, sid, project, 0, trajectory) or check() != mode:
             raise ValueError()
 
+    def verify_empty(self, sid, project, result):
+        # agentapi reports the root and project, not a live trajectory/count.
+        # Require independent proof from the unique idle Desktop row, raw
+        # summary and step store under the same lock as the first submission.
+        row = self.index.root_row(sid)
+        if not row or row[0] != project or row[1] != 0:
+            raise ValueError()
+        trajectory, _ = idle_root(row[3], sid, project, row[1], OUTSIDE)
+        if (("trajectoryId" in result and result["trajectoryId"] != trajectory)
+                or self.current(sid) != ("idle", "completed", -1, "")
+                or self.submissions.read(sid) or self.index.root_row(sid) != row):
+            raise ValueError()
+
     def new_session(self, body, attempted=None, worktree=None):
         if ("worktree" in body) != (worktree is not None):
             raise LinkFailure("worktree_unverified")
@@ -129,11 +142,15 @@ class SessionActions:
         # concrete model ID. Both must identify the exact same available variant.
         model, request["requestedModel"] = self.select_model(body)
         with self.index.db(self.index.source/"conversation_summaries.db")as conn:
+            # The helper is sufficient only if we can prove the new target
+            # is empty locally. Worktrees and presets require live trajectory IDs.
+            can_use_helper = not mode and worktree is None and annotation_index(conn)
             # Only IDs are needed to exclude reuse. No private titles or bodies.
             if project==GENERAL or mode or worktree is not None:
                 prior={r[0]for r in conn.execute("SELECT conversation_id FROM conversation_summaries")}
             else:
                 prior={r[0]for r in conn.execute("SELECT conversation_id FROM conversation_summaries WHERE project_id=?",(project,))}
+        reader = metadata_tool() if can_use_helper else None
         if (not self.private() or self.access.owner_id()!=owner or self.access.scope()[0].get(project)!=item
                 or mode and mode not in self.access.delegated_modes()):
             raise LinkFailure("scope_changed")
@@ -150,7 +167,8 @@ class SessionActions:
             raise LinkFailure("session_unverified")
         if worktree is not None:
             worktree.check_start(result)
-        result=self.native("GetConversationMetadata",{"conversationId":sid})
+        result = (created_metadata(reader, sid) if reader else
+                  self.native("GetConversationMetadata", {"conversationId": sid}))
         # Once the host allocates an ID, never retry creation or submission automatically.
         # A catalog change during allocation must not silently redirect the prompt.
         if self.select_model(body) != (model, request["requestedModel"]):
@@ -176,6 +194,13 @@ class SessionActions:
             try:
                 if not self.authorized(sid):
                     raise LinkFailure("scope_changed")
+                if reader:
+                    try:
+                        self.verify_empty(sid, project, result)
+                    except (TypeError, ValueError) as exc:
+                        raise LinkFailure("session_unverified") from exc
+                    if not self.private() or self.access.owner_id() != owner or not self.authorized(sid):
+                        raise LinkFailure("scope_changed")
                 if mode:
                     try:
                         self.confirm_initial(sid, project, owner, item, mode, result)

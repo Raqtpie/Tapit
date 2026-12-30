@@ -45,9 +45,9 @@ func subscriptionSample(limits []rateLimit, now time.Time) subscriptionReading {
 	return subscriptionReading{usage: usage, seen: now}
 }
 
-// Usage reads only recent, bound Mod reports. The host does not say when
-// each engine received its last API response. A later heartbeat cannot
-// resolve conflicting readings, and we never combine different engines.
+// Heartbeats can repeat an older reading. Compare the sorted, unexpired
+// windows by duration and reset time before using the lower balance.
+// Current returns a copy, so a stale peer cannot alter another Mod's sample.
 func (b *bridge) Usage(ctx context.Context) *device.Usage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -64,10 +64,20 @@ func (b *bridge) Usage(ctx context.Context) *device.Usage {
 		if current == nil {
 			continue
 		}
-		if out != nil && !slices.Equal(out.Windows, current.Windows) {
+		if out == nil {
+			out = current
+			continue
+		}
+		if len(out.Windows) != len(current.Windows) {
 			return nil
 		}
-		out = current
+		for i, w := range current.Windows {
+			prev := &out.Windows[i]
+			if prev.WindowMinutes != w.WindowMinutes || prev.ResetsAt != w.ResetsAt {
+				return nil
+			}
+			prev.Remaining = min(prev.Remaining, w.Remaining)
+		}
 	}
 	return out
 }

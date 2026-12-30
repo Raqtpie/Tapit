@@ -5,6 +5,9 @@ import { parseQuestion } from './questions.ts'
 import { type Room, refKey, reconcileReceipt } from './session.ts'
 import type { Client, ClientRuntime } from './client.ts'
 
+// An accepted send can precede a readable turn by many seconds, particularly
+// while Antigravity is allocating the next run. Retry reads, never the send.
+const submittedGrace = 45_000
 const sweepInterval = 60_000
 const idleLifetime = 10 * 60_000
 type ReadTicket = {
@@ -60,6 +63,7 @@ export class RoomSync {
       r.steers = undefined
       r.loaded = r.older = false
       r.live = ''
+      r.liveKey = undefined
       r.offset = 0
       r.step = -1
       this.idleSince.set(r, now)
@@ -100,6 +104,7 @@ export class RoomSync {
     r.offset = 0
     r.step = -1
     r.live = ''
+    r.liveKey = undefined
   }
   refreshSettings(r: Room, force = true) {
     void this.client.permissions.read(r, force)
@@ -188,6 +193,7 @@ export class RoomSync {
     r.step = -1
     r.turn = ''
     r.live = ''
+    r.liveKey = undefined
     this.client.emit()
     await this.history(r, 0, wake)
     if (r.version !== version) return
@@ -371,11 +377,12 @@ export class RoomSync {
     }
     if (
       previous === 'waiting' &&
-      (frame.type === 'message.delta' || frame.type === 'question.request' || frame.type === 'approval.request') &&
-      frame.body.session_id === r.id &&
-      (frame.body.turn_id === r.previousTurn || frame.body.turn_id === 'idle')
+      ((frame.type === 'session.result' && !frame.body.accepted && frame.body.code === 'not_available') ||
+        ((frame.type === 'message.delta' || frame.type === 'question.request' || frame.type === 'approval.request') &&
+         frame.body.session_id === r.id &&
+         (frame.body.turn_id === r.previousTurn || frame.body.turn_id === 'idle')))
     ) {
-      if (r.requestedAt !== undefined && Date.now() - r.requestedAt > 15000) {
+      if (r.requestedAt !== undefined && Date.now() - r.requestedAt >= submittedGrace) {
         r.uncertain = true
         if (r.queue.length) r.paused = true
         r.noteKey = 'note.submittedWaitSync'
@@ -426,6 +433,7 @@ export class RoomSync {
       // pair its turn ID with the previous reply's text and read cursor.
       if (turn !== req.turn_id) {
         r.live = ''
+        r.liveKey = undefined
         r.step = -1
         r.offset = 0
       }
@@ -452,7 +460,7 @@ export class RoomSync {
       return
     }
     const b = frame.body
-    if (r.loaded && !r.uncertain && r.noteKey === 'note.ccSyncPending') r.noteKey = undefined
+    if (r.loaded && !r.uncertain && (r.noteKey === 'note.ccSyncPending' || r.noteKey === 'note.stateUnavailable')) r.noteKey = undefined
     const changedTurn = turn !== b.turn_id
     // A reset can replace the entire live answer without changing its length.
     ticket.quiet = follow && !b.text && !changedTurn && step === b.step && offset === b.offset
@@ -482,7 +490,7 @@ export class RoomSync {
     // history before switching the live tail to a fresh text cursor.
     // CC can use step as a revision number, not a new transcript entry.
     const replyBoundary = ((r.agent === 'agy' && step >= 0) ||
-      (r.agent === 'codex' && b.text && !b.text.startsWith(r.live))) &&
+      (r.agent === 'codex' && b.text && (b.reply_key && r.liveKey ? b.reply_key !== r.liveKey : !b.text.startsWith(r.live)))) &&
       !changedTurn && !b.final && b.reset && previous === 'running' && b.step > step && offset > 0
     if (replyBoundary) {
       await this.history(r)
@@ -516,6 +524,7 @@ export class RoomSync {
     r.turn = b.turn_id
     r.step = b.step
     r.offset = b.offset
+    r.liveKey = b.reply_key
     r.live = (b.reset || changedTurn ? '' : r.live) + b.text
     // Restore an already running chat at its actual cursor. Smooth only new text.
     r.restoredLive = force && previous === 'unknown' && next === 'running' && !r.outgoing && r.live

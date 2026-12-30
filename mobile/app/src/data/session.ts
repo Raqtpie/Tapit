@@ -28,6 +28,7 @@ export type Prefs = {
   mode: 'light' | 'dark' | 'system'
   language: LanguageMode
   haptics: boolean
+  preferLAN?: boolean
   midTurn: 'queue' | 'steer'
 }
 export type Queued = { text: string; pick?: Pick; attachments?: Upload[] }
@@ -49,7 +50,7 @@ export interface Model {
 }
 export type Pick = { model: string; effort: string; fast?: boolean }
 export interface Project {
-  origin?: "cli"
+  origin?: "cli" | "scratch"
   start_models?: Model[]
   start_permissions?: PermissionMode[]
   can_prepare?: boolean
@@ -97,6 +98,7 @@ export type TurnProgress = {
   reply_to?: string
 }
 export type Entry = {
+  reply_key?: string
   replies?: { question: string; answer: string }[]
   uploadNames?: string[]
   files?: import('./replyFiles.ts').FileRef[]
@@ -124,6 +126,7 @@ export type Page = {
   body: { session_id: string; entries: Entry[]; more?: boolean }
 }
 type Delta = {
+  reply_key?: string
   prompt_suggestion?: string
   approval_expired?: boolean
   continuation_blocked?: boolean
@@ -187,6 +190,7 @@ export interface Room {
   step: number
   offset: number
   live: string
+  liveKey?: string
   restoredLive?: string
   action: string
   steers?: import('./steerEcho.ts').SteerEcho[]

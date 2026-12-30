@@ -99,8 +99,21 @@ func TestCCUsageRequiresConsistentLiveBindings(t *testing.T) {
 	}
 	other.RateLimits[0].Remaining = new(49)
 	b.dispatch("/poll", other)
-	if b.Usage(t.Context()) != nil {
-		t.Fatal("guessed which engine had the latest reading")
+	if got := b.Usage(t.Context()); got == nil || got.Windows[0].Remaining != 49 || got.Windows[1].Remaining != 75 {
+		t.Fatal("lost a matching window when a peer spent more", got)
+	}
+	other.RateLimits = []rateLimit{{300, new(83), reset}, {10080, new(0), reset}}
+	b.dispatch("/poll", other)
+	if got := b.Usage(t.Context()); got == nil || got.Windows[0].Remaining != 50 || got.Windows[1].Remaining != 0 {
+		t.Fatal("expected per-window minima, including zero", got)
+	}
+	later := time.Now().Add(2 * time.Hour).Format(time.RFC3339)
+	for _, incompatible := range [][]rateLimit{{hour}, {hour, {10080, new(0), later}}} {
+		other.RateLimits = incompatible
+		b.dispatch("/poll", other)
+		if got := b.Usage(t.Context()); got != nil {
+			t.Fatal("combined different window sets or reset periods", got)
+		}
 	}
 	b.engines[otherID].seen = time.Now().Add(-engineTTL)
 	if got := b.Usage(t.Context()); got == nil || got.Windows[0].Remaining != 50 {

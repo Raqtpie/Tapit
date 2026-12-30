@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/google/uuid"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -18,6 +19,8 @@ import (
 )
 
 type command struct {
+	PreferLAN  bool            `json:"prefer_lan"`
+	Networks   []string        `json:"networks"`
 	Agent      string          `json:"agent"`
 	Op         string          `json:"op"`
 	Name       string          `json:"name"`
@@ -64,13 +67,23 @@ func dispatch(c command) (object, error) {
 		if err != nil || json.Unmarshal(raw, &b) != nil {
 			return nil, errAuth
 		}
-		l, snap, err := b.connect()
+		previous := b.LAN
+		l, snap, err := b.connectWith(c.PreferLAN, localNetworks(c.Networks))
 		if err != nil {
 			return nil, err
 		}
 		h := uuid.NewString()
 		links.Store(h, l)
-		return object{"handle": h, "snapshot": snap}, nil
+		result := object{"handle": h, "snapshot": snap, "transport": "relay"}
+		if l.direct {
+			result["transport"] = "lan"
+		}
+		if !slices.Equal(previous, b.LAN) {
+			// Consumed inside the native vault adapter, never exposed to JS.
+			updated, _ := json.Marshal(b)
+			result["record"] = base64.StdEncoding.EncodeToString(updated)
+		}
+		return result, nil
 	case "close":
 		drop(c.Handle)
 		return object{}, nil

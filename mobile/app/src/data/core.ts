@@ -11,6 +11,7 @@ import type { Upload } from './uploads'
 import type { Bridge, Json } from './client'
 
 const native = requireNativeModule<PushBridge & {
+  addListener(event: 'onNetworkChange', listener: () => void): { remove(): void }
   appVersion: string
   pickUploads(): Promise<Upload[]>
   stageImage(uri: string, name: string, mediaType: string): Promise<Upload>
@@ -21,6 +22,7 @@ const native = requireNativeModule<PushBridge & {
   call(command: string): Promise<string>
 }>('TapitCore')
 export const appVersion = native.appVersion
+export const watchNetwork = (changed: () => void) => native.addListener('onNetworkChange', changed)
 export const requestCameraPermission = async () => (await native.requestCameraPermission()).granted
 const ui = localData(AsyncStorage)
 

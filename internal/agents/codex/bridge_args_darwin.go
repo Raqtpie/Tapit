@@ -37,13 +37,21 @@ func bridgeCommand(args []string) int {
 	return -1
 }
 
+type bridgeMode uint8
+
+const (
+	bridgePass bridgeMode = iota
+	bridgeShare
+	bridgeUnknownFlag
+)
+
 // Change only the transport of a normal interactive app-server invocation.
 // Leave login, schema generation, startup config, proxy and other commands
 // entirely with the bundled CLI. Never print any incoming argument.
-func bridgeArgs(args []string, sock string) ([]string, bool) {
+func bridgeArgs(args []string, sock string) ([]string, bridgeMode) {
 	verb := bridgeCommand(args)
 	if verb < 0 || !filepath.IsAbs(sock) {
-		return nil, false
+		return nil, bridgePass
 	}
 	out := append([]string(nil), args[:verb+1]...)
 	seen := false
@@ -53,32 +61,32 @@ func bridgeArgs(args []string, sock string) ([]string, bool) {
 		switch key {
 		case "--listen", "--stdio":
 			if seen {
-				return nil, false
+				return nil, bridgePass
 			}
 			seen = true
 			if key == "--listen" {
 				if !inline {
 					i++
 					if i >= len(args) {
-						return nil, false
+						return nil, bridgePass
 					}
 					value = args[i]
 				}
 				if value != "stdio://" {
-					return nil, false
+					return nil, bridgePass
 				}
 			} else if inline {
-				return nil, false
+				return nil, bridgePass
 			}
 		case "--plugin-mcp-launch-cwd", "--mcp-launch-cwd":
 			// These optional Desktop flags each have exactly three operands.
 			// Preserve only what Desktop supplied, including repeated flags.
 			if inline || i+3 >= len(args) || !filepath.IsAbs(args[i+3]) {
-				return nil, false
+				return nil, bridgePass
 			}
 			for _, field := range args[i+1 : i+4] {
 				if field == "" || strings.HasPrefix(field, "-") {
-					return nil, false
+					return nil, bridgePass
 				}
 			}
 			out = append(out, args[i:i+4]...)
@@ -88,22 +96,27 @@ func bridgeArgs(args []string, sock string) ([]string, bool) {
 			if !inline {
 				i++
 				if i >= len(args) {
-					return nil, false
+					return nil, bridgePass
 				}
 				value = args[i]
 				out = append(out, value)
 			}
 			if value == "" || strings.HasPrefix(value, "-") || ((key == "-c" || key == "--config") && !bridgeConfig(value)) {
-				return nil, false
+				return nil, bridgePass
 			}
 		case "--analytics-default-enabled", "--strict-config":
 			if inline {
-				return nil, false
+				return nil, bridgePass
 			}
 			out = append(out, arg)
+		case "--help", "-h", "--version", "-V", "--print-startup-config", "--startup-oauth", "--startup-sign-out":
+			return nil, bridgePass
 		default:
-			return nil, false
+			if len(key) > 1 && strings.HasPrefix(key, "-") && key != "--" {
+				return nil, bridgeUnknownFlag
+			}
+			return nil, bridgePass
 		}
 	}
-	return append(out, "--listen", "unix://"+sock), true
+	return append(out, "--listen", "unix://"+sock), bridgeShare
 }

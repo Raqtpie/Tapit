@@ -252,12 +252,19 @@ func (b *bridge) discoverDesktop(v event) any {
 	}
 	resolver := desktopResolver{cfg: b.cfg, cache: make(map[string]desktopLocation)}
 	locations := make(map[string]desktopLocation, len(rows))
+	missing := make(map[string]desktopLocation)
 	for _, row := range rows {
 		if _, duplicate := locations[row.ID]; duplicate {
 			locations[row.ID] = desktopLocation{}
+			delete(missing, row.ID)
 			continue
 		}
 		loc := resolver.location(row)
+		if loc.path == "" && row.ID != v.ID {
+			if root := resolver.missingCheckout(row); root != "" {
+				missing[row.ID] = desktopLocation{path: discoveryPath(row.CWD), root: root}
+			}
+		}
 		if loc.path != loc.root {
 			owner := resolver.resolve(loc.root)
 			if owner.identity == "" || owner.path != loc.root || owner.root != loc.root {
@@ -355,6 +362,7 @@ func (b *bridge) discoverDesktop(v event) any {
 			co = desktopCheckoutBinding{desktopLocation: loc, project: p}
 		}
 		if id == v.ID {
+			co.awaiting = false
 			co.sid = v.SID
 			co.desktopLocation = workspace
 			co.listed, co.pid = desktopLocation{}, 0
@@ -363,6 +371,13 @@ func (b *bridge) discoverDesktop(v event) any {
 			}
 		}
 		d.checkouts[id] = co
+	}
+	// Resolve these last. A valid sibling may have just introduced the repo.
+	// Missing worktrees cannot register a project or bind an engine.
+	for id, lost := range missing {
+		if p := paths[lost.root]; b.retainMissingCheckout(id, p, lost.path) {
+			bindings[id] = p
+		}
 	}
 	list := make([]desktopProjectPath, 0, len(projects))
 	for _, p := range projects {

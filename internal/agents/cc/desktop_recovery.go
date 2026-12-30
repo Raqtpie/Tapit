@@ -74,7 +74,7 @@ func (b *bridge) canPrepareStart(projectID string) bool {
 		!registered || !owner.Registered || !owner.Installed || projectID == "" || strings.HasPrefix(projectID, cliProjectPrefix) {
 		return false
 	}
-	if _, ok := b.project(projectID); !ok {
+	if _, ok := b.creationTarget(projectID); !ok {
 		return false
 	}
 	for id, e := range b.engines {
@@ -89,6 +89,9 @@ func (b *bridge) canPrepareStart(projectID string) bool {
 		}
 	}
 	source := b.recoverySource()
+	if source.AwaitingCheckout || b.discovered.checkouts[source.ID].awaiting {
+		return false
+	}
 	if !localID.MatchString(source.ID) || source.Identity == "" || b.index[source.ID].Project != source.Project || f != nil && f.source != source {
 		return false
 	}
@@ -120,7 +123,7 @@ func (b *bridge) prepareWith(ctx context.Context, projectID string, nav desktopN
 	if ctx.Err() != nil || b.stopped || !b.cfg.Create || !b.cfg.UserPlugin {
 		return false
 	}
-	p, ok := b.project(projectID)
+	p, ok := b.creationTarget(projectID)
 	if !ok {
 		return false
 	}
@@ -196,7 +199,7 @@ func (b *bridge) validRecovery(ctx context.Context, f *desktopWake) bool {
 		return false
 	}
 	source, ok := b.project(f.source.Project)
-	target, known := b.project(f.target)
+	target, known := b.creationTarget(f.target)
 	if !ok || !known || hintIdentity(target) != f.identity {
 		return false
 	}

@@ -16,7 +16,7 @@ import { QuestionCard, QuestionReceipt } from './QuestionCard'
 import { TaskResult } from './SuggestedTask'
 import { Plan } from './TurnProgress'
 import { TurnTimeline, LiveStep } from './TurnTimeline'
-import { projectActivity } from './turnActivity'
+import { livePlacement, followsLive, projectActivity } from './turnActivity'
 import { timelinePhase } from './timelinePresentation'
 import type { useChatDrawers } from './useChatDrawers'
 import { useChatScroll } from './useChatScroll'
@@ -26,23 +26,19 @@ type ChatDrawers = ReturnType<typeof useChatDrawers>
 // The composer follows the same scroll position as the transcript.
 export function useTranscriptScroll(c: Client, r: Room, drawer: ChatDrawers, pill: boolean) {
   const last = r.history.at(-1)
-  const lastText = last?.process?.kind === 'view' ? r.history.findLast(row => row.process?.kind !== 'view') : last
-  const partial =
-    last?.role === 'assistant' && !!last.text &&
-    !!r.live &&
-    r.live.length > last.text.length &&
-    r.live.startsWith(last.text)
+  const { partial, newText, replace } = livePlacement(r)
   const history = r.history
   const steers = r.steers
-  const newText = !!r.live && (partial || lastText?.role !== 'assistant' || !lastText.text.startsWith(r.live))
   const hasLive = r.phase === 'running' && newText
+  const replacement = replace && r.live
   const { messages, tailSteers, groups, tail } = useMemo(() => {
-    const rows = partial ? history.slice(0, -1) : history
-    const tail = hasLive ? steers?.filter(e => e.after >= rows.length) : undefined
-    const raw = withSteers(rows, tail?.length ? steers?.filter(e => e.after < rows.length) : steers)
+    const rows = partial ? history.slice(0, -1) : replace && replacement
+      ? history.map(e => e === replace ? { ...e, text: replacement } : e) : history
+    const tail = hasLive ? steers?.filter(e => e.after >= rows.length && followsLive(e, r)) : undefined
+    const raw = withSteers(rows, tail?.length ? steers?.filter(e => !tail.includes(e)) : steers)
     return { ...projectActivity(raw, r.phase, newText),
       tailSteers: tail?.map(e => e.entry) }
-  }, [partial, history, steers, hasLive, newText, r.phase])
+  }, [partial, history, steers, hasLive, newText, replace, replacement, r.phase, r.turn, r.step, r.liveKey])
   const scroll = useChatScroll(r, drawer.hold, messages, pill, c.online ? before => c.history(r, before) : undefined)
   return { messages, tailSteers, groups, tail, partial, last, newText, scroll, drawer, pill }
 }
@@ -90,7 +86,20 @@ export function ChatTranscript({
   const closeLast = (complete && !liveText) || (!!outgoing && r.phase === 'waiting')
   const footers = useMemo(() => replyFooters(messages, closeLast), [messages, closeLast])
 
-  const showError = !!r.note || !!r.uncertain
+  // Read-only sync misses repair themselves. Keep approval failures,
+  // explicit denials and uncertain writes immediately actionable.
+  const syncing = c.online && !r.uncertain && !!r.id && !r.pending && !r.question &&
+    (r.noteKey === 'note.historyIncomplete' || r.noteKey === 'note.ccHistoryPending' ||
+      r.noteKey === 'note.ccSyncPending' || r.noteKey === 'note.stateUnavailable')
+  const [delayedRoom, setDelayedRoom] = useState<Room>()
+  useEffect(() => {
+    setDelayedRoom(undefined)
+    if (!syncing) return
+    const timer = setTimeout(() => setDelayedRoom(r), 10_000)
+    return () => clearTimeout(timer)
+  }, [r, syncing])
+  const loading = syncing && delayedRoom !== r
+  const showError = !loading && (!!r.note || !!r.uncertain)
   const stalePermission = c.online && !r.action && c.permissions.invalidStart(r)
   const blank = !r.id && !outgoing && !r.action && !showError && !r.receipt && !stalePermission
   const steps = r.steps?.length && r.steps[0]?.turn_id === r.turn ? r.steps : undefined
@@ -191,6 +200,12 @@ export function ChatTranscript({
               {!!r.action && !posting && !pendingSteer(r) && !r.question && (
                 <Text style={[u.note, { color: p.sub }]}>{t('chat.submitting')}</Text>
               )}
+              {loading && !running && !posting && r.phase !== 'waiting' && (
+                <View style={[u.line, { gap: 7 }]}>
+                  <ActivityIndicator color={p.muted} size="small" />
+                  <Text style={[u.note, { color: p.muted }]}>{t('chat.syncing')}</Text>
+                </View>
+              )}
               {c.online && !!r.id && !r.loaded && !r.note && !r.outgoing && <ActivityIndicator color={p.muted} />}
               {r.taskResult && <TaskResult r={r}/>}
               {r.upload && <UploadStatus c={c} r={r} />}
@@ -210,7 +225,7 @@ export function ChatTranscript({
                       <Hint title={t('approval.desktopPendingTitle')} text={t('approval.desktopPendingHint')} />
                     </View>
                   ) : (
-                    <LiveStep steps={running ? steps : undefined} fallback={t('chat.generating')} />
+                    <LiveStep steps={running ? steps : undefined} fallback={t(r.phase === 'waiting' ? 'chat.syncing' : 'chat.generating')} />
                   )}
                   {holding && stop && (
                     <Press compact hitSlop={8} label={t('chat.stopTurn')} disabled={!!r.action} onPress={requestStop}>

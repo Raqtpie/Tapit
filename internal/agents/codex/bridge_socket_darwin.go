@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -138,41 +139,64 @@ func bridgeClient(ctx context.Context, cfg settings, server int) (*client, error
 // private listener, verify it on both sides of the WebSocket handshake and
 // never follow redirects, reconnect a broken stream or use a TCP fallback.
 func bridgeDial(ctx context.Context, path string, server int) (*websocket.Conn, error) {
-	for ctx.Err() == nil && os.Getppid() == server {
+	return retryBridgeStartup(ctx, func() (*websocket.Conn, bool) {
+		if os.Getppid() != server {
+			return nil, false
+		}
 		before, err := localipc.PrivateSocket(path)
 		if err != nil || !bridgePrivate(before) || desktopExecutable(server) != bundledCLI {
-			if !pause(ctx, 80*time.Millisecond) {
-				break
-			}
-			continue
+			return nil, true
 		}
 		conn, err := bridgeConnect(ctx, path, server)
 		if err != nil {
-			if errors.Is(err, errBridge) || !pause(ctx, 80*time.Millisecond) {
-				break
-			}
-			continue
+			return nil, !errors.Is(err, errBridge)
 		}
-		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
-			return conn, nil
-		}}
-		client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}}
-		ws, _, err := websocket.Dial(ctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: client})
-		if err != nil {
-			conn.Close()
-			break
+		ws, retry := bridgeHandshake(ctx, conn)
+		if ws == nil {
+			return nil, retry
 		}
 		after, err := localipc.PrivateSocket(path)
 		pid, peerErr := bridgeConnectionPID(conn)
 		if err != nil || !os.SameFile(before, after) || peerErr != nil || pid != server ||
 			desktopExecutable(pid) != bundledCLI || os.Getppid() != server {
 			ws.CloseNow()
-			break
+			return nil, false
 		}
 		ws.SetReadLimit(bridgeFrameLimit)
-		return ws, nil
+		return ws, false
+	})
+}
+
+// Only the initial handshake can retry. Revalidate the listener and peer on
+// every attempt under the original deadline. No frames have been sent yet.
+func retryBridgeStartup(ctx context.Context, attempt func() (*websocket.Conn, bool)) (*websocket.Conn, error) {
+	for delay := 80 * time.Millisecond; ctx.Err() == nil; delay = min(2*delay, 500*time.Millisecond) {
+		ws, retry := attempt()
+		if ws != nil {
+			return ws, nil
+		}
+		if !retry || !pause(ctx, delay) {
+			break
+		}
 	}
 	return nil, errBridge
+}
+
+func bridgeHandshake(ctx context.Context, conn net.Conn) (*websocket.Conn, bool) {
+	tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return conn, nil
+	}}
+	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	ws, resp, err := websocket.Dial(ctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: client})
+	if err != nil {
+		conn.Close()
+		return nil, resp == nil && transientHandshake(err)
+	}
+	return ws, false
+}
+
+func transientHandshake(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET)
 }

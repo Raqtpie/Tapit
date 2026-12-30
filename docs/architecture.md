@@ -4,6 +4,7 @@ Tapit 在手机和桌面 Agent 之间同步已有会话。电脑是配对授权�
 
 ```text
 Phone  ──→  tapit-server  ←──  tapit daemon  ──┬── Codex App Server
+  └────── paired LAN connection ────↑          │
                                               ├── Claude Code Mod
                                               └── Antigravity Link
 ```
@@ -12,9 +13,10 @@ Phone  ──→  tapit-server  ←──  tapit daemon  ──┬── Codex A
 
 ## 中继与电脑后台服务
 
-手机和电脑分别主动连接同一个中继。远程部署使用 WSS，本机使用数字回环地址。Android 在 USB 测试时用端口转发访问电脑上的中继。会话数据始终通过配对两端建立的 TLS 连接传输。
+初次配对和跨网连接时，手机和电脑分别主动连接同一个中继。远程部署使用 WSS，本机使用数字回环地址。Android 在 USB 测试时用端口转发访问电脑上的中继。会话数据始终通过配对两端建立的 TLS 连接传输。
 
 - [中继](../internal/server/)在内存中匹配两端。进程重启后客户端依靠原配对重连。每个通道必须落在同一实例。可选的[电脑公钥准入](relay-admission.md)由服务器检查，[手机配对](pairing.md)由电脑核验一次性邀请。
+- [局域网直连](pairing.md#局域网直连)沿用同一组设备公钥、协议和撤销检查。手机仅在建立连接时选择路径，电脑同时保留中继入口。已提交的写操作不会切到另一条连接重发。
 - [Daemon](../internal/daemon/)逐台维护设备连接，负责授权校验、[协议协商](../protocol/README.md)和请求派发。`daemon.listen` 是本机健康检查地址。`daemon.relay` 是新设备的默认出站地址。
 - macOS 登录服务 `dev.tapit.daemon` 管理手机连接及 Agent 适配器。`dev.tapit.codex` 只登记 `CODEX_CLI_PATH`，让用户从 Dock 打开原应用时能共享 Codex 服务。Desktop 启动并管理应用自带的 App Server。退出 Desktop 会让手机上的 Codex 离线，其他 Agent 和 Daemon 可继续运行。
 - [推送网关](push-gateway.md)可在中继进程中单独启用。[桌面通知](push-delivery.md)只传事件类型与随机路由标识。推送平台还需要收件设备令牌。
@@ -30,6 +32,8 @@ Phone  ──→  tapit-server  ←──  tapit daemon  ──┬── Codex A
 | [Antigravity](../internal/agents/agy/plugin/README.md) | Link、桌面索引与原生钩子 | 桌面应用运行并加载插件 |
 
 [手机 App](../mobile/app/README.md)通过[原生模块](../mobile/app/modules/tapit-core/)调用[Go 通信层](../mobile/app/native/)。设备页从当前连接的快照读取[剩余额度](installation.md#查看剩余额度)。引导消息携带指定轮次，上传引用由电脑端在提交前核对。回复文件经适配器复核，再按需读取。详见[会话内容和附件](reply-content.md)。
+
+[请求路由](../internal/daemon/agent.go)统一检查目标、已协商能力和设备授权。[只读查询](../internal/daemon/agent_views.go)、[会话管理](../internal/daemon/agent_sessions.go)、[消息与命令](../internal/daemon/agent_commands.go)和[能力快照](../internal/daemon/agent_snapshot.go)分别处理。
 
 ## 配置及存储
 

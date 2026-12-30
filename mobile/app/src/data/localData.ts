@@ -20,12 +20,13 @@ function parse(value?: string | null): Json | undefined {
 }
 
 function preferences(source: Json) {
-  const { language, mode, haptics, midTurn } = source
+  const { language, mode, haptics, midTurn, preferLAN } = source
   return {
     ...(['system', 'zh', 'en'].includes(String(language)) && { language }),
     ...(['system', 'light', 'dark'].includes(String(mode)) && { mode }),
     ...((midTurn === 'queue' || midTurn === 'steer') && { midTurn }),
     ...(typeof haptics === 'boolean' && { haptics }),
+    ...(typeof preferLAN === 'boolean' && { preferLAN }),
   }
 }
 function publicTrail(source: Json) {

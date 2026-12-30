@@ -249,6 +249,13 @@ func (b *bridge) handle(op string, v event) any {
 		return struct{}{}
 	}
 	co := b.discovered.checkouts[v.ID]
+	if co.awaiting {
+		// Only /desktop/projects above can prove a restored workspace.
+		if op == "/poll" {
+			return map[string]bool{"refresh": true}
+		}
+		return nil
+	}
 	if co.pid != 0 && co.pid != v.peerPID {
 		return nil
 	}

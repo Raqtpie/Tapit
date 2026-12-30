@@ -43,7 +43,7 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 65 || !local.Has("recovery", "session.delete-pending") || !local.Has("controls", "session.commands.side") ||
+	if len(caps) != 66 || !local.Has("telemetry", "reply-key") || !local.Has("recovery", "session.delete-pending") || !local.Has("controls", "session.commands.side") ||
 		!local.Has("telemetry", "usage") ||
 		!local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") ||
 		!reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
@@ -539,6 +539,30 @@ func TestPromptHintIsAnOptionalFieldOfCompletedReads(t *testing.T) {
 		adjust(&d)
 		if d.Valid() {
 			t.Fatal("unexpected prompt suggestion")
+		}
+	}
+}
+
+func TestReplyIdentityNegotiation(t *testing.T) {
+	caps := []string{"agent.route", "session.read", "session.history", "message.send", "session.prompt-suggestion", "session.reply-key"}
+	page := session.Page{SessionID: "s", Entries: []session.Entry{{Role: "assistant", Text: "a", Step: 1, ReplyKey: "0123456789abcdef01234567"}}}
+	for _, name := range []string{"codex", "cc", "agy"} {
+		for _, n := range []int{5, 6} {
+			o := HostOffer(caps[:n]).ForAgent(name)
+			want := name == "codex" && n == 6
+			h, _ := HostRequest(SessionHistory{SessionID: "s"}, o)
+			r, ok := HostReply(h, &page, o)
+			if !ok || (r.(*session.Page).Entries[0].ReplyKey != "") != want || page.Entries[0].ReplyKey == "" {
+				t.Fatal("reply key projection")
+			}
+			read, _ := SessionRead{SessionID: "s"}.HostRequest(o)
+			if read.IncludeReplyKey != want {
+				t.Fatal("reply key read negotiation")
+			}
+			d := message.Delta{TurnID: "t", SessionID: "s", Final: true, State: "completed", ReplyKey: page.Entries[0].ReplyKey}
+			if _, ok := HostReply(&read, d, o); ok != want {
+				t.Fatal("unexpected reply key")
+			}
 		}
 	}
 }
