@@ -92,6 +92,7 @@ async function poll($,initialTurn=false) {
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
       canPanel:verified,sideCatalog:verified&&!cfg.launch,childCatalog:verified&&!cfg.launch,canCommands:verified&&!cfg.launch,
       canPromptSuggestion:verified&&bridgeState.canPromptSuggestion,promptSuggestion:promptSuggestionReport(verified),
+      promptSignals:verified?bridgeState.promptSignals:undefined,
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
       creationNotes:cfg.create&&!cfg.launch&&verified&&mode&&creationState.creation?.version===mode.version&&!planState.modeFlight&&!turnState.pending&&!turnState.active&&!creationState.child&&!questionState.question?creationState.creation.notes:undefined,
@@ -105,7 +106,10 @@ async function poll($,initialTurn=false) {
     }
     if(!heartbeat.op){
       const epoch=verified&&typeof heartbeat.promptEpoch==='string'?heartbeat.promptEpoch:undefined
-      if(epoch!==bridgeState.promptEpoch)turnState.promptHint=undefined
+      if(epoch!==bridgeState.promptEpoch){
+        turnState.promptHint=undefined
+        bridgeState.promptSignals=epoch&&bridgeState.canPromptSuggestion?{epoch,received:false,shown:false}:undefined
+      }
       bridgeState.promptEpoch=epoch
       // This is an intersection with the current engine's own choices.
       // Never use a returned map to add routes to the picker.
@@ -157,7 +161,7 @@ async function poll($,initialTurn=false) {
       if(heartbeat.op==='create'&&result.ok&&creationState.child)await detach($)
     }else if(creationState.child&&bridgeState.ticks%4===0)await detach($)
   }catch{
-    turnState.promptHint=bridgeState.promptEpoch=undefined
+    turnState.promptHint=bridgeState.promptEpoch=bridgeState.promptSignals=undefined
     planState.exitDisplay=null;reviewState.desktopWaitEnabled=false
   }finally{bridgeState.busy=false}
 }
@@ -165,7 +169,7 @@ async function poll($,initialTurn=false) {
 // Current engines return a cancellation handle. Older engines return
 // the disposer itself. Neither should keep polling a retired binding.
 function stopHeartbeat() {
-  turnState.promptHint=bridgeState.promptEpoch=undefined
+  turnState.promptHint=bridgeState.promptEpoch=bridgeState.promptSignals=undefined
   const timer=bridgeState.timer
   bridgeState.timer=null
   if(typeof timer==='function')timer()

@@ -52,6 +52,7 @@ type fixtureObject = map[string]any
 
 type offlineHost struct {
 	steer             *offlineSteerProbe
+	prompt            *offlinePromptProbe
 	cliRequests       atomic.Int32
 	cliFirst          atomic.Bool
 	project, id, long string
@@ -196,9 +197,13 @@ func (h *offlineHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, body)
 		w.(http.Flusher).Flush()
 	}
+	usage := fixtureObject{"input_tokens": 64, "output_tokens": 4}
+	if h.prompt != nil {
+		usage["cache_read_input_tokens"] = 14000
+	}
 	emit("message_start", fixtureObject{"message": fixtureObject{
 		"type": "message", "id": "msg_" + uuid.NewString(), "role": "assistant", "model": req.Model,
-		"content": []any{}, "usage": fixtureObject{"input_tokens": 64, "output_tokens": 4},
+		"content": []any{}, "usage": usage,
 	}})
 	stop := "end_turn"
 	var action *fixtureObject
@@ -238,7 +243,9 @@ func (h *offlineHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		emit("content_block_delta", fixtureObject{"index": 0, "delta": fixtureObject{"type": "input_json_delta", "partial_json": string(data)}})
 	} else {
 		text := "Ready"
-		if action != nil {
+		if h.prompt != nil {
+			text = h.prompt.answer(req.Messages)
+		} else if action != nil {
 			text = h.long
 		} else if n := len(req.Messages); n > 0 && h.steer == nil {
 			var blocks []struct {
@@ -287,6 +294,7 @@ type desktopTrial struct {
 	cross, ask                          bool
 	steer                               *offlineSteerProbe
 	composer                            bool
+	prompt                              *offlinePromptProbe
 }
 
 func runOfflineClaude(t *testing.T, trial desktopTrial) {
@@ -314,6 +322,7 @@ func runOfflineClaude(t *testing.T, trial desktopTrial) {
 	sid := uuid.NewString()
 	h := &offlineHost{id: "local_" + sid, project: dir("project"), parent: offlineParent, child: offlineChild, long: "H" + strings.Repeat("🌊中", 35000) + "Z"}
 	h.steer = trial.steer
+	h.prompt = trial.prompt
 	server := httptest.NewServer(h)
 	defer server.Close()
 	a := Adapter{Home: dir("tapit"), Projects: []string{h.project}, CommandRoot: h.project, WriteRoot: h.project, EditRoot: h.project, NativeCreate: true, PermissionSwitch: true, DesktopModes: true}
@@ -422,6 +431,14 @@ func runOfflineClaude(t *testing.T, trial desktopTrial) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if h.prompt != nil {
+		cmd.Args = append(cmd.Args, "--prompt-suggestions", fmt.Sprint(h.prompt.enabled))
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go h.prompt.observe(out, sid)
+	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -451,6 +468,10 @@ func runOfflineClaude(t *testing.T, trial desktopTrial) {
 		d, ok := v.(message.Delta)
 		return ok && d.Final && d.Text == "Ready"
 	})
+	if h.prompt != nil {
+		h.prompt.run(t, ctx, b, a.Home, read, send, wait)
+		return
+	}
 	if h.steer != nil {
 		h.steer.run(t, ctx, b, h, read, send, wait)
 		return

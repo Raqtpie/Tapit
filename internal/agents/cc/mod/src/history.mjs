@@ -51,6 +51,27 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
+// Tool IDs in this turn's trace establish order even when the transcript
+// contains older turns. Keep the boundary on the user row's stable UUID so
+// it survives the final snapshot, which releases the live trace.
+function recordSteerPositions(rows, turn) {
+  const trace=reviewState.toolTrace
+  if(!turn?.tid||turnState.active!==turn||trace?.turn!==turn||!trace.telemetry?.calls?.size)return
+  let through=0
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i]
+    if(row.isMeta||row.isSynthetic||row.agentId||row.agent_id)continue
+    if(row.role==='assistant'){
+      for(const tool of row.toolUses||[]){
+        const seq=trace.telemetry.calls.get(tool?.tool_use_id)?.seq
+        if(Number.isSafeInteger(seq)&&seq>through)through=seq
+      }
+    }else if(through&&row.role==='user'&&row.uuid&&row.text?.trim()&&!row.toolResults?.length&&
+             !turnState.metadata.has(row.uuid)){
+      remember(row,i,{steer:{turn:turn.tid,through}})
+    }
+  }
+}
 // An assistant update followed by a tool belongs to the process. Never
 // infer this from wording, or fold an unconfirmed last answer on the phone.
 function processRows(rows,views) {
@@ -80,9 +101,11 @@ function processRows(rows,views) {
   }
   return out
 }
-async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process) {
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process, steerPosition) {
+  const turn=turnState.active
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
+  if(steerPosition)recordSteerPositions(rows,turn)
   let i=before?Math.min(before,rows.length):rows.length
   const views=process?new Map():undefined
   const images=imageKey?await pageImages($,rows,i,limit,views):undefined
@@ -124,7 +147,7 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
     }
     bytes+=text.length
     const tag=turnState.metadata.get(row.uuid||i)
-    const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
+    const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)&&(!tag.info.steer||steerPosition)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
     const tagProcess=marker&&(marker.kind==='answer'||!delivery&&!visual&&!progress)?{process:marker}:{}
@@ -140,4 +163,4 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
   return {session_id:sessionState.me.id,entries,more}
 }
 
-export { beginObservation, history, observedMS, processRows, recordAnswer, transcript }
+export { beginObservation, history, observedMS, processRows, recordAnswer, recordSteerPositions, transcript }

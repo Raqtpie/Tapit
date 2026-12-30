@@ -32,12 +32,13 @@ type History struct {
 	// Wake requests one foreground-independent open of an indexed desktop session.
 	Wake bool `json:"wake,omitempty"`
 	// Set locally from the negotiated telemetry group.
-	IncludeTiming  bool   `json:"include_timing,omitempty"`
-	IncludeProcess bool   `json:"-"`
-	IncludeReplies bool   `json:"-"`
-	SessionID      string `json:"session_id"`
-	Before         int    `json:"before,omitempty"`
-	Limit          int    `json:"limit,omitempty"`
+	IncludeTiming        bool   `json:"include_timing,omitempty"`
+	IncludeProcess       bool   `json:"-"`
+	IncludeSteerPosition bool   `json:"-"`
+	IncludeReplies       bool   `json:"-"`
+	SessionID            string `json:"session_id"`
+	Before               int    `json:"before,omitempty"`
+	Limit                int    `json:"limit,omitempty"`
 }
 
 func (History) Kind() string { return "session.history" }
@@ -84,9 +85,17 @@ func (p *Process) Valid(e Entry) bool {
 	return true
 }
 
+// SteerPosition only locates a user message among the steps of one turn.
+// Through is the last preceding tool sequence, never a history page cursor.
+type SteerPosition struct {
+	Turn    string `json:"turn"`
+	Through int64  `json:"through"`
+}
+
 type Entry struct {
-	ReplyKey string   `json:"reply_key,omitempty"`
-	Process  *Process `json:"process,omitempty"`
+	Steer    *SteerPosition `json:"steer,omitempty"`
+	ReplyKey string         `json:"reply_key,omitempty"`
+	Process  *Process       `json:"process,omitempty"`
 	// Outputs are assistant artifacts from completed native tool calls. The
 	// daemon exchanges their bytes for scoped file handles before encoding.
 	Outputs        []Output        `json:"-"`
@@ -141,6 +150,10 @@ func (v Page) Valid() bool {
 	}
 	last := -1
 	for _, e := range v.Entries {
+		if s := e.Steer; s != nil && (e.Role != "user" || len(e.Replies) != 0 || !fieldOK(s.Turn, 256) ||
+			s.Turn == "idle" || s.Through < 1 || s.Through > 1<<53-1) {
+			return false
+		}
 		if e.ReplyKey != "" && (e.Role != "assistant" || !textsafe.ReplyKey(e.ReplyKey)) {
 			return false
 		}

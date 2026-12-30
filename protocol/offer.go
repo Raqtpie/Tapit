@@ -162,7 +162,7 @@ var hostFeatures = []struct{ domain, prefix, names string }{
 	{"approvals", "approval.", "decision details host-lifetime changes command-file network session-choice scopes read-parents write-parents desktop-prompt"},
 	{"controls", "", "device.keepalive agent.route session.list session.start permission.start session.archive session.delete session.rename session.task session.panel session.commands session.commands.side session.worktree session.history session.file.read session.file.stream session.read session.stream session.origins session.title session.stop session.stop.all session.stop.preview message.send message.steer message.model message.effort message.start-default message.start-options model.read model.set model.single-field model.fast permission.read permission.set permission.plan-exit permission.origin question.answer"},
 	{"recovery", "", "session.continue session.continuation-state session.prepare-start session.delete-pending approval.expiry"},
-	{"telemetry", "session.", "timing activity step context changes replies process reply-key prompt-suggestion"},
+	{"telemetry", "session.", "timing activity step context changes replies process reply-key prompt-suggestion steer-position"},
 	{"telemetry", "agent.", "usage"},
 }
 
@@ -231,13 +231,15 @@ func (o Offer) ForAgent(name string) Offer {
 	if len(o.Controls.Features) == 0 {
 		o.Controls = Group{}
 	}
-	if o.Has("telemetry", "prompt-suggestion") || o.Has("telemetry", "reply-key") {
+	if o.Has("telemetry", "prompt-suggestion") || o.Has("telemetry", "reply-key") || o.Has("telemetry", "steer-position") {
 		o.Telemetry.Features = slices.DeleteFunc(slices.Clone(o.Telemetry.Features), func(feature string) bool {
 			switch feature {
 			case "prompt-suggestion":
 				return name != "codex" && name != "cc" || !o.routedControl("session.read")
 			case "reply-key":
 				return name != "codex" || !o.routedControl("session.read") || !o.Has("controls", "session.history")
+			case "steer-position":
+				return name != "cc" || !o.routedControl("session.history") || !o.Has("telemetry", "step")
 			}
 			return false
 		})

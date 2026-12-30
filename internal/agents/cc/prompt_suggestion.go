@@ -14,8 +14,29 @@ type nativePrompt struct {
 	Epoch, TID, Text string
 }
 
+// The Mod reports two booleans for this binding. Acceptance and reads
+// come only from the bridge. None of these diagnostics authorize a hint.
+type promptSignals struct {
+	Epoch           string
+	Received, Shown bool
+	accepted, read  bool
+}
+
+func (e *engine) observePromptSignals(s promptSignals) {
+	if !e.canPromptSuggestion || s.Epoch == "" || s.Epoch != e.startEpoch || s.Shown && !s.Received {
+		e.promptSignals = promptSignals{}
+		return
+	}
+	// A reloaded Mod can start reporting from zero on the same engine.
+	if s.Shown && s.Epoch == e.promptSignals.Epoch {
+		s.accepted, s.read = e.promptSignals.accepted, e.promptSignals.read
+	}
+	e.promptSignals = s
+}
+
 func (e *engine) observePromptSuggestion(v event) {
 	e.canPromptSuggestion = v.CanPromptSuggestion && localID.MatchString(v.ID)
+	e.observePromptSignals(v.PromptSignals)
 	p := v.PromptSuggestion
 	if !e.canPromptSuggestion || p == nil || p.Epoch == "" || p.Epoch != e.startEpoch ||
 		v.Turn == nil || p.TID != v.Turn.TID || p.TID == "" || p.TID == "idle" || p.TID != e.current.TID ||
@@ -28,6 +49,9 @@ func (e *engine) observePromptSuggestion(v event) {
 	if e.promptSuggestion != *p {
 		e.promptSuggestion = *p
 		e.promptShown = time.Now()
+	}
+	if e.promptSignals.Shown {
+		e.promptSignals.accepted = true
 	}
 }
 

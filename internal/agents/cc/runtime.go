@@ -17,7 +17,7 @@ import (
 func (b *bridge) Close() error { return nil } // The daemon owns the shared listener.
 func (b *bridge) Capabilities() []string {
 	caps := []string{"session.list", "session.history", "session.process", "session.read", "session.stop", "session.continue", "message.send", "message.model", "message.effort", "permission.read", "question.answer", "model.read"}
-	caps = append(caps, "session.step", "session.context", "session.changes", "session.delete-pending")
+	caps = append(caps, "session.step", "session.steer-position", "session.context", "session.changes", "session.delete-pending")
 	if checkDesktopHost() == nil {
 		caps = append(caps, "session.task")
 	}
@@ -461,6 +461,9 @@ func (b *bridge) Read(_ context.Context, q session.Read) (protocol.Payload, erro
 	}
 	if q.IncludePromptSuggestion && delta.CanSuggest() {
 		delta.PromptSuggestion = b.visiblePromptSuggestion(e, q)
+		if delta.PromptSuggestion != "" && e.promptSignals.accepted {
+			e.promptSignals.read = true
+		}
 	}
 	return delta, nil
 }

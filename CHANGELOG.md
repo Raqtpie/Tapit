@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.1](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1) · 2026-12-30
+
+**Claude Code now shows more custom model names and keeps follow-up messages in order.**
+
+- The model picker recognizes more gateway aliases, including names with spaces and `@`. When two entries share a name, their model IDs help you tell them apart.
+- When you add instructions to a running Claude Code task, earlier commands and progress notes stay above your message. Tapit also avoids repeating streamed replies when history refreshes.
+- Sending a new message no longer briefly shows the previous turn’s commands under it.
+- `tapit doctor --json` reports how far native Claude Code input suggestions reached. The counts omit message and suggestion text. Desktop suggestions may still be unavailable on the phone.
+
+**To upgrade from 0.4.0**, install the Android update and [upgrade the Mac CLI and device service](https://github.com/Raqtpie/Tapit/blob/v0.4.1/docs/getting-started.md#upgrade-the-cli-and-plugins). When Claude Code is idle, run `tapit plugins upgrade cc`, then use `/reload-plugins` in open Claude Code sessions. Existing pairings are preserved.
+
+### 中文
+
+**Claude Code 可以显示更多自定义模型名称，运行中补充的消息也会按实际顺序排列。**
+
+- 模型选择器能识别更多网关别名，包括含空格和 `@` 的名称。遇到同名模型时，可根据模型 ID 区分。
+- 向运行中的 Claude Code 任务补充要求时，之前的命令和进度说明会留在这条消息上方。刷新历史记录时，已显示的流式回复不会重复出现。
+- 发送新消息时，上一轮的命令不会再短暂出现在新消息下方。
+- `tapit doctor --json` 可查看 Claude Code 原生输入建议从插件回调到手机读取的分阶段计数，不含消息正文或建议内容。桌面显示的建议仍可能无法传到手机。
+
+**从 0.4.0 升级**时，请更新 Android 应用和 [Mac CLI 与设备后台](https://github.com/Raqtpie/Tapit/blob/v0.4.1/docs/installation.md#升级与版本检查)。等 Claude Code 空闲后运行 `tapit plugins upgrade cc`，在已打开的 Claude Code 会话里执行 `/reload-plugins`。无需重新配对。
+
 ## [0.4.0](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0) · 2026-12-30
 
 **Paired devices can now connect directly on the same local network.** Update the phone and Mac, then connect through the relay once. No new pairing is needed. The phone prefers a reachable address on the same private IPv4 subnet and falls back to your relay when you leave. **Devices** shows the current connection. You can turn off this preference under **Settings → General**.

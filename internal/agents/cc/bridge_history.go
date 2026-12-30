@@ -40,7 +40,7 @@ func (b *bridge) MayReadFile(ctx context.Context, sid, path string) bool {
 }
 
 func (b *bridge) queryTranscript(ctx context.Context, q session.History, path string) (event, error) {
-	cmd := command{Op: "history", Process: q.IncludeProcess, InputImages: true, Limit: q.Limit, Before: q.Before}
+	cmd := command{Op: "history", Process: q.IncludeProcess, SteerPosition: q.IncludeSteerPosition, InputImages: true, Limit: q.Limit, Before: q.Before}
 	if path != "" {
 		cmd = command{Op: "fileAccess", Text: path}
 	}
@@ -116,7 +116,7 @@ func (b *bridge) History(ctx context.Context, q session.History) (session.Page, 
 	// The Mod supplies correlation hints only. Native queue membership
 	// and currently permitted actions are checked below on this computer.
 	for _, entry := range page.Entries {
-		if entry.Process != nil && !q.IncludeProcess {
+		if entry.Process != nil && !q.IncludeProcess || entry.Steer != nil && !q.IncludeSteerPosition {
 			return session.Page{}, errInactive
 		}
 		if entry.Progress != nil && len(entry.Progress.Tasks) != 0 {

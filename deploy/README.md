@@ -20,7 +20,7 @@ Copy only the public key printed by the second command. Each profile uses a sepa
 
 ## 2. Start the relay
 
-[Download a relay binary](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0) for Linux AMD64, Linux ARM64 or macOS ARM64. Verify the download against `SHA256SUMS`, then use `chmod +x` to make it executable. The Compose option below builds from source.
+[Download a relay binary](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1) for Linux AMD64, Linux ARM64 or macOS ARM64. Verify the download against `SHA256SUMS`, then use `chmod +x` to make it executable. The Compose option below builds from source.
 
 On the server, from a checkout of this repository, set the public key and start Docker Compose. Your Compose version must support `--wait` and `start_interval`.
 

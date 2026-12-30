@@ -3,7 +3,7 @@ import { boundedAnswer, emit, rpc } from './transport.mjs'
 import { bound, identify } from './binding.mjs'
 import { verifyFirstMode } from './permissions.mjs'
 import { safeModel } from './catalog.mjs'
-import { observedMS, recordAnswer, transcript } from './history.mjs'
+import { observedMS, recordAnswer, recordSteerPositions, transcript } from './history.mjs'
 import { closeNative } from './native.mjs'
 import { open } from './deltas.mjs'
 import { beginToolStep, finishToolStep, maxToolSteps, reconcileTools, sampleTelemetry } from './telemetry.mjs'
@@ -96,6 +96,7 @@ async function onComplete($,e,next){
     try {
       const rows=await transcript($)
       reconcileTools(t,rows)
+      if(Array.isArray(rows))recordSteerPositions(rows,t)
       if(turnState.active===t&&Array.isArray(rows))for(let i=rows.length-1;i>=0;i--){
         if(rows[i].role==='user'&&rows[i].text)break
         if(rows[i].role==='assistant'&&rows[i].text){

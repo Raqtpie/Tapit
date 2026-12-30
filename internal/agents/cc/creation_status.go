@@ -49,6 +49,8 @@ func (b *bridge) recordStart(err error) {
 // text. Projects follow the registration order. This is a local diagnostic,
 // never a grant. Start must still recheck the exact input on the live host.
 type CreationReport struct {
+	PromptSuggestions *PromptSuggestionCounts `json:"prompt_suggestions,omitempty"`
+
 	SideCatalogSessions  int               `json:"side_catalog_sessions"`
 	GroupedSideChats     int               `json:"grouped_side_chats"`
 	ChildCatalogSessions int               `json:"child_catalog_sessions"`
@@ -75,6 +77,41 @@ type CreationReport struct {
 	Projects []string `json:"projects,omitempty"`
 }
 
+// Count live Desktop sessions once per stage in their current binding.
+// A read means the bridge returned a hint, not that a phone rendered it.
+type PromptSuggestionCounts struct {
+	Registered int `json:"registered_sessions"`
+	Reporting  int `json:"reporting_sessions"`
+	Callback   int `json:"callback_sessions"`
+	Shown      int `json:"shown_sessions"`
+	Accepted   int `json:"accepted_sessions"`
+	Read       int `json:"read_sessions"`
+}
+
+func (c *PromptSuggestionCounts) observe(e *engine) {
+	if !e.canPromptSuggestion {
+		return
+	}
+	c.Registered++
+	s := e.promptSignals
+	if s.Epoch == "" || s.Epoch != e.startEpoch {
+		return
+	}
+	c.Reporting++
+	if s.Received {
+		c.Callback++
+	}
+	if s.Shown {
+		c.Shown++
+	}
+	if s.accepted {
+		c.Accepted++
+	}
+	if s.read {
+		c.Read++
+	}
+}
+
 // These are counts, never IDs, user labels, project paths or session names.
 // Separate per-engine observations from the union above. Desktop and the
 // engine settings fallback can use different IDs for the same deployment.
@@ -99,7 +136,7 @@ func checkState(s string) bool {
 func (b *bridge) creationReport() CreationReport {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := CreationReport{Status: "no_session"}
+	out := CreationReport{Status: "no_session", PromptSuggestions: &PromptSuggestionCounts{}}
 	if counts := b.starts; counts != (CreationAttempts{}) {
 		out.Attempts = &counts
 	}
@@ -124,6 +161,7 @@ func (b *bridge) creationReport() CreationReport {
 			continue
 		}
 		out.Live++
+		out.PromptSuggestions.observe(e)
 		if e.sideCatalog {
 			out.SideCatalogSessions++
 		}

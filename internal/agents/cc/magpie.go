@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"tapit/internal/display"
 	"tapit/protocol/session"
 )
 
@@ -20,7 +22,30 @@ import (
 // Match the same complete Desktop IDs as the Mod. In particular the
 // .anthropic.claude-… suffix belongs to the route, not just its label.
 var magpieAlias = regexp.MustCompile(`^(?:(?:mythos-)?magpie-[0-9]{1,12}|magpie-[0-9]{1,12}\.anthropic\.claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)*)(?:\[1m\])?$`)
-var modelLabel = regexp.MustCompile(`^[\pL\pN][\pL\pN .+()_-]*(?: · [\pL\pN][\pL\pN .+()_-]*)?$`)
+
+// A verified deployment key is only compared locally. It need not be a
+// selectable Desktop slug and must never become one through discovery.
+func deploymentKey(id string) bool {
+	return id != "" && len(id) <= 256 && !strings.ContainsRune(id, unicode.ReplacementChar) &&
+		!strings.ContainsFunc(id, func(r rune) bool { return !unicode.IsGraphic(r) || unicode.IsSpace(r) })
+}
+
+// Accept ordinary printable punctuation, including spaced "@" variants.
+// A missing, repeated or undisplayable label says nothing about the route.
+var privateLabel = regexp.MustCompile(`(?i)(?:\S+@\S+\.\S+|://|(?:^|\s)(?:/|~/|\.\.?/)\S|\\)`)
+
+func catalogLabel(id, label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" || len(label) > 256 || strings.ContainsRune(label, unicode.ReplacementChar) ||
+		strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsPrint(r) }) ||
+		privateLabel.MatchString(label) || privateModel.MatchString(label) || !display.SafeText(label) {
+		return ""
+	}
+	if safeModelID(id) {
+		label = concreteClaudeName(id, label)
+	}
+	return label
+}
 
 // Desktop spells the version in a provider-qualified Claude deployment
 // with a dash. This is only a lookup candidate: the gateway must return
@@ -114,13 +139,11 @@ func queryMagpie(ctx context.Context, origin string, ids []string) magpieBatch {
 		return magpieBatch{}
 	}
 	entries := map[string]magpieEntry{}
-	labels := map[string]int{}
 	for _, row := range catalog.Data {
 		if _, ok := entries[row.ID]; ok {
 			return magpieBatch{}
 		}
 		entries[row.ID] = row
-		labels[row.Label]++
 	}
 	out := magpieBatch{rows: map[string]magpieEntry{}, tried: map[string]bool{}, invalid: map[string]bool{}, missing: map[string]bool{}}
 	// Only coalesce identical public URLs within this batch. The picker
@@ -168,7 +191,7 @@ func queryMagpie(ctx context.Context, origin string, ids []string) magpieBatch {
 		}
 		row, ok := entries[detail.ID]
 		routeMatches := builtinAlias(bare) || magpieAlias.MatchString(bare) || publishedDeployment(bare, entries) == detail.ID
-		if !ok || !routeMatches || !safeModelID(row.ID) || labels[row.Label] != 1 || len(row.Label) > 128 || !modelLabel.MatchString(row.Label) || privateModel.MatchString(row.Label) || strings.TrimSpace(row.Label) != row.Label {
+		if !ok || !routeMatches || !deploymentKey(row.ID) {
 			for _, alias := range byURL[bare] {
 				out.invalid[alias] = true
 			}
@@ -181,7 +204,7 @@ func queryMagpie(ctx context.Context, origin string, ids []string) magpieBatch {
 			}
 		}
 		row.Levels = levels
-		row.Label = concreteClaudeName(row.ID, row.Label)
+		row.Label = catalogLabel(row.ID, row.Label)
 		for _, alias := range byURL[bare] {
 			out.rows[alias] = row
 		}
@@ -436,7 +459,7 @@ func (b *bridge) displayModels(rows []session.Model, scoped bool) []session.Mode
 		if !scoped && !magpieAlias.MatchString(r.ID) {
 			continue
 		}
-		if entry, ok := b.magpie.verified(r.ID, now); ok {
+		if entry, ok := b.magpie.verified(r.ID, now); ok && entry.Label != "" {
 			rows[i].Name = entry.Label
 		}
 	}

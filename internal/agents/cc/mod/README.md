@@ -89,6 +89,39 @@ tapit connect cc --project "$HOME/personal/demo" --native-create --cli-create
 
 单张最多 16 MiB，每页从最新消息起最多 32 MiB。Mod 通过原有私有套接字分块发送，与本次历史读取绑定，桥接层不落盘。只含图片且能确认图片块存在、无法取得预览时保留 `[Image]`。旧宿主拒绝结构化读取、消息已压缩合并，或者无法可靠匹配原行时只保留原有文本。已用合成消息和真实本地套接字验证。
 
+## 原生输入建议
+
+Tapit 只转发已绑定 Desktop 主会话的原生输入建议。[Claude Code 2.1.358 的 `prompt.suggest`](https://github.com/anthropics/claude-code/blob/v2.1.358/mods/types/claude-code.d.ts#L14474-L14536) 必须标明 `origin.kind === 'suggestion'`，并从 `next(e)` 返回 `isShown === true`。Tapit 还会核对当前完成轮、工作区和文本安全性。建议最多保留 30 秒，不读取输入框草稿，也不主动请求预测。[Agent SDK 的 `prompt_suggestion`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage) 只说明已生成候选，缺少展示回执。
+
+`tapit doctor --json` 的 `cc_creation.prompt_suggestions` 仅统计当前在线的 Desktop 会话。每个会话在本次绑定内达到同一阶段只计一次，建议过期后仍可核对计数。诊断不含会话标识、正文或建议文字。
+
+| 字段 | 计入条件 |
+|---|---|
+| `registered_sessions` | Mod 注册了输入建议相关钩子。 |
+| `reporting_sessions` | 当前绑定已上报诊断。 |
+| `callback_sessions` | Mod 收到宿主主会话的原生 `prompt.suggest`。 |
+| `shown_sessions` | 宿主回执明确允许展示。 |
+| `accepted_sessions` | 桥接层收到并通过校验的建议。 |
+| `read_sessions` | 桥接层在 `session.read` 结果中返回过建议。此项无法确认手机是否实际绘制。 |
+
+旧版 daemon 不提供此诊断。旧版 Mod 缺少回调计数时，`reporting_sessions` 可能低于 `registered_sessions`。只有上报诊断的会话才计入后续各项。计数不影响手机协商或建议转发。
+
+macOS 上可用以下命令对比 [`--prompt-suggestions`](https://code.claude.com/docs/en/cli-reference) 设为 `false` 和 `true` 时的输出。两组均使用隔离引擎、相同的回环服务和 4 轮合成输入，每轮结束后等待 1.2 秒。开关仅用于离线测试。
+
+```sh
+TAPIT_TEST_CC_BINARY="$(command -v claude)" go test -v -race -tags cc_offline -count=1 -run '^TestOfflineClaudePromptDiagnostics$' ./internal/agents/cc
+```
+
+用 Desktop 自带的 2.1.358 引擎运行时，关闭组收到 0 条 SDK 候选，启用组收到 3 条，均与对应测试会话和固定回复匹配。两组 Mod 都已注册并上报，原生回调、展示回执和转发均为 0。这组测试只覆盖无界面引擎。
+
+### Desktop 实机复测
+
+在 macOS Claude Desktop 20.10192.0、Claude Code 2.1.358 上，用一个独立的项目级 Mod 观察同一条本地 Code 会话。3 轮普通对话均收到 `turn.start` 和 `turn.complete`。第 2、3 轮都目视确认输入框出现原生灰字，3 轮合计收到 0 次 `prompt.suggest` 和 0 次建议类 `ui.offer`。当前版本无法通过这些事件直接复用桌面灰字。
+
+第 3 轮结束后，临时 Mod 在该测试会话里检查了 6 次 [`$.prompt.read()`](https://github.com/anthropics/claude-code/blob/v2.1.358/mods/types/claude-code.d.ts#L4219-L4231)，每次都是空文本、光标在开头。空闲时的 [`PromptHint`](https://github.com/anthropics/claude-code/blob/v2.1.358/mods/types/claude-code.d.ts#L15849-L15889) 是输入框下方的提示行，返回的文字也为空。`$.session.info()` 和 Desktop 的 `get_session(self)` 均未提供可识别的建议字段。正式插件不轮询输入框。
+
+升级宿主后，先用空白输入框确认出现原生灰字，再对照当前绑定的回调和展示计数。没有灰字的回合只能用于检查接入状态。复测不采纳建议，不记录正文，结束后移除临时 Mod 并归档测试会话。
+
 ## 建议任务
 
 Claude Desktop 的 [Suggested task](https://code.claude.com/docs/en/desktop#start-a-task-that-claude-suggests) 可以在原会话中处理。普通 `wrap_up` 快捷回复仍只发送用户选择的文字。建议任务要求主会话有成功的 `start_session` 提案回执，并且 Desktop 仍将对应编号列为待处理。助手正文会保留。该轮只有摘要的 `wrap_up` 不再重复显示。
@@ -115,6 +148,8 @@ Claude Desktop 的 [Suggested task](https://code.claude.com/docs/en/desktop#star
 
 已连接的 Desktop 引擎需要报告 `message.steer`。手机按会话与正在执行的轮次提交补充消息，只把宿主已接受的消息标记为成功。原轮已结束、需要用户决策或不支持时不能改走普通发送。中途补充保留下一轮已选的模型与权限。附带文件时，电脑先核对上传引用，将缓存文件路径随消息交给宿主。文件访问仍取决于宿主。引擎未必将这条补充另存成用户气泡。
 
+引导时，手机按当前回合的工具序号分隔前后步骤。若桌面将补充内容写入独立用户消息，插件会按工具调用 ID 和消息 UUID 标记其位置。部分引擎只把补充内容交给正在执行的回合，不单独写入历史。此时手机保留本次访问中的本地气泡，不向桌面重复提交。
+
 [引擎回归](../steering_darwin_test.go)覆盖工具执行期间、流已结束、超时和重复请求。长工具运行可能使本地回执先超时，宿主随后仍有机会在原轮接收。此时先查看对话，不自动补发。
 
 ## 订阅额度
@@ -139,6 +174,8 @@ Tapit 只根据 `$.session.usage().rateLimits` 判断，不读取登录信息、
 
 在已经核实的本机 Magpie 会话中，Tapit 还会按原名查询 Claude 内置别名。仅当单项接口明确返回 404 时暂时隐藏该选项，之后自动复查。超时、拒绝访问、服务错误或不完整的目录都不能证明模型不存在。版本号来自实际部署 ID 或已核实的名称，不根据别名推断。
 
+部署身份由本机目录与单项详情的 ID 核对。显示名允许常见标点和重名，重名时选择器另列路由 ID。显示名缺失、过长或含敏感内容时保留原有名称，已核实的推理档位不受影响。
+
 只有当前引擎已提供的选项才会出现在菜单。强度取引擎策略、公开目录和单项详情的交集。只提供单一强度时，手机显示该值。元数据在四分钟后开始刷新，五分钟过期，明确冲突的映射立即失效。新建时，已核对的部署还必须通过目标项目的选项和权限检查。在新引擎确认所选模型、强度之前，Tapit 保留首条消息正文。
 
 `tapit doctor --json` 的 `cc_creation.native_models` 是所有活跃引擎报告的不同 ID 总数，可能同时包含内置选项、别名、供应商部署。用 `picker_counts` 分别查看各引擎的总数、别名、内置项、部署、已匹配目录的部署、有强度数据的选项和可用于新建的选项。这些计数不带会话标识、目录或模型名称。
@@ -147,7 +184,7 @@ Tapit 只根据 `$.session.usage().rateLimits` 判断，不读取登录信息、
 
 Claude Code 2.1.348 的 `$.config.list()` 可能只列出内置项。插件按键读取 [`modelPicker` 和 `availableModels`](https://code.claude.com/docs/en/settings-reference#modelpicker)，保留 `replaceBuiltInOptions` 选择规则，同时兼容只配置了 `availableModels` 的会话。还支持[单个自定义模型](https://code.claude.com/docs/en/model-config#add-a-custom-model-option)的 `ANTHROPIC_CUSTOM_MODEL_OPTION`。默认不扫描环境、读取账户文件或请求网关目录。只有网关内部知道的条目可能不在菜单中。
 
-CC Mod 从桌面目录获取模型选项，支持 `bedrock/us.anthropic.claude-opus-5` 等版本化路由，以及本地明确列出的 `gateway/group/sonnet` 这类分组别名。第三方条目仅传 2 至 80 位的简短 ASCII 模型 ID，可带一级供应商前缀、数字版本号和一个 `[1m]` 上下文标记，例如 `deepseek-v4.1-flash-ioa`、`magpie-cursor/grok4.7` 和 `hy4`。大小写与斜杠保留，不发送自定义标签、说明或设置对象。网址、资源 ARN、带空格的名称、长随机串和疑似敏感字段会被过滤。请避免把个人或账户信息写在模型名称里。
+CC Mod 从桌面目录获取模型选项，支持 `bedrock/us.anthropic.claude-opus-5` 等版本化路由，以及本地明确列出的 `gateway/group/sonnet` 这类分组别名。第三方条目仅传 2 至 80 位的简短 ASCII 模型 ID，可带一级供应商前缀、数字版本号、`@500k` 等数字变体和一个 `[1m]` 上下文标记，例如 `deepseek-v4.1-flash-ioa`、`magpie-cursor/grok4.7` 和 `hy4`。大小写与斜杠保留，不发送自定义标签、说明或设置对象。网址、资源 ARN、带空格的名称、长随机串和疑似敏感字段会被过滤。请避免把个人或账户信息写在模型名称里。
 
 使用公开模型目录时，可在接入命令中加上 `--model-origin`。只填实际网关的 HTTPS 源，可包含端口。HTTP 只接受本机回环。不要传用户名、密钥、路径、尾斜杠、查询参数或完整接口地址。
 

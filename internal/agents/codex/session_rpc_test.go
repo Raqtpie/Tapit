@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"tapit/internal/agents"
+	"tapit/protocol"
 	"tapit/protocol/approval"
 	"tapit/protocol/message"
 	"tapit/protocol/permission"
@@ -178,6 +179,62 @@ func TestIndependentThreadOperations(t *testing.T) {
 	}
 	if len(c.sessions.byID) != 0 {
 		t.Fatal("per-thread locks leaked")
+	}
+}
+
+func TestPredictionNotificationOnSubscribedConnection(t *testing.T) {
+	f := newSessionFixture(t)
+	ctx, c := t.Context(), f.client
+	offer := protocol.HostOffer(append(c.Capabilities(), "agent.route")).ForAgent("codex")
+	q, ok := (protocol.SessionRead{SessionID: prefix + tid, Step: -1}).HostRequest(offer)
+	if !ok || !q.IncludePromptSuggestion {
+		t.Fatal("missing prompt suggestion negotiation")
+	}
+	attached := make(chan error, 1)
+	go func() { _, err := c.attach(ctx, tid); attached <- err }()
+	f.next("thread/resume").reply(object{"thread": f.row(tid)})
+	history := f.next("thread/turns/list")
+	history.reply(page[turn]{Data: []turn{{ID: "round", Status: "completed"}}})
+	if err := <-attached; err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(want string) {
+		t.Helper()
+		// A catalog reply on the same socket orders the preceding frames
+		// before Read, even when membership would normally be cached.
+		if _, err := c.validateRoot(ctx, tid); err != nil {
+			t.Fatal(err)
+		}
+		v, err := c.Read(ctx, q)
+		reply, ok := protocol.HostReply(q, v, offer)
+		if err != nil || !ok {
+			t.Fatal("session read failed")
+		}
+		wire, err := (protocol.Frame{ID: "reply", ReplyTo: "read", Body: reply}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := protocol.Decode(wire)
+		received, ok := protocol.ClientReply(q, frame.Body, offer)
+		d, delta := received.(*message.Delta)
+		if err != nil || !ok || !delta || d.TurnID != "round" || d.PromptSuggestion != want || d.Text != "" {
+			t.Fatal("unexpected prompt suggestion or reply text")
+		}
+	}
+	// Neither provisional text nor a result addressed to another RPC is
+	// a prediction notification, even with the same source turn.
+	history.send(object{"method": "thread/sample/textDelta", "params": object{"requestId": "other", "delta": "draft"}})
+	history.send(object{"id": "other", "result": object{"responseId": "r", "sourceTurnId": "round", "text": "candidate"}})
+	params := object{"threadId": tid, "sourceTurnId": "round", "result": object{"type": "completed", "text": "fixture"}}
+	history.send(object{"id": "request", "method": "thread/prediction/updated", "params": params})
+	check("")
+	history.send(object{"method": "thread/prediction/updated", "params": params})
+	check("fixture")
+	history.send(object{"method": "account/updated", "params": object{}})
+	check("")
+	if len(f.calls) != 0 {
+		t.Fatal("unexpected outbound request")
 	}
 }
 

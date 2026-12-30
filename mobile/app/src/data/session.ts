@@ -98,6 +98,7 @@ export type TurnProgress = {
   reply_to?: string
 }
 export type Entry = {
+  steer?: { turn: string; through: number }
   reply_key?: string
   replies?: { question: string; answer: string }[]
   uploadNames?: string[]

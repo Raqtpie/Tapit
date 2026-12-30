@@ -148,7 +148,7 @@ export function replyFooters(messages: readonly Entry[], closeLast: boolean) {
     if (row.role !== 'assistant' || row.intermediate) continue
     const next = messages[i + 1]
     // Neither a local steer nor an answer to an in-turn question ends the turn.
-    if (next ? next.role === 'user' && next.step >= 0 && !next.replies?.length : closeLast) ends.add(row)
+    if (next ? next.role === 'user' && next.step >= 0 && !next.replies?.length && !next.steer : closeLast) ends.add(row)
   }
   return ends
 }

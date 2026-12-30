@@ -30,6 +30,7 @@ type event struct {
 	CommandList                                           *commandList
 	CommandResult                                         *commandReceipt
 	PromptSuggestion                                      *nativePrompt
+	PromptSignals                                         promptSignals
 	CanPromptSuggestion                                   bool
 	TurnEffort, FirstStage                                string
 	Delivered                                             map[int][]string
@@ -93,6 +94,7 @@ type command struct {
 	Task          *taskReceipt `json:"task,omitempty"`
 	suggested     *taskDispatch
 	Process       bool            `json:"process,omitempty"`
+	SteerPosition bool            `json:"steerPosition,omitempty"`
 	InputImages   bool            `json:"inputImages,omitempty"`
 	Management    *session.Manage `json:"management,omitempty"`
 	management    *managementBinding
@@ -165,6 +167,7 @@ type engine struct {
 	stopAll          bool
 
 	canPromptSuggestion bool
+	promptSignals       promptSignals
 	promptSuggestion    nativePrompt
 	promptShown         time.Time
 }

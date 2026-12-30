@@ -6,8 +6,8 @@ import { fixedModel } from './models.mjs'
 // The picker exposes choices, not a guarantee that a provider will answer.
 const levels=['low','medium','high','xhigh','max']
 const publicModel=/^(?:sonnet|opus|haiku|fable|best|opusplan|claude-(?:sonnet|opus|haiku|fable)-[0-9]+(?:-[0-9]+)*)(?:\[1m\])?$/
-const modelSlug=/^(?:[A-Za-z][A-Za-z0-9_-]{0,31}\/)?[A-Za-z][A-Za-z0-9_-]{1,47}(?:\.[0-9][A-Za-z0-9_-]{0,31}){0,3}$/
-const privateModel=/(?:^|\/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[\/_.-]|$)|^(?:claude-(?:sonnet|opus|haiku|fable)-|AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}/i
+const modelSlug=/^(?:[A-Za-z][A-Za-z0-9_-]*\/)?[A-Za-z][A-Za-z0-9_+-]*(?:\.[0-9][A-Za-z0-9_+-]*)*(?:@[0-9][A-Za-z0-9_+-]*)?$/
+const privateModel=/(?:^|\/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[\/_.@+-]|$)|^(?:claude-(?:sonnet|opus|haiku|fable)-|AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}/i
 // Same bounded ID formats as models.go. A Bedrock route is still a custom ID.
 const bedrockModel=/^bedrock\/(?:us|eu|apac|global)\.anthropic\.claude-(?:sonnet|opus|haiku|fable)-[0-9]+(?:-[0-9]+)*$/
 const pooledModel=/^gateway\/[a-z][a-z0-9_-]{1,19}\/(?:sonnet|opus|haiku|fable)$/
@@ -15,7 +15,7 @@ const pooledModel=/^gateway\/[a-z][a-z0-9_-]{1,19}\/(?:sonnet|opus|haiku|fable)$
 // that exact ID (and any context marker) for both the picker and dispatch.
 const magpieAlias=/^(?:(?:mythos-)?magpie-[0-9]{1,12}|magpie-[0-9]{1,12}\.anthropic\.claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)*)(?:\[1m\])?$/
 function safeModel(id) {
-  if(typeof id!=='string'||id.length>80||/[\r\n]/.test(id))return false
+  if(typeof id!=='string'||id.length<2||id.length>80||/[\r\n]/.test(id))return false
   if(publicModel.test(id)||magpieAlias.test(id))return true
   const base=id.replace(/\[1m\]$/,'')
   return (modelSlug.test(base)||bedrockModel.test(base)||pooledModel.test(base))&&!privateModel.test(base)

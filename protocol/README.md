@@ -119,6 +119,7 @@ GOOS=windows GOARCH=amd64 go build ./protocol/...
 | session.commands | session.commands.read | session.commands | 列出允许在当前会话执行的命令。展示名称和来源，保留宿主提供的 id。 |
 | session.commands | session.command | session.command.result | 经用户确认后发送 id、可选 args 和 confirmed。回执 text 仅用于展示。started 表示需跟踪新回合。 |
 | session.prompt-suggestion | session.read | session.read.result | 可选的 delta.prompt_suggestion 只随原生事件到达后的完成回合返回。未提供时立即隐藏。 |
+| session.steer-position | session.history | session.page | Claude Code 的用户消息可带 `steer.turn` 和 `steer.through`，指向同一回合中补充消息之前的最后一个工具序号。仅供排列过程，与历史分页游标无关。 |
 | session.reply-key | session.history / session.read | session.page / session.read.result | Codex 用不透明 reply_key 匹配历史与实时回复，避免引导后重复显示。 |
 | session.worktree | session.workspace.read | session.workspace | 帧和正文均绑定 agent，按 project 返回可选本地分支 name 及完整 revision，另需 session.start。 |
 
@@ -126,7 +127,12 @@ GOOS=windows GOARCH=amd64 go build ./protocol/...
 
 命令和工作树新建复用既有的请求认领机制。命令在提交时复核当前轮次与可用项。命令执行不明时保留草稿，不自动重试或降级成消息。
 
-客户端和宿主通过 telemetry 的 prompt-suggestion 协商原生提示，依赖 agent.route 和 session.read。Codex 仅接收 thread/prediction/updated 中与已订阅线程及当前回合相符的完成结果。Claude Desktop 仅转交插件收到、来源为宿主且确认已显示的 prompt.suggest。可显示的文本是 512 字节以内的单行普通文字，最多保留 30 秒，缺失、失效和错轮都隐藏。没有主动生成请求。用户点「填入」后仍需手动发送。这与回复中的快捷选项和 Claude 任务卡相互独立。
+客户端和宿主通过 telemetry 的 `prompt-suggestion` 协商原生提示，依赖 `agent.route` 和 `session.read`。协商成功只说明接收链路可用，无法据此判断桌面是否产生或转发了建议。
+
+- Codex 只接受已订阅线程当前回合的 `thread/prediction/updated` 完成结果。桌面调用 `thread/sample` 得到的返回值不会自动作为这类通知交给其他客户端。
+- Claude Desktop 需要插件收到宿主的 `prompt.suggest` 回调，并由宿主返回 `isShown: true`。SDK 输出的 `prompt_suggestion` 本身不包含展示确认。
+
+可显示的文本是 512 字节以内的单行普通文字，最多保留 30 秒，缺失、失效和错轮都隐藏。没有主动生成请求。用户点「填入」后仍需手动发送。这与回复中的快捷选项和 Claude 任务卡相互独立。
 
 `device.lan` 是设备级可选能力。仅在已配对的中继握手同时启用该能力时，`device.snapshot` 才能提供最多四个私有 IPv4 地址和端口。直连继续使用相同的认证、协议协商和指令去重规则。
 

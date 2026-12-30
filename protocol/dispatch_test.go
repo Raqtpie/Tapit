@@ -43,7 +43,7 @@ func TestGroupIntersectionAndAgentCapabilities(t *testing.T) {
 	}
 	local.Push = Group{} // Agent capability projections exclude device-only features.
 	caps := local.Capabilities()
-	if len(caps) != 66 || !local.Has("telemetry", "reply-key") || !local.Has("recovery", "session.delete-pending") || !local.Has("controls", "session.commands.side") ||
+	if len(caps) != 67 || !local.Has("telemetry", "steer-position") || !local.Has("telemetry", "reply-key") || !local.Has("recovery", "session.delete-pending") || !local.Has("controls", "session.commands.side") ||
 		!local.Has("telemetry", "usage") ||
 		!local.Has("telemetry", "process") || !local.Has("telemetry", "replies") || !local.Has("attachments", "steer") ||
 		!reflect.DeepEqual(HostOffer(append(caps, "unknown.future", caps[0])), local) {
@@ -564,5 +564,36 @@ func TestReplyIdentityNegotiation(t *testing.T) {
 				t.Fatal("unexpected reply key")
 			}
 		}
+	}
+}
+
+func TestSteerPositionIsNegotiatedForClaudeHistory(t *testing.T) {
+	caps := []string{"agent.route", "session.history", "session.step", "session.steer-position"}
+	entry := session.Entry{Role: "user", Step: 2, Text: "guide", Steer: &session.SteerPosition{Turn: "T", Through: 12}}
+	page := session.Page{SessionID: "s", Entries: []session.Entry{entry}}
+	for _, name := range []string{"cc", "codex", "agy"} {
+		for _, list := range [][]string{caps, caps[:3], {"agent.route", "session.history", "session.steer-position"}} {
+			o := HostOffer(list).ForAgent(name)
+			want := name == "cc" && len(list) == 4
+			q, ok := HostRequest(SessionHistory{SessionID: "s"}, o)
+			if !ok || q.(*session.History).IncludeSteerPosition != want {
+				t.Fatal("history marker request", name, list)
+			}
+			reply, ok := HostReply(q, &page, o)
+			if !ok || (reply.(*session.Page).Entries[0].Steer != nil) != want || page.Entries[0].Steer == nil {
+				t.Fatal("history projection", name, list)
+			}
+		}
+	}
+	for _, mark := range []session.SteerPosition{{Turn: "T"}, {Turn: "T", Through: -1}, {Turn: "idle", Through: 3}, {Through: 1}, {Turn: "T", Through: 1 << 53}} {
+		page.Entries[0].Steer = &mark
+		if page.Valid() {
+			t.Fatal("invalid boundary", mark)
+		}
+	}
+	page.Entries[0] = entry
+	page.Entries[0].Role = "assistant"
+	if page.Valid() {
+		t.Fatal("unexpected assistant boundary")
 	}
 }
