@@ -618,3 +618,32 @@ for (const reason of ['unconfirmed', 'accepted', 'missing-flag', 'disconnect', '
     assert.equal(sent().length, 1)
   })
 }
+
+test('an offline Claude draft keeps its text and only an explicit retry may prepare Desktop again', async t => {
+  const { c, open, tick, hooks, prep, sent, change, actions } = await rig(t)
+  hooks.list = async (body, reply) => body.intent === 'prepare-start'
+    ? { type: 'session.result', body: { accepted: false, code: 'desktop_offline' } } : reply
+  const r = open()
+  actions.setDraft(r, 'my local draft')
+  await flush()
+  assert.equal(r.noteKey, 'note.ccDesktopOffline')
+  assert.equal(c.canPost(r), false)
+  await tick(4400)
+  await c.refreshModels(r)
+  assert.equal(r.noteKey, 'note.ccDesktopOffline')
+  assert.equal(prep().length, 1)
+  c.setForeground(false)
+  c.setForeground(true)
+  await flush()
+  assert.equal(prep().length, 1)
+  hooks.list = undefined
+  await Promise.all([c.resync(r), c.resync(r)])
+  assert.equal(prep().length, 2)
+  assert.equal(r.noteKey, undefined)
+  assert.equal(c.canPost(r), false)
+  change(live)
+  await tick()
+  assert.equal(c.canPost(r), true)
+  assert.equal(r.draft, 'my local draft')
+  assert.deepEqual(sent(), [])
+})

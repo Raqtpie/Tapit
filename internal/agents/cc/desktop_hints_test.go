@@ -58,7 +58,7 @@ func TestDesktopHintsDoNotGrantAccess(t *testing.T) {
 	if _, err := b.Read(t.Context(), session.Read{SessionID: otherID}); err == nil {
 		t.Fatal("cold card without a live Mod")
 	}
-	if b.wake(context.Background(), otherID, false) || len(b.opening) > 0 {
+	if b.wake(context.Background(), otherID, false) == nil || len(b.opening) > 0 {
 		t.Fatal("passive read opened a session")
 	}
 	if b.handle("/poll", v) == nil || b.live(chatID) == nil || b.host() != chatID {

@@ -20,7 +20,7 @@ npm run release:android
 
 ### Android
 
-[正式 APK](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1) 的应用 ID 是 `io.github.raqtpie.tapit`，0.4.1 的 `versionCode` 为 7。后续公开升级包必须保留这个应用 ID 和正式签名，并递增 `versionCode`。请核对[证书指纹](../../SECURITY.md#android-releases)。自行构建的版本使用自己的签名，请勿尝试覆盖官方安装。
+[正式 APK](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.2) 的应用 ID 是 `io.github.raqtpie.tapit`，0.4.2 的 `versionCode` 为 8。后续公开升级包必须保留这个应用 ID 和正式签名，并递增 `versionCode`。请核对[证书指纹](../../SECURITY.md#android-releases)。自行构建的版本使用自己的签名，请勿尝试覆盖官方安装。
 
 `npm run release:android` 使用已安装的 Expo 模板生成 Android 工程，构建 ARM64 安装包，启用 R8、资源裁剪和 JS 包压缩。已有完整 Gradle 缓存时可用 `npm run release:android -- --offline`。日常调试可用 `npm run android`。
 

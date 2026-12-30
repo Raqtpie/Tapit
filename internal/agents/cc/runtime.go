@@ -137,7 +137,9 @@ func (b *bridge) List(ctx context.Context, q session.List) (session.Snapshot, er
 		if _, ok := b.creationTarget(q.Project); !ok {
 			return out, errInactive
 		}
-		b.prepareStart(ctx, q.Project)
+		if err := b.prepareWith(ctx, q.Project, desktopNavigation{desktopInstance, openDesktopURL}); err == agents.ErrDesktopOffline {
+			return out, err
+		}
 	}
 	cliProjects := b.cliTargets(ctx, q)
 	b.mu.Lock()
@@ -279,42 +281,6 @@ func (b *bridge) creationHost(project string) string {
 	return b.startParent(session.Start{Project: project})
 }
 
-// Only an ID from the project-filtered Desktop index or the configured entry
-// may be opened. The URL scheme and application are never supplied by the peer.
-func (b *bridge) wake(ctx context.Context, id string, requested bool) bool {
-	if isCLI(id) {
-		return b.wakeCLI(ctx, id, requested)
-	}
-	return b.wakeDesktop(ctx, id, requested, openDesktopURL)
-}
-
-func (b *bridge) wakeDesktop(ctx context.Context, id string, requested bool, open func(context.Context, string) error) bool {
-	b.mu.Lock()
-	if b.live(id) != nil {
-		b.mu.Unlock()
-		return true
-	}
-	v, ok := b.index[id]
-	if !requested || ctx.Err() != nil || !ok || !localID.MatchString(id) || !b.hintAllowed(id, v.Project) || b.stopped || time.Since(b.opening[id]) < cacheGrace {
-		b.mu.Unlock()
-		return false
-	}
-	if b.discovered.checkouts[id].awaiting {
-		if _, known := b.project(v.Project); !known {
-			b.mu.Unlock()
-			return false
-		}
-	}
-	b.pruneOpenings()
-	if len(b.opening) >= maxDesktopIndex {
-		b.mu.Unlock()
-		return false
-	}
-	b.opening[id] = time.Now()
-	b.mu.Unlock()
-	_ = open(ctx, desktopSessionPrefix+v.ID)
-	return false
-}
 func (b *bridge) Steer(ctx context.Context, q message.Steer) error {
 	if !q.Valid() || len(q.Attachments) != 0 || len(q.LocalImages) != 0 || !localID.MatchString(q.SessionID) || strings.HasPrefix(strings.TrimSpace(q.Text), "/") {
 		return agents.ErrPromptNotSubmitted

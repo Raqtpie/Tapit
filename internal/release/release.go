@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	Version = "0.4.1"
+	Version = "0.4.2"
 	AGY     = "0.4.0"
 	CC      = "0.4.1"
 )

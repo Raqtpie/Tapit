@@ -97,8 +97,11 @@ func (b *bridge) queryRead(ctx context.Context, sessionID, projectID string, cmd
 }
 
 func (b *bridge) History(ctx context.Context, q session.History) (session.Page, error) {
-	if ctx.Err() != nil || !q.Valid() || !b.wake(ctx, q.SessionID, q.Wake) {
+	if ctx.Err() != nil || !q.Valid() {
 		return session.Page{}, errInactive
+	}
+	if err := b.wake(ctx, q.SessionID, q.Wake && q.Before == 0); err != nil {
+		return session.Page{}, err
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc

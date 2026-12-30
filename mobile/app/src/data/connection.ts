@@ -383,7 +383,7 @@ export class Connection {
         const changed = this.ctx.catalog.changed(snapshot.agents)
         // A recovering CC draft can outlive the desktop process. Keep the
         // drawer's other projects current even when its capabilities don't change.
-        const browsing = !this.client.active || (!this.client.active.id && this.client.active.agent === 'cc' && !this.ctx.catalog.isCLI(this.client.active) &&
+        const browsing = !this.client.active || (!this.client.active.id && this.ctx.catalog.isClaudeDesktop(this.client.active) &&
           this.ctx.catalog.capability(this.client.active, 'session.prepare-start'))
         const suspended = this.client.active?.id && !this.ctx.catalog.inScope(this.client.active) ? this.client.active : undefined
         const repair = this.ctx.catalog.group('codex')?.partial && (!this.client.active || !streaming(this.client.active))

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, Text, View } from 'react-native'
 import { useStore } from 'zustand'
 import { useCopy } from '../i18n.ts'
-import { previewText, refKey, type Client, type Entry, type Room } from '../data/client'
+import { isDesktopSyncNote, previewText, refKey, type Client, type Entry, type Room } from '../data/client'
 import { replyFooters } from '../data/messageTime'
 import { ApprovalCard } from './ApprovalCard'
 import { UploadStatus } from './Attachments'
@@ -73,7 +73,7 @@ export function ChatTranscript({
     return () => clearInterval(timer)
   }, [])
   const running = r.phase === 'running'
-  const desktopApproval = running && r.agent === 'cc' && !r.pending && !r.question && c.desktopApprovalPending(r)
+  const desktopApproval = c.desktopApprovalPending(r)
   const expiredApproval = c.approvalExpired(r)
   const offersContinuation = c.offersContinuation(r)
   const resumeTurn = r.turn
@@ -91,16 +91,18 @@ export function ChatTranscript({
 
   // Read-only sync misses repair themselves. Keep approval failures,
   // explicit denials and uncertain writes immediately actionable.
+  const waiting = isDesktopSyncNote(r.noteKey) && !r.uncertain
+  const waking = waiting && r.noteKey === 'note.ccWaking'
   const syncing = c.online && !r.uncertain && !!r.id && !r.pending && !r.question &&
-    (r.noteKey === 'note.historyIncomplete' || r.noteKey === 'note.ccHistoryPending' ||
-      r.noteKey === 'note.ccSyncPending' || r.noteKey === 'note.stateUnavailable')
+    (r.noteKey === 'note.historyIncomplete' || r.noteKey === 'note.stateUnavailable' ||
+      (waiting && r.noteKey !== 'note.ccDesktopOffline'))
   const [delayedRoom, setDelayedRoom] = useState<Room>()
   useEffect(() => {
     setDelayedRoom(undefined)
     if (!syncing) return
-    const timer = setTimeout(() => setDelayedRoom(r), 10_000)
+    const timer = setTimeout(() => setDelayedRoom(r), waking ? 20_000 : 10_000)
     return () => clearTimeout(timer)
-  }, [r, syncing])
+  }, [r, syncing, waking])
   const loading = syncing && delayedRoom !== r
   const showError = !loading && (!!r.note || !!r.uncertain)
   const stalePermission = c.online && !r.action && c.permissions.invalidStart(r)
@@ -223,7 +225,7 @@ export function ChatTranscript({
               {loading && !running && !posting && r.phase !== 'waiting' && (
                 <View style={[u.line, { gap: 7 }]}>
                   <ActivityIndicator color={p.muted} size="small" />
-                  <Text style={[u.note, { color: p.muted }]}>{t('chat.syncing')}</Text>
+                  <Text style={[u.note, { color: p.muted }]}>{waking ? r.note : t('chat.syncing')}</Text>
                 </View>
               )}
               {c.online && !!r.id && !r.loaded && !r.note && !r.outgoing && <ActivityIndicator color={p.muted} />}
@@ -276,11 +278,12 @@ export function ChatTranscript({
                 action={t('chat.composer.permissions')} onPress={openPermissions} />}
               {c.online && showError && (
                 <Hint
-                  text={r.note || t('chat.resultUnknown')}
-                  action={r.noteKey === 'note.modelsUpdated' && !r.uncertain ? t(c.isCLI(r) ? 'model.cliDefaults' : 'model.desktopDefaults') : r.id ? t('common.resync') : t('chat.viewChats')}
+                  text={waking ? t('note.ccHistoryPending') : r.note || t('chat.resultUnknown')}
+                  action={waiting ? t('common.retry') : r.noteKey === 'note.modelsUpdated' && !r.uncertain
+                    ? t(c.isCLI(r) ? 'model.cliDefaults' : 'model.desktopDefaults') : r.id ? t('common.resync') : t('chat.viewChats')}
                   onPress={() => {
                     if (r.noteKey === 'note.modelsUpdated' && !r.uncertain) c.clearUnavailablePick(r)
-                    else if (r.id) {
+                    else if (r.id || waiting) {
                       if (r.uncertain) newer()
                       else void c.resync(r)
                     } else {

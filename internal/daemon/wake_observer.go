@@ -52,9 +52,7 @@ func (o *wakeObserver) scan(ctx context.Context, adapters agents.Registry, now t
 }
 
 func wakeRows(ctx context.Context, host agents.Runtime, name string) ([]session.Info, bool) {
-	if index, ok := host.(interface {
-		WakeActivity(context.Context) ([]session.Info, error)
-	}); ok {
+	if index, ok := host.(agents.WakeActivityReader); ok {
 		rows, err := index.WakeActivity(ctx)
 		return rows, err == nil
 	}
@@ -157,9 +155,7 @@ func (o *wakeObserver) observe(ctx context.Context, host agents.Runtime, name st
 // Pending includes questions. CC desktop-only notices can also appear while
 // running. Never infer either from text, or use History or PrepareStart.
 func wakePending(ctx context.Context, host agents.Runtime, name, id string, desktop bool) (turnID string, card approval.Ref, desktopWait, observed bool) {
-	if reader, ok := host.(interface {
-		WakeStatus(context.Context, string) (turn string, ref approval.Ref, desktop bool, err error)
-	}); ok {
+	if reader, ok := host.(agents.WakeStatusReader); ok {
 		turn, ref, notice, err := reader.WakeStatus(ctx, id)
 		if err != nil || ref != (approval.Ref{}) && (!ref.Valid() || ref.SessionID != id || ref.TurnID != turn || turn == "idle") {
 			return "", approval.Ref{}, false, false

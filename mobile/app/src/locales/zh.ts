@@ -203,7 +203,6 @@ export const zh = {
   'receipt.steered': '已提交给当前任务',
   'note.steerRejected': '当前任务没有接收这条引导。消息已保留。',
   'note.steerUnknown': '未能确认引导是否送达。请先核对会话，消息不会自动重发。',
-  'note.steerTextOnly': '引导沿用当前任务的模型和权限，无法执行斜杠命令。',
   'permission.confirmElevated': '当前会话可能不再询问就执行命令、读写文件或访问网络。确认更改？',
   'permission.fullHint': '允许访问电脑文件和网络，请仅在可信任务中使用。',
   'permission.agyReview': '请求审查',
@@ -568,7 +567,9 @@ export const zh = {
 
   'note.actionUnconfirmed': '本次操作尚未确认，请先同步记录。',
   'note.resynced': '已重新读取记录。请核对上次操作，未自动重发。',
-  'note.ccHistoryPending': '等待 Claude Desktop。若会话已打开，可在电脑运行 /reload-plugins。',
+  'note.ccDesktopOffline': 'Claude Desktop 尚未就绪。请在电脑上打开它，等启动完成后重试。',
+  'note.ccWaking': '正在唤醒 Claude 会话…',
+  'note.ccHistoryPending': '暂时连不上 Claude 会话。请确认电脑上的 Claude Desktop 已打开，再点重试。',
   'note.historyIncomplete': '暂时无法获取最新消息，正在自动重试。',
   'note.historyOlderUnavailable': '暂时无法加载更早的消息，已保留当前记录。',
   'note.ccSyncPending': '等待 Claude Desktop 同步。',

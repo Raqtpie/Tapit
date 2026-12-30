@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"tapit/internal/agents"
 )
 
 const desktopSessionPrefix = "claude://claude.ai/epitaxy/"
@@ -21,7 +23,9 @@ type desktopRecovery struct {
 }
 
 type desktopWake struct {
-	source   desktopHint
+	source desktopHint
+	// Only new drafts have a creation target. History recovery always uses
+	// the exact selected session, never the last catalog publisher.
 	target   string
 	identity string
 	started  time.Time
@@ -77,12 +81,10 @@ func (b *bridge) canPrepareStart(projectID string) bool {
 	if _, ok := b.creationTarget(projectID); !ok {
 		return false
 	}
-	for id, e := range b.engines {
-		if !isCLI(id) && (b.live(id) != nil || e.job != nil || e.ask != nil && e.ask.open() || e.hasQuestion()) {
-			return false
-		}
-	}
 	f := b.recovery.flight
+	if (f != nil && f.target == "") || !b.desktopDormant() {
+		return false
+	}
 	for id, at := range b.opening {
 		if !isCLI(id) && time.Since(at) < 30*time.Second && (f == nil || id != f.source.ID || at != f.started) {
 			return false
@@ -99,6 +101,17 @@ func (b *bridge) canPrepareStart(projectID string) bool {
 	return ok && source.Identity == hintIdentity(p)
 }
 
+// Only an entirely dormant Desktop can need a blank Code page. A sleeping
+// target alongside a live session gets only its own direct navigation.
+func (b *bridge) desktopDormant() bool {
+	for id, e := range b.engines {
+		if !isCLI(id) && (b.live(id) != nil || e.job != nil || e.ask != nil && e.ask.open() || e.hasQuestion()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *bridge) stopDesktopRecovery() {
 	if f := b.recovery.flight; f != nil {
 		b.recovery.flight = nil
@@ -111,73 +124,76 @@ type desktopNavigation struct {
 	open     func(context.Context, string) error
 }
 
-// Only the authenticated, deduplicated new-draft action may call this. The
-// request can return immediately. The phone reads real offers on later polls.
-func (b *bridge) prepareStart(ctx context.Context, projectID string) bool {
-	return b.prepareWith(ctx, projectID, desktopNavigation{desktopInstance, openDesktopURL})
-}
-
-func (b *bridge) prepareWith(ctx context.Context, projectID string, nav desktopNavigation) bool {
+// Reserve one attempt before consulting LaunchServices. Only an explicit,
+// claimed draft request can reach this path. Never hold the bridge lock
+// while waiting on another process.
+func (b *bridge) prepareWith(ctx context.Context, projectID string, nav desktopNavigation) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if ctx.Err() != nil || b.stopped || !b.cfg.Create || !b.cfg.UserPlugin {
-		return false
-	}
 	p, ok := b.creationTarget(projectID)
-	if !ok {
-		return false
+	if !ok || ctx.Err() != nil || b.stopped || !b.cfg.Create || !b.cfg.UserPlugin {
+		b.mu.Unlock()
+		return errInactive
 	}
 	if b.creationHost(projectID) != "" {
-		return true
+		b.mu.Unlock()
+		return nil
 	}
 	if !b.canPrepareStart(projectID) {
-		return false
+		b.mu.Unlock()
+		return errInactive
 	}
 	if b.recovery.flight != nil {
-		return true
+		b.mu.Unlock()
+		return nil
 	}
 	dir := hintIdentity(p)
 	if dir == "" {
-		return false
+		b.mu.Unlock()
+		return errInactive
 	}
-	// The daemon cancels each request as soon as it writes the reply. Own
-	// this short-lived operation on the bridge until shutdown or timeout.
+	// The daemon cancels each request after replying. The bridge owns
+	// the short, cancellable navigation after that point.
 	life, cancel := context.WithTimeout(context.Background(), 24*time.Second)
 	f := &desktopWake{source: b.recovery.source, target: projectID, identity: dir, started: time.Now(), cancel: cancel}
 	b.recovery.flight = f
-	go b.restoreDesktop(life, f, nav)
-	return true
+	b.mu.Unlock()
+
+	instance := nav.instance(ctx)
+	if instance == "" || ctx.Err() != nil {
+		b.finishDesktopRecovery(f)
+		return agents.ErrDesktopOffline
+	}
+	go b.restoreDesktop(life, f, nav, instance)
+	return nil
 }
 
-func (b *bridge) restoreDesktop(ctx context.Context, f *desktopWake, nav desktopNavigation) {
-	defer func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.recovery.flight == f {
-			b.stopDesktopRecovery()
-		}
-	}()
-	instance := nav.instance(ctx)
-	if instance == "" {
-		return
+func (b *bridge) finishDesktopRecovery(f *desktopWake) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.recovery.flight == f {
+		b.stopDesktopRecovery()
 	}
+}
+
+func (b *bridge) restoreDesktop(ctx context.Context, f *desktopWake, nav desktopNavigation, instance string) {
+	defer b.finishDesktopRecovery(f)
 	resume := desktopSessionPrefix + f.source.ID
 	// Warm Desktop usually binds on the first link. A freshly started
 	// Desktop can show only history. In that case initialize Code with a
 	// blank page and return to exactly the same ID. Do not supply a folder
 	// or prompt: Desktop can ask for extra trust on a folder-bearing link.
 	for step, pause := range []time.Duration{0, 4 * time.Second, 10 * time.Second} {
+		if step == 0 && f.target == "" {
+			continue // the explicit History request already delivered this link
+		}
 		if pause > 0 {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(pause):
 			}
-			if nav.instance(ctx) != instance {
-				return
-			}
 		}
-		if !b.validRecovery(ctx, f) {
+		if nav.instance(ctx) != instance || !b.validRecovery(ctx, f) {
 			return
 		}
 		link := resume
@@ -195,7 +211,13 @@ func (b *bridge) restoreDesktop(ctx context.Context, f *desktopWake, nav desktop
 func (b *bridge) validRecovery(ctx context.Context, f *desktopWake) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ctx.Err() != nil || b.recovery.flight != f || !b.canPrepareStart(f.target) {
+	if ctx.Err() != nil || b.recovery.flight != f || b.stopped {
+		return false
+	}
+	if f.target == "" {
+		return b.desktopDormant() && b.historyCurrent(ctx, f)
+	}
+	if !b.canPrepareStart(f.target) {
 		return false
 	}
 	source, ok := b.project(f.source.Project)
@@ -208,14 +230,18 @@ func (b *bridge) validRecovery(ctx context.Context, f *desktopWake) bool {
 	if source.checkDir(home) != nil || target.checkDir(home) != nil {
 		return false
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	if !b.pendingEnabled(root) {
+	if !b.registrationCurrent() {
 		return false
 	}
 	b.opening[f.source.ID] = f.started
 	return true
+}
+
+func (b *bridge) registrationCurrent() bool {
+	root, err := os.OpenRoot(filepath.Dir(b.cfg.Socket))
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	return b.pendingEnabled(root)
 }

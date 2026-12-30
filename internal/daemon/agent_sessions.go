@@ -50,6 +50,8 @@ func (c agentCall) sessionReply(ctx context.Context) protocol.Payload {
 			if res.Valid() {
 				return res
 			}
+		} else if v.PrepareStart && errors.Is(err, agents.ErrDesktopOffline) {
+			return session.Result{Code: "desktop_offline"}
 		}
 	case *session.History:
 		if v.Wake {
@@ -67,6 +69,13 @@ func (c agentCall) sessionReply(ctx context.Context) protocol.Payload {
 			res.PrepareTiming(q.IncludeTiming)
 			f.files.register(name, &res)
 			return res
+		} else if q.Wake {
+			switch {
+			case errors.Is(err, agents.ErrDesktopOffline):
+				return session.Result{Code: "desktop_offline"}
+			case errors.Is(err, agents.ErrDesktopWaking):
+				return session.Result{Code: "desktop_waking"}
+			}
 		}
 	case *session.Start:
 		if v.Agent != name || len(v.LocalImages) != 0 {

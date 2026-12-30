@@ -92,6 +92,30 @@ async function setup(t: TestContext, name: Agent, kind: 'live' | 'unsupported' |
 }
 
 for (const name of agents) {
+  test(name + ' offers the same steering action for a literal path in the draft and queue', async t => {
+    const { c, r, text, writes, state } = await setup(t, name)
+    const path = '/tmp/Two words/report'
+    text(path)
+    const view = c.store.getState()
+    assert.ok(view.actions.keepCommandText(r, view.draft, r.version))
+    const allowed = name === 'codex'
+    assert.equal(c.canSteer(r), allowed)
+    assert.ok(c.canEnqueue(r))
+    c.enqueue(r)
+    const item = r.queue[0]
+    assert.equal(item.text, path)
+    assert.equal(c.canSteer(r, item), allowed)
+    assert.equal(await c.steer(r, item), allowed)
+    if (!allowed) {
+      assert.deepEqual(writes(), [])
+      assert.deepEqual(r.queue, [item])
+      state.final = true
+      await c.read(r)
+    }
+    assert.deepEqual(writes().map(q => [q.type, q.body.text]), [[allowed ? 'message.steer' : 'message.send', path]])
+    assert.deepEqual(r.queue, [])
+  })
+
   test(name + ' accepts only the selected second queue entry and preserves the next model, policy and draft', async t => {
     const { c, r, text, writes, enqueue, capture, target, local, devices } = await setup(t, name)
     assert.equal(c.preferences.midTurn, 'queue')

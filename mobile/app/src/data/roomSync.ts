@@ -2,7 +2,7 @@ import { finishSteer, pendingSteer, reconcileSteers } from './steerEcho.ts'
 import { uploadLabels } from './uploads.ts'
 import { supportsStartRecovery } from './startRecovery.ts'
 import { parseQuestion } from './questions.ts'
-import { type Room, refKey, reconcileReceipt } from './session.ts'
+import { type Room, isDesktopSyncNote, refKey, reconcileReceipt } from './session.ts'
 import type { Client, ClientRuntime } from './client.ts'
 
 // An accepted send can precede a readable turn by many seconds, particularly
@@ -173,8 +173,9 @@ export class RoomSync {
   // its original window. Background repair and reconnect remain passive.
   resync(r: Room, explicit = false) {
     if (r === this.client.active && r.id && !this.ctx.catalog.inScope(r)) return this.ctx.connection.refresh()
-    const retryDesktop = explicit && r.agent === 'cc' && !r.uncertain &&
-      (r.noteKey === 'note.ccHistoryPending' || r.noteKey === 'note.ccSyncPending')
+    if (explicit && !r.id && this.ctx.connection.foreground && this.ctx.catalog.isClaudeDesktop(r))
+      return this.ctx.catalog.startRecovery.retry(r)
+    const retryDesktop = explicit && this.ctx.catalog.isClaudeDesktop(r) && !r.uncertain && isDesktopSyncNote(r.noteKey)
     return this.sync(r, this.ctx.connection.foreground && (this.ctx.catalog.isCLI(r) || retryDesktop))
   }
   async sync(r: Room, wake = false) {
@@ -230,7 +231,11 @@ export class RoomSync {
     const request = { before }
     r.historyRequest = request
     const misses = repairing ? this.historyRetry.get(r)?.misses ?? 0 : 0
-    const desktopCC = r.agent === 'cc' && !this.ctx.catalog.isCLI(r)
+    const desktopCC = this.ctx.catalog.isClaudeDesktop(r)
+    const activate = wake && !before && !repairing && this.ctx.connection.foreground &&
+      (this.ctx.catalog.isCLI(r) || (desktopCC && !r.uncertain)) &&
+      (this.ctx.related.canWakeRelated(r) || (!this.ctx.related.contains(r) && !this.client.readOnly(r)))
+    if (activate && desktopCC && isDesktopSyncNote(r.noteKey)) r.noteKey = undefined
     if (!before && !repairing) this.historyRetry.delete(r)
     this.client.emit()
     const res = await this.ctx.connection.rpc('session.history', {
@@ -238,10 +243,12 @@ export class RoomSync {
       // A smaller head can still fit when an unusually large page could not be encoded.
       limit: repairing && !desktopCC ? (misses > 1 ? 5 : 10) : 20,
       before,
-      ...(r.agent === 'cc' && wake && (this.ctx.related.canWakeRelated(r) || (!this.ctx.related.contains(r) && !this.client.readOnly(r))) ? { wake: true } : {}),
+      ...(activate && { wake: true }),
     }, r)
     if (r.historyRequest !== request) return
     r.historyRequest = undefined
+    // A late wake receipt belongs only to the visit that requested it.
+    if (activate && desktopCC && this.client.active !== r) return
     if (!res || version !== r.version) {
       // A concurrent command can invalidate this result after the desktop moved its cursor.
       if (r.agent === 'codex') {
@@ -259,12 +266,17 @@ export class RoomSync {
         // A later desktop turn must not drain the queue left by this one.
         if (r.queue.length || r.agent === 'cc') r.paused = true
       }
-      if (desktopCC) {
+      if (desktopCC && !r.uncertain) {
         // A live final delta can arrive while another phone occupies history.
         // Keep the neutral hint through passive sync until the page returns.
         const terminal = r.turn && r.turn !== 'idle' && ['completed', 'cancelled', 'failed'].includes(r.phase)
         const refreshing = !before && !wake && r.history.length > 0 && (terminal || r.noteKey === 'note.ccSyncPending')
-        r.noteKey = refreshing ? 'note.ccSyncPending' : 'note.ccHistoryPending'
+        const code = activate && res.type === 'session.result' && !res.body.accepted ? res.body.code : undefined
+        if (code === 'desktop_offline') r.noteKey = 'note.ccDesktopOffline'
+        else if (code === 'desktop_waking') r.noteKey = 'note.ccWaking'
+        // Passive misses carry no information about the original wake request.
+        else if (r.noteKey !== 'note.ccDesktopOffline' && r.noteKey !== 'note.ccWaking')
+          r.noteKey = refreshing ? 'note.ccSyncPending' : 'note.ccHistoryPending'
       } else if (!r.uncertain && (!r.noteKey || r.noteKey === 'note.historyOlderUnavailable')) {
         // A missed read is not evidence that the transcript was lost. Keep
         // existing rows and show the loading indicator for a transient miss.
@@ -301,8 +313,7 @@ export class RoomSync {
       r.loaded = true
       this.historyRetry.delete(r)
       if (!r.uncertain && (!repairing || r.noteKey === 'note.historyIncomplete' ||
-          r.noteKey === 'note.historyOlderUnavailable' || r.noteKey === 'note.ccSyncPending' ||
-          r.noteKey === 'note.ccHistoryPending')) r.noteKey = undefined
+          r.noteKey === 'note.historyOlderUnavailable' || isDesktopSyncNote(r.noteKey))) r.noteKey = undefined
     }
     reconcileSteers(r, previousHistory, !!before)
     if (before) r.older = !!res.body.more
@@ -454,13 +465,14 @@ export class RoomSync {
       this.ctx.actions.suspendQuestion(r)
       // Both reads can miss while the same engine is attaching. Preserve
       // the history hint instead of swapping banners on each polling tick.
-      if (r.agent !== 'cc' || this.ctx.catalog.isCLI(r)) r.noteKey = 'note.stateUnavailable'
-      else if (r.noteKey !== 'note.ccHistoryPending') r.noteKey = 'note.ccSyncPending'
+      if (!r.uncertain && !isDesktopSyncNote(r.noteKey))
+        r.noteKey = this.ctx.catalog.isClaudeDesktop(r) ? 'note.ccSyncPending' : 'note.stateUnavailable'
       this.client.emit()
       return
     }
     const b = frame.body
-    if (r.loaded && !r.uncertain && (r.noteKey === 'note.ccSyncPending' || r.noteKey === 'note.stateUnavailable')) r.noteKey = undefined
+    if (r.loaded && !r.uncertain && (isDesktopSyncNote(r.noteKey) || r.noteKey === 'note.stateUnavailable')) r.noteKey = undefined
+    else if (r.noteKey === 'note.ccDesktopOffline' || r.noteKey === 'note.ccWaking') r.noteKey = 'note.ccHistoryPending'
     const changedTurn = turn !== b.turn_id
     // A reset can replace the entire live answer without changing its length.
     ticket.quiet = follow && !b.text && !changedTurn && step === b.step && offset === b.offset

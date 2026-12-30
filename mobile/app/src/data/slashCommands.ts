@@ -127,7 +127,7 @@ export class SlashCommands {
   // explicitly linked chats. Never submit the argument as a parent turn.
   canChooseSide(r: Room) {
     const c = this.ctx.client
-    return r.agent === 'cc' && !c.isCLI(r) && c.canEdit(r) && !r.pending && !r.question &&
+    return c.isClaudeDesktop(r) && c.canEdit(r) && !r.pending && !r.question &&
       !r.upload && !r.attachments?.length && !c.desktopApprovalPending(r) &&
       c.capability(r, 'session.history') && c.panel.available(r)
   }

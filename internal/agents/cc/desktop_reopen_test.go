@@ -71,8 +71,9 @@ func TestDesktopReopenMissingCheckout(t *testing.T) {
 	verifyLocked()
 	var opened []string
 	navigate := func(_ context.Context, url string) error { opened = append(opened, url); return nil }
+	nav := desktopNavigation{instance: func(context.Context) string { return "app" }, open: navigate}
 	for range 2 {
-		if b.wakeDesktop(t.Context(), old.ID, true, navigate) {
+		if b.wakeDesktop(t.Context(), old.ID, true, nav) == nil {
 			t.Fatal("navigation became a live engine")
 		}
 	}

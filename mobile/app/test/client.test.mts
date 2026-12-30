@@ -353,6 +353,7 @@ test('reconnect and explicit sync resume only an open CLI origin, never a Deskto
     await c.sync(r)
     const history = requests.filter(req => req.type === 'session.history')
     const wake = negotiated && project === 'empty' ? true : undefined
+    assert.equal(c.isClaudeDesktop(r), !wake)
     assert.deepEqual(history.map(req => req.body.wake), [wake, wake, undefined])
     assert.ok(!requests.some(req => ['session.start', 'message.send', 'session.continue', 'approval.decision'].includes(req.type)))
     c.back()

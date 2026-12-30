@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"tapit/internal/agents"
 	"tapit/protocol/session"
 )
 
@@ -107,7 +108,7 @@ func TestDesktopRecoveryOneNavigationPerIntent(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 16 {
 			wg.Go(func() {
-				if !b.prepareWith(ctx, "target", nav) {
+				if err := b.prepareWith(ctx, "target", nav); err != nil {
 					t.Error("concurrent draft refused")
 				}
 			})
@@ -132,7 +133,7 @@ func TestDesktopRecoveryOneNavigationPerIntent(t *testing.T) {
 		if len(links) != 1 || <-links != direct || len(b.engines) != 0 || b.recovery.flight != nil {
 			t.Fatal("wrong fallback or synthetic engine", links)
 		}
-		if b.prepareWith(t.Context(), "target", nav) {
+		if b.prepareWith(t.Context(), "target", nav) == nil {
 			t.Fatal("ignored wake cooldown")
 		}
 	})
@@ -148,8 +149,13 @@ func TestDesktopRecoveryStopsBeforeFallback(t *testing.T) {
 					app = ""
 				}
 				nav := desktopNavigation{instance: func(context.Context) string { b.mu.Lock(); defer b.mu.Unlock(); return app }, open: func(context.Context, string) error { b.mu.Lock(); defer b.mu.Unlock(); n++; return nil }}
-				if !b.prepareWith(t.Context(), "target", nav) {
-					t.Fatal("not accepted")
+				err := b.prepareWith(t.Context(), "target", nav)
+				if scenario == "offline" {
+					if err != agents.ErrDesktopOffline {
+						t.Fatal("no offline receipt", err)
+					}
+				} else if err != nil {
+					t.Fatal("not accepted", err)
 				}
 				synctest.Wait()
 				if scenario == "offline" {
@@ -262,7 +268,7 @@ func TestDesktopRecoveryNarrowSources(t *testing.T) {
 				}
 				var links []string
 				nav := desktopNavigation{instance: func(context.Context) string { return "app" }, open: func(_ context.Context, link string) error { links = append(links, link); return nil }}
-				ok := b.prepareWith(ctx, projectID, nav)
+				ok := b.prepareWith(ctx, projectID, nav) == nil
 				synctest.Wait()
 				b.mu.Lock()
 				b.stopDesktopRecovery()

@@ -155,7 +155,7 @@ export class ApprovalQueue {
     return r.agent === 'cc' && !!caps?.includes(feature) && caps.includes('session.continue')
   }
   supportsDesktopPrompt(r: Room) {
-    return r.agent === 'cc' && !this.ctx.catalog.isCLI(r) && !!this.ctx.catalog.group('cc')?.capabilities.includes('approval.desktop-prompt')
+    return this.ctx.catalog.isClaudeDesktop(r) && !!this.ctx.catalog.group('cc')?.capabilities.includes('approval.desktop-prompt')
   }
   desktopApprovalPending(r: Room) {
     return this.client.active === r && this.client.online && r.phase === 'running' && !r.pending && !r.question &&

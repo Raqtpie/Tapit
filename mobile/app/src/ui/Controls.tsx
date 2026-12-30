@@ -364,7 +364,7 @@ function SessionDetails({ c, r, close, stop, openChanges }: Props & {
 }) {
   const p = usePalette(), t = useCopy()
   const m = modelInfo(c, r, p.dark)
-  const ccDesktop = r.agent === 'cc' && !!r.id && !c.isCLI(r)
+  const ccDesktop = !!r.id && c.isClaudeDesktop(r)
   const inherited = (r.agent === 'agy' || ccDesktop) && r.pick ? c.hostModel(r) : undefined
   useEffect(() => {
     void c.permissions.read(r)
