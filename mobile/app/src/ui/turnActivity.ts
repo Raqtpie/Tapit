@@ -1,7 +1,67 @@
 import type { Entry, Phase, Room } from '../data/session.ts'
 import type { TurnStep } from '../data/telemetry.ts'
 import type { FileRef } from '../data/replyFiles.ts'
-import type { SteerEcho } from '../data/steerEcho.ts'
+import { withSteers, type SteerEcho } from '../data/steerEcho.ts'
+
+type TurnSource = Pick<Room, 'agent' | 'turn' | 'steps' | 'history' | 'steers'>
+type BeforeSteer = { steps?: TurnStep[]; text?: string }
+
+// CC streams one cumulative text buffer for the entire turn. A tool-only
+// turn can have no text cursor at all. Split on the tool sequence observed
+// at submission, then use the host's boundary when history catches up.
+export function turnSections(r: TurnSource) {
+  const steps = r.steps?.length && r.steps[0].turn_id === r.turn ? r.steps : undefined
+  const before = new Map<Entry, BeforeSteer>()
+  let prefix = '', first: Entry | undefined, cursor = 0
+  if (r.agent === 'cc' && r.turn && (r.steers?.length || r.history.some(e => e.steer?.turn === r.turn))) {
+    const rows = withSteers(r.history, r.steers)
+    const echoes = new Map(r.steers?.map(e => [e.entry, e.liveBefore]))
+    let saved = ''
+    const startOfTurn = rows.findLastIndex(e => e.role === 'user' && !e.steer && !e.replies?.length)
+    for (let i = startOfTurn + 1; i < rows.length; i++) {
+      const row = rows[i]
+      if (row.role === 'assistant') {
+        if (row.process?.kind !== 'view') saved += row.text
+        continue
+      }
+      const mark = row.steer
+      if (!mark || mark.turn !== r.turn) {
+        saved = ''
+        continue
+      }
+      first ??= row
+      const start = cursor
+      while (steps && cursor < steps.length && steps[cursor].sequence <= mark.through) cursor++
+      const live = echoes.get(row)
+      // History may already include some or all of the text seen before
+      // the steer. Only materialize the unseen remainder of an exact prefix.
+      const text = live && live.length > saved.length && live.startsWith(saved) ? live.slice(saved.length) : undefined
+      if (text) saved += text
+      prefix = saved
+      before.set(row, { steps: cursor > start ? steps?.slice(start, cursor) : undefined, text })
+    }
+  }
+  const remaining = cursor === 0 ? steps : steps?.slice(cursor)
+  return { before, first, prefix, steps: remaining?.length ? remaining : undefined }
+}
+
+// A final snapshot can replace the cumulative stream with only the answer.
+// Never trim a fresh reply just because it starts with the same words.
+export function liveAfterSteer(r: Pick<Room, 'live' | 'phase'>, prefix: string) {
+  return r.phase === 'running' && prefix && r.live.startsWith(prefix) ? r.live.slice(prefix.length) : r.live
+}
+
+// Pending sends still have the old turn ID. An old snapshot can only be
+// attached to its previous reply, never to the newly painted footer.
+export function timelinePlacement(r: Pick<Room, 'phase' | 'outgoing' | 'pending' | 'question' | 'live'>,
+  last: Entry | undefined, hasTail: boolean, liveText: boolean, posting: boolean, live = r.live) {
+  const waiting = r.phase === 'waiting'
+  const previous = posting || waiting
+  const answer = !hasTail && (!r.outgoing || previous) && !liveText && !r.pending && !r.question &&
+    last?.role === 'assistant' && (!waiting || !!r.outgoing) &&
+    (r.phase !== 'running' || (!!live && last.text.startsWith(live))) ? last : undefined
+  return { answer, showTail: !previous && !answer }
+}
 
 // Codex's live cursor still points at the previous note after a steer has
 // appeared in history. Match that exact item even across intervening rows.
@@ -27,6 +87,7 @@ export function livePlacement(r: Pick<Room, 'history' | 'live' | 'liveKey' | 'ag
 }
 
 export function followsLive(echo: SteerEcho, r: Pick<Room, 'agent' | 'turn' | 'step' | 'liveKey'>) {
+  if (echo.entry.steer) return false
   if (r.agent !== 'codex') return true
   const a = echo.anchor
   return !!a && a.turn === r.turn && (a.key ? a.key === r.liveKey : a.step === r.step)
@@ -55,6 +116,10 @@ export function projectActivity(rows: Entry[], phase: Phase, live: boolean) {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
     const marker = row.process
+    if (row.role === 'user' && row.steer && pending.length) {
+      groups.set(row, pending)
+      pending = []
+    }
     if (pending.length && marker?.turn !== pending[0].process?.turn) flush()
     if (row.role === 'assistant' && !row.progress && !row.replies?.length &&
         (marker?.kind === 'view' || (marker?.kind === 'note' && !row.files?.length))) {
@@ -63,7 +128,7 @@ export function projectActivity(rows: Entry[], phase: Phase, live: boolean) {
     }
     const next = rows[i + 1]
     const final = marker?.kind === 'answer' && !row.intermediate && row.role === 'assistant' &&
-      (next ? next.role === 'user' && next.step >= 0 && !next.replies?.length : phase === 'completed' && !live)
+      (next ? next.role === 'user' && !next.steer && next.step >= 0 && !next.replies?.length : phase === 'completed' && !live)
     if (pending.length && final) {
       groups.set(row, pending)
       pending = []

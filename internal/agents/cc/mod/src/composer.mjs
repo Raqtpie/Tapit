@@ -59,13 +59,18 @@ function nativeHintCurrent(hint) {
 }
 async function observePromptSuggestion($,e,next) {
   turnState.promptHint=undefined
-  if(e.origin?.kind!=='suggestion'||e.agentId||typeof e.text!=='string'||!e.text||e.text!==e.text.trim()||
-     e.text.length>512||unsafeLabel.test(e.text)||/^[!／/]/u.test(e.text))return next(e)
+  if(e.origin?.kind!=='suggestion'||e.agentId)return next(e)
+  // Keep only two facts for this binding. A callback can precede a
+  // completed turn or be refused by the host. Neither authorizes a relay.
+  const signals=sessionState.identified&&bridgeState.promptSignals
+  if(signals)signals.received=true
   const last=turnState.last,owner=sessionState.workspace
   const hint={id:sessionState.me?.id,sid:sessionState.sid,project:owner?.id,owner,last,tid:last?.tid,epoch:bridgeState.promptEpoch}
-  if(!nativeHintCurrent(hint)||e.turnId!==undefined&&e.turnId!==hint.tid)return next(e)
-  turnState.promptHint=hint
+  if(typeof e.text==='string'&&e.text&&e.text===e.text.trim()&&e.text.length<=512&&
+     !unsafeLabel.test(e.text)&&!/^[!／/]/u.test(e.text)&&nativeHintCurrent(hint)&&
+     (e.turnId===undefined||e.turnId===hint.tid))turnState.promptHint=hint
   const result=await next(e)
+  if(signals&&result?.isShown===true)signals.shown=true
   if(turnState.promptHint===hint){
     if(result?.isShown===true&&nativeHintCurrent(hint)&&new TextEncoder().encode(e.text).length<=512){
       hint.text=e.text

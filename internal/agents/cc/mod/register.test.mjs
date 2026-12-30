@@ -1458,6 +1458,18 @@ test('the custom picker honors replacement, policy and capability hints without 
  assert.equal(f.state.args,null)
 })
 
+test('numeric context variants keep their distinct Desktop routes and policy checks',async()=>{
+ const f=await settingsFixture()
+ const ids=['team/grok-4.7@500k[1m]','team/grok-4.7@256k','team/model+fast']
+ const rejected=['name@example.com','model@host','vendor/model@500k/extra','secret@500k','team/model@500k?key=x']
+ useGateway(f,{model:ids[0],picker:{replaceBuiltInOptions:true,options:[...ids,...rejected].map(model=>({model}))}})
+ assert.deepEqual((await f.sample()).models.map(m=>m.id),ids)
+ for(const model of [...rejected,'team/grok-4.7@500k','team/grok-4.7@128k']){
+   assert.equal((await f.send({op:'send',model,text:'test'})).ok,false)
+ }
+ assert.equal(f.state.args,null)
+})
+
 test('third party extended context IDs survive the picker including rows beyond 32', async()=>{
  const f=await settingsFixture()
  const ids=Array.from({length:46},(_,n)=>'gateway/route-'+n+'[1m]')
@@ -3991,6 +4003,52 @@ test('relay only an engine suggestion the host actually showed for this complete
  state.response={promptEpoch:'new-binding'}
  await pulse()
  assert.equal((await pulse()).promptSuggestion,undefined)
+})
+
+test('prompt diagnostics count only native callbacks and strict host receipts in one binding',async()=>{
+ const {api,state,posts,hooks}=await fixture()
+ api.session.root=async()=>seed.cwd
+ state.response={promptEpoch:'first-binding'}
+ const pulse=async()=>{await state.poll();return posts.findLast(p=>p.op==='poll')}
+ const signals=async(received,shown)=>{
+   const p=await pulse()
+   assert.deepEqual(p.promptSignals,{epoch:state.response.promptEpoch,received,shown})
+   assert.equal(p.promptSuggestion,undefined)
+ }
+ assert.equal((await pulse()).promptSignals,undefined)
+ const native={origin:{kind:'suggestion'},text:'synthetic private text'}
+ const observe=async(event,isShown)=>{
+   const receipt={isShown}
+   const result=await hooks['prompt.suggest'](api,event,()=>receipt)
+   assert.equal(result,receipt)
+ }
+ await observe({...native,origin:{kind:'plugin',name:'other'}},true)
+ await observe({...native,agentId:'other'},true)
+ await signals(false,false)
+ await observe(native,false)
+ await observe(native,1)
+ await signals(true,false)
+ // A callback before any completed main turn can be counted but never relayed.
+ await observe(native,true)
+ await signals(true,true)
+ assert.ok(!JSON.stringify(posts).includes(native.text))
+ state.response={promptEpoch:'second-binding'}
+ await pulse()
+ await signals(false,false)
+ await hooks['prompt.suggest'](api,native,async()=>{
+   state.response={promptEpoch:'third-binding'}
+   await pulse()
+   return {isShown:true}
+ })
+ await signals(false,false)
+ state.response={} // An older daemon returns no binding epoch.
+ await pulse()
+ await observe(native,true)
+ assert.equal((await pulse()).promptSignals,undefined)
+ assert.equal((await pulse()).promptSuggestion,undefined)
+ api.session.root=async()=>'/elsewhere'
+ assert.equal((await pulse()).promptSignals,undefined)
+ assert.equal(state.args,null)
 })
 
 test('late native hints do not survive edits, binding changes, or the next main turn',async()=>{

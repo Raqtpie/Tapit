@@ -40,7 +40,7 @@ The installer places `tapit` in `~/.local/bin` and leaves your shell files alone
 
 ## Android app
 
-Install the signed ARM64 APK from [GitHub Releases](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.0). Tapit Preview uses a different application ID. Pair the new app first and revoke the old pairing once you have confirmed the new one. For future upgrades, install the new Tapit APK over the existing app without clearing its data.
+Install the signed ARM64 APK from [GitHub Releases](https://github.com/Raqtpie/Tapit/releases/tag/v0.4.1). Tapit Preview uses a different application ID. Pair the new app first and revoke the old pairing once you have confirmed the new one. For future upgrades, install the new Tapit APK over the existing app without clearing its data.
 
 ### Build from source
 
@@ -58,7 +58,7 @@ Keep Metro running for this development build. Expo Go cannot load the native Ta
 
 For an Android emulator or a USB-connected phone, `adb reverse` lets the app reach the Mac’s loopback relay. Keep the device connected. If several devices are attached, select one with `adb -s SERIAL reverse …`.
 
-For the downloaded Mac relay, run `chmod +x tapit-server-0.4.0-darwin-arm64` and `./tapit-server-0.4.0-darwin-arm64 --listen 127.0.0.1:7788` in the download directory. Keep it running. If you built from source, run this instead from the repository root.
+For the downloaded Mac relay, run `chmod +x tapit-server-0.4.1-darwin-arm64` and `./tapit-server-0.4.1-darwin-arm64 --listen 127.0.0.1:7788` in the download directory. Keep it running. If you built from source, run this instead from the repository root.
 
 ```sh
 ./bin/tapit-server --listen 127.0.0.1:7788

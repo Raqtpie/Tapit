@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Entry } from '../src/data/session.ts'
 import type { TurnStep } from '../src/data/telemetry.ts'
-import { livePlacement, followsLive, projectActivity, activityRows, timelineIdentity, viewFiles } from '../src/ui/turnActivity.ts'
+import { livePlacement, followsLive, turnSections, timelinePlacement, projectActivity, activityRows, timelineIdentity, viewFiles } from '../src/ui/turnActivity.ts'
 import { replyFooters } from '../src/data/messageTime.ts'
 
 const user: Entry = { step: 0, role: 'user', text: 'check' }
@@ -144,4 +144,35 @@ test('summary-only command groups preserve observed action counts and anonymous 
   assert.ok(rows.length===1 && rows[0].type==='summary')
   assert.equal(rows[0].count,4)
   assert.deepEqual([...rows[0].actions], [['rg',2],['go test',1],['',1]])
+})
+
+test('CC keeps earlier tools and notes above a tool-only steer, including after a history reload', () => {
+  const guide: Entry = { step: 4, role: 'user', text: 'only local', steer: { turn: 't', through: 2 } }
+  const steps = [step(0), step(1), step(2)]
+  const history = [user, note, guide, answer]
+  const room = { agent: 'cc', turn: 't', phase: 'completed' as const, history, steps }
+  const sections = turnSections(room)
+  assert.equal(sections.first, guide)
+  assert.deepEqual(sections.before.get(guide)?.steps, steps.slice(0, 2))
+  assert.deepEqual(sections.steps, [steps[2]])
+  const { messages, groups } = projectActivity(history, room.phase, false)
+  assert.deepEqual(messages, [user, guide, answer])
+  assert.deepEqual(groups.get(guide), [note])
+  assert.deepEqual([...replyFooters([user, { ...answer, step: 2 }, guide, answer], true)], [answer])
+  assert.equal(turnSections({ ...room, turn: 'next' }).before.size, 0)
+  assert.equal(turnSections({ ...room, turn: 'next' }).steps, undefined)
+  const trimmed = turnSections({ ...room, steps: steps.slice(2) })
+  assert.equal(trimmed.before.get(guide)?.steps, undefined)
+  assert.deepEqual(trimmed.steps, [steps[2]])
+})
+
+test('while posting a new message only the old historical answer may keep the old steps', () => {
+  for (const phase of ['completed', 'waiting'] as const) {
+    const r = { phase, outgoing: 'new prompt', live: '' }
+    const posting = phase === 'completed'
+    assert.deepEqual(timelinePlacement(r, answer, false, false, posting), {answer,showTail:false})
+    assert.deepEqual(timelinePlacement(r, user, false, false, posting), {answer:undefined,showTail:false})
+    assert.equal(timelinePlacement(r, answer, true, false, posting).showTail, false)
+  }
+  assert.equal(timelinePlacement({phase:'running',live:''}, user, false, false, false).showTail, true)
 })

@@ -35,3 +35,27 @@ test('reject ambiguous, failed, foreign, delivery and synthetic images',()=>{
       {toolUses:[{...call,tool:'mcp__visualize__show_widget'}]}])
     assert.equal(get([result],rows.map((r,i)=>i===2?{...r,...variant}:r)).size,0)
 })
+
+test('only user input after a tool in the same Claude turn can split its timeline',async t=>{
+  const { history, recordSteerPositions }=await import('./src/history.mjs')
+  const { reviewState, sessionState, turnState }=await import('./src/state.mjs')
+  const turn={tid:'turn-1'}
+  turnState.active=turn
+  sessionState.me={id:'local_1'}
+  reviewState.toolTrace={turn,telemetry:{calls:new Map([['one',{seq:4}],['two',{seq:7}]])}}
+  t.after(()=>{turnState.active=reviewState.toolTrace=sessionState.me=undefined;turnState.metadata.clear()})
+  const input=(uuid)=>({role:'user',uuid,text:'same'})
+  const tool=(id)=>({role:'assistant',uuid:id,text:'',toolUses:[{tool_use_id:id,tool:'Read'}]})
+  const data=[tool('old'),input('prompt'),tool('one'),{...input('result'),toolResults:[{tool_use_id:'one'}]},
+      {...input('meta'),isMeta:true},input('a'),tool('two'),input('b')]
+  const get=async(enabled)=> (await history({session:{messages:async()=>data}},0,20,null,null,null,null,null,false,enabled)).entries
+  recordSteerPositions(data,{tid:turn.tid})
+  assert.equal(turnState.metadata.size,0)
+  const expected=[{turn:turn.tid,through:4},{turn:turn.tid,through:7}]
+  assert.deepEqual((await get(true)).flatMap(e=>e.steer||[]),expected)
+  assert.equal((await get(false)).some(e=>e.steer),false)
+  turnState.active=reviewState.toolTrace=null
+  assert.deepEqual((await get(true)).flatMap(e=>e.steer||[]),expected)
+  data[5]=input('other-uuid')
+  assert.deepEqual((await get(true)).flatMap(e=>e.steer||[]),expected.slice(1))
+})

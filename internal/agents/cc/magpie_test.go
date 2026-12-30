@@ -2,6 +2,7 @@ package cc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,70 @@ func TestFirstPickerEquivalentVerifiedAlias(t *testing.T) {
 	delete(catalog.cache, direct)
 	if len(catalog.firstPicker(slices.Clone(rows), []parentOffer{source})) != 3 {
 		t.Fatal("merged unverified rows")
+	}
+}
+
+func TestMagpieRouteAndPresentationAreIndependent(t *testing.T) {
+	levels := []string{"low", "medium", "high", "xhigh"}
+	rows := []magpieEntry{
+		{ID: "team/grok-4.7@500k", Label: "Grok 4.7 @ 500k · Team", Levels: levels},
+		{ID: "team/grok-4.7@256k", Label: "Grok 4.7 @ 256k · Team", Levels: levels},
+		{ID: "lab/next:beta", Label: "测试 [Beta] / v2 🚀", Levels: levels},
+		{ID: "other/next", Label: "测试 [Beta] / v2 🚀", Levels: levels},
+		{ID: "test/empty", Levels: levels},
+		{ID: "test/hidden", Label: "private\u202einput", Levels: levels},
+	}
+	catalog := make(map[string]magpieEntry)
+	var ids []string
+	for i, row := range rows {
+		alias := fmt.Sprintf("mythos-magpie-%d", i+1)
+		ids = append(ids, alias+"[1m]")
+		catalog[alias] = row
+	}
+	catalog[rows[0].ID] = rows[0]
+	ids = append(ids, rows[0].ID+"[1m]")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			json.NewEncoder(w).Encode(map[string]any{"data": rows})
+			return
+		}
+		row, ok := catalog[strings.TrimPrefix(r.URL.Path, "/v1/models/")]
+		if !ok {
+			t.Errorf("unexpected route %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		row.Levels = []string{"medium", "high", "max"}
+		json.NewEncoder(w).Encode(row)
+	}))
+	defer srv.Close()
+	batch := queryMagpie(t.Context(), srv.URL, ids)
+	b := &bridge{cfg: settings{UserPlugin: true, ModelOrigin: srv.URL}, stopped: true}
+	b.magpie = magpieCatalog{watches: map[string]magpieWatch{}, cache: map[string]magpieEntry{}}
+	v := event{ID: "local_1", ModelState: &modelReport{Model: ids[0]}}
+	for _, id := range ids {
+		b.magpie.watches[id] = magpieWatch{seen: time.Now()}
+		v.Models = append(v.Models, session.Model{ID: id, Efforts: []string{"high", "xhigh", "max"}})
+	}
+	b.magpie.merge(time.Now(), ids, batch)
+	b.observeMagpie(&v)
+	menu := b.displayModels(modelCatalog(v.Models), true)
+	if len(menu) != len(ids) {
+		t.Fatal("missing model")
+	}
+	for i, m := range menu {
+		want := rows[i%len(rows)].Label
+		if i == 4 || i == 5 {
+			want = ids[i]
+		}
+		if m.ID != ids[i] || m.Name != want || !slices.Equal(m.Efforts, []string{"high"}) {
+			t.Errorf("entry %d: %+v", i, m)
+		}
+	}
+	for _, bad := range []string{"https://host", "key=value", "name@example.com", "/Users/person/file", "token: value", "name\nnew", strings.Repeat("x", 257)} {
+		if catalogLabel("team/test", bad) != "" {
+			t.Errorf("unexpected display of %q", bad)
+		}
 	}
 }
 

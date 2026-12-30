@@ -16,7 +16,7 @@ import { QuestionCard, QuestionReceipt } from './QuestionCard'
 import { TaskResult } from './SuggestedTask'
 import { Plan } from './TurnProgress'
 import { TurnTimeline, LiveStep } from './TurnTimeline'
-import { livePlacement, followsLive, projectActivity } from './turnActivity'
+import { liveAfterSteer, livePlacement, followsLive, projectActivity, timelinePlacement, turnSections } from './turnActivity'
 import { timelinePhase } from './timelinePresentation'
 import type { useChatDrawers } from './useChatDrawers'
 import { useChatScroll } from './useChatScroll'
@@ -26,11 +26,14 @@ type ChatDrawers = ReturnType<typeof useChatDrawers>
 // The composer follows the same scroll position as the transcript.
 export function useTranscriptScroll(c: Client, r: Room, drawer: ChatDrawers, pill: boolean) {
   const last = r.history.at(-1)
-  const { partial, newText, replace } = livePlacement(r)
   const history = r.history
   const steers = r.steers
+  const sections = useMemo(() => turnSections(r), [history, steers, r.agent, r.turn, r.steps])
+  const live = liveAfterSteer(r, sections.prefix)
+  const { partial, newText, replace } = livePlacement(live === r.live ? r :
+    { agent: r.agent, history, phase: r.phase, live, liveKey: r.liveKey })
   const hasLive = r.phase === 'running' && newText
-  const replacement = replace && r.live
+  const replacement = replace && live
   const { messages, tailSteers, groups, tail } = useMemo(() => {
     const rows = partial ? history.slice(0, -1) : replace && replacement
       ? history.map(e => e === replace ? { ...e, text: replacement } : e) : history
@@ -40,7 +43,7 @@ export function useTranscriptScroll(c: Client, r: Room, drawer: ChatDrawers, pil
       tailSteers: tail?.map(e => e.entry) }
   }, [partial, history, steers, hasLive, newText, replace, replacement, r.phase, r.turn, r.step, r.liveKey])
   const scroll = useChatScroll(r, drawer.hold, messages, pill, c.online ? before => c.history(r, before) : undefined)
-  return { messages, tailSteers, groups, tail, partial, last, newText, scroll, drawer, pill }
+  return { messages, tailSteers, groups, tail, partial, last, newText, live, sections, scroll, drawer, pill }
 }
 
 type Props = {
@@ -59,7 +62,7 @@ export function ChatTranscript({
 }: Props) {
   const t = useCopy()
   const p = usePalette()
-  const { messages, last, newText, scroll, drawer, pill } = position
+  const { messages, last, newText, live, sections, scroll, drawer, pill } = position
   const reply = r.receiptKey === 'receipt.questionSubmitted' && r.receiptFor?.reply
   const [blankHeight, setBlankHeight] = useState(0)
   const holding = useStore(c.store, (s) => s.draft.held)
@@ -102,12 +105,11 @@ export function ChatTranscript({
   const showError = !loading && (!!r.note || !!r.uncertain)
   const stalePermission = c.online && !r.action && c.permissions.invalidStart(r)
   const blank = !r.id && !outgoing && !r.action && !showError && !r.receipt && !stalePermission
-  const steps = r.steps?.length && r.steps[0]?.turn_id === r.turn ? r.steps : undefined
+  const steps = sections.steps
+  const plan = running && r.currentPlan?.turn === r.turn ? r.currentPlan.items : undefined
   // A refresh may already include the streaming answer. Keep its process
   // above the text, just as when the same answer is still in the live tail.
-  const answerInHistory = !position.tail.length && !r.outgoing && !liveText && !r.pending && !r.question &&
-    last?.role === 'assistant' && r.phase !== 'waiting' &&
-    (!running || (!!r.live && last.text.startsWith(r.live))) ? last : undefined
+  const { answer: answerInHistory, showTail } = timelinePlacement(r, last, !!position.tail.length, liveText, posting, live)
   // The final delta can precede the history page (and its optional timing).
   // Give the live timeline the header until the history bubble owns it.
   const tailPhase = outgoing || r.pending || r.question ||
@@ -118,10 +120,28 @@ export function ChatTranscript({
   const { openFile: open, exclude } = actions
   const activity = useMemo(() => ({ c, r, choices, open, exclude }),
     [c, r, choices, open, exclude, c.online, r.id, r.agent])
-  const renderMessage = (item: Entry) => <Bubble {...actions} key={item.step} e={item} c={c} r={r}
-    activity={activity} entries={position.groups.get(item)} currentTurn={item === answerInHistory ? r.turn : undefined}
-    finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined}
-    timeline={footers.has(item) ? 'completed' : item === answerInHistory && !complete ? phase : undefined} />
+  const renderMessage = (item: Entry) => {
+    const entries = position.groups.get(item)
+    const bubble = <Bubble {...actions} key={item.step} e={item} c={c} r={r}
+      activity={activity} entries={entries} currentTurn={item === answerInHistory ? r.turn : undefined}
+      finalReply={footers.has(item)} onInspect={scroll.older} steps={item === answerInHistory ? steps : undefined}
+      timeline={footers.has(item) ? 'completed' : item === answerInHistory && !complete ? phase : undefined} />
+    if (!item.steer) return bubble
+    const prior = sections.before.get(item)
+    return (
+      <View key={item.step} style={{ gap: 9 }}>
+        {plan && item === sections.first && <Plan items={plan} inspect={scroll.older} />}
+        {(!!prior?.steps || !!entries?.length) && (
+          <TurnTimeline steps={prior?.steps} entries={entries} activity={activity} onInspect={scroll.older}
+            currentTurn={JSON.stringify([item.steer.turn, item.steer.through])}
+            phase={running && prior?.steps?.some(s => s.status === 'running') ? 'running' : undefined} />
+        )}
+        {!!prior?.text && <Bubble {...actions} c={c} r={r}
+          e={{ role: 'assistant', text: prior.text, step: -2, intermediate: true }} />}
+        {bubble}
+      </View>
+    )
+  }
 
   return (
     <View
@@ -176,16 +196,16 @@ export function ChatTranscript({
             {!!outgoing && (
               <Bubble {...actions} c={c} r={r} e={{ text: outgoing, role: 'user', step: -1, uploadNames: r.outgoingFiles }} />
             )}
-            {running && r.currentPlan?.turn===r.turn && <Plan items={r.currentPlan.items} inspect={scroll.older} />}
-            {!answerInHistory && (!!steps || tailPhase || !!position.tail.length) && (
+            {plan && !sections.first && <Plan items={plan} inspect={scroll.older} />}
+            {showTail && (!!steps || tailPhase || !!position.tail.length) && (
               <TurnTimeline steps={steps} onInspect={scroll.older} phase={tailPhase}
                 activity={activity} entries={position.tail} currentTurn={r.turn} />
             )}
             {!!liveText && (
-              <Bubble {...actions} c={c} r={r} e={{ text: r.live, role: 'assistant', step: -2 }}
+              <Bubble {...actions} c={c} r={r} e={{ text: live, role: 'assistant', step: -2 }}
                 finalReply={complete && !r.historyRequest}
                 live={{
-                  streamKey: JSON.stringify([r.key, r.turn]),
+                  streamKey: JSON.stringify([r.key, r.turn, sections.prefix.length]),
                   streaming: running,
                   disabled: r.restoredLive === r.live || !scroll.pos.following || !running || !c.online || desktopApproval || !!r.pending || !!r.question || r.action === 'session.stop' || !!r.uncertain,
                 }}
@@ -225,7 +245,8 @@ export function ChatTranscript({
                       <Hint title={t('approval.desktopPendingTitle')} text={t('approval.desktopPendingHint')} />
                     </View>
                   ) : (
-                    <LiveStep steps={running ? steps : undefined} fallback={t(r.phase === 'waiting' ? 'chat.syncing' : 'chat.generating')} />
+                    <LiveStep steps={running ? steps : undefined}
+                      fallback={t(posting ? 'chat.submitting' : r.phase === 'waiting' ? 'chat.syncing' : 'chat.generating')} />
                   )}
                   {holding && stop && (
                     <Press compact hitSlop={8} label={t('chat.stopTurn')} disabled={!!r.action} onPress={requestStop}>

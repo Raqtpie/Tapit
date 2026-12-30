@@ -50,7 +50,8 @@ func HostRequest(body Payload, o Offer) (Payload, bool) {
 		return &q, ok
 	case *SessionHistory:
 		q := &session.History{SessionID: v.SessionID, Before: v.Before, Limit: v.Limit, Wake: v.Wake,
-			IncludeTiming: o.Has("telemetry", "timing"), IncludeProcess: o.Has("telemetry", "process"), IncludeReplies: o.Has("telemetry", "replies")}
+			IncludeSteerPosition: o.Has("telemetry", "steer-position"),
+			IncludeTiming:        o.Has("telemetry", "timing"), IncludeProcess: o.Has("telemetry", "process"), IncludeReplies: o.Has("telemetry", "replies")}
 		return q, o.Has("controls", "session.history")
 	case *StepsRead, *ContextRead, *ChangesRead,
 		*session.PanelRead, *session.CommandsRead, *session.RunCommand, *session.WorkspaceRead:
@@ -216,7 +217,8 @@ func projectActions(p Payload, o Offer) Payload {
 		tasks := o.Has("controls", "session.task") && o.Has("controls", "agent.route")
 		replies := o.Has("telemetry", "replies")
 		keys := o.Has("telemetry", "reply-key")
-		if tasks && replies && keys {
+		positions := o.Has("telemetry", "steer-position")
+		if tasks && replies && keys && positions {
 			return p
 		}
 		var out *session.Page
@@ -224,7 +226,8 @@ func projectActions(p Payload, o Offer) Payload {
 			stripActions := !tasks && e.Progress != nil && slices.ContainsFunc(e.Progress.Tasks, func(task session.SuggestedTask) bool { return len(task.Actions) > 0 })
 			stripReplies := !replies && len(e.Replies) > 0
 			stripKey := !keys && e.ReplyKey != ""
-			if !stripActions && !stripReplies && !stripKey {
+			stripPosition := !positions && e.Steer != nil
+			if !stripActions && !stripReplies && !stripKey && !stripPosition {
 				continue
 			}
 			if out == nil {
@@ -234,6 +237,9 @@ func projectActions(p Payload, o Offer) Payload {
 			}
 			if stripKey {
 				out.Entries[i].ReplyKey = ""
+			}
+			if stripPosition {
+				out.Entries[i].Steer = nil
 			}
 			if stripReplies {
 				out.Entries[i].Replies = nil

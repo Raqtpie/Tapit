@@ -267,6 +267,10 @@ export function Models({ c, r, close }: Props) {
   const p = usePalette(),
     all = c.availableModels(r),
     selected = modelInfo(c, r, p.dark)
+  const labelCounts = new Map<string, number>()
+  if (r.agent === 'cc') for (const model of all) {
+    labelCounts.set(model.name, (labelCounts.get(model.name) ?? 0) + 1)
+  }
   const [preview, setPreview] = useState<number>()
   const [choose, setChoose] = useState(false)
   const slideAnim = useRef(new Animated.Value(0)).current
@@ -352,6 +356,8 @@ export function Models({ c, r, close }: Props) {
         <Card style={{ backgroundColor: p.code, padding: 5, gap: 2 }}>
           {all.map((model) => {
             const route = displayRoute(r.agent, model.id, model.name)
+            const duplicate = (labelCounts.get(model.name) ?? 0) > 1 && model.name !== model.id
+            const subtitle = duplicate ? [route.provider, model.id].filter(Boolean).join(' · ') : route.provider
             const isSel = model.id === selected.model?.id
             return (
               <Press
@@ -365,7 +371,7 @@ export function Models({ c, r, close }: Props) {
                   backgroundColor: isSel ? p.surface : 'transparent',
                 }}
                 key={model.id}
-                label={model.name}
+                label={duplicate ? model.name + ' · ' + model.id : model.name}
                 selected={isSel}
                 onPress={() => {
                   const e = model.efforts ?? []
@@ -389,7 +395,7 @@ export function Models({ c, r, close }: Props) {
                   >
                     {route.name}
                   </Text>
-                  {!!route.provider && <Text style={{ fontSize: 11.5, color: p.muted }}>{route.provider}</Text>}
+                  {!!subtitle && <Text style={{ fontSize: 11.5, color: p.muted }}>{subtitle}</Text>}
                 </View>
                 {isSel && (
                   <View

@@ -115,9 +115,11 @@ var modelID = regexp.MustCompile(`^(?:sonnet|opus|haiku|fable|best|opusplan|clau
 
 // A short provider/model slug, never a URL, filesystem path, account name,
 // raw settings label, token-like value or a replacement for a reserved ID.
-var modelSlug = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9_-]{0,31}/)?[A-Za-z][A-Za-z0-9_-]{1,47}(?:\.[0-9][A-Za-z0-9_-]{0,31}){0,3}$`)
+// Keep the route verbatim. Numeric variants such as @500k are part of
+// the deployment name. Only the final [1m] is a Desktop context marker.
+var modelSlug = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9_-]*/)?[A-Za-z][A-Za-z0-9_+-]*(?:\.[0-9][A-Za-z0-9_+-]*)*(?:@[0-9][A-Za-z0-9_+-]*)?$`)
 var reservedFamily = regexp.MustCompile(`(?i)^claude-(?:sonnet|opus|haiku|fable)-`)
-var privateModel = regexp.MustCompile(`(?i)(?:^|/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[/_.-]|$)|^(?:AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}`)
+var privateModel = regexp.MustCompile(`(?i)(?:^|/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[/_.@+-]|$)|^(?:AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}`)
 
 // Keep the provider's exact routing prefix. Do not accept arbitrary dotted
 // names, host names, or ARNs as new model formats.

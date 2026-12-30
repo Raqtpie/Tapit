@@ -3,6 +3,7 @@
 package cc
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,82 @@ import (
 	"tapit/protocol/message"
 	"tapit/protocol/session"
 )
+
+func TestPromptSuggestionDiagnostics(t *testing.T) {
+	a, b, v := isolated(t)
+	v.Turn = &turn{TID: "completed-main-turn", State: "completed"}
+	v.CanPromptSuggestion = true
+	epoch := b.dispatch("/poll", v).(map[string]any)["promptEpoch"].(string)
+	const hint = "synthetic private hint"
+	check := func(want PromptSuggestionCounts) {
+		t.Helper()
+		report := CreationStatus(t.Context(), a.Home)
+		if report == nil || report.PromptSuggestions == nil || *report.PromptSuggestions != want {
+			t.Fatalf("expected %+v, got %+v", want, report)
+		}
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{v.ID, v.SID, v.Turn.TID, epoch, hint} {
+			if strings.Contains(string(raw), private) {
+				t.Fatal("private data in prompt diagnostics")
+			}
+		}
+	}
+	registered := PromptSuggestionCounts{Registered: 1}
+	check(registered) // An older Mod has no diagnostic signal.
+	for _, invalid := range []promptSignals{
+		{Epoch: "other-binding", Received: true, Shown: true},
+		{Epoch: epoch, Shown: true},
+	} {
+		v.PromptSignals = invalid
+		b.dispatch("/poll", v)
+		check(registered)
+	}
+	want := PromptSuggestionCounts{Registered: 1, Reporting: 1}
+	v.PromptSignals = promptSignals{Epoch: epoch}
+	b.dispatch("/poll", v)
+	check(want)
+	v.PromptSignals.Received = true
+	b.dispatch("/poll", v)
+	want.Callback = 1
+	check(want)
+	v.PromptSignals.Shown = true
+	v.PromptSuggestion = &nativePrompt{Epoch: epoch, TID: "stale", Text: hint}
+	b.dispatch("/poll", v)
+	want.Shown = 1
+	check(want)
+	read := func(include, visible bool) {
+		t.Helper()
+		result, err := b.Read(t.Context(), session.Read{SessionID: v.ID, TurnID: v.Turn.TID, IncludePromptSuggestion: include})
+		d, ok := result.(message.Delta)
+		if err != nil || !ok || (d.PromptSuggestion != "") != visible {
+			t.Fatal("diagnostics changed suggestion visibility")
+		}
+	}
+	read(true, false)
+	check(want)
+	v.PromptSuggestion.TID = v.Turn.TID
+	b.dispatch("/poll", v)
+	read(false, false)
+	want.Accepted = 1
+	check(want)
+	for range 2 {
+		b.dispatch("/poll", v)
+		read(true, true)
+		want.Read = 1
+		check(want)
+	}
+	v.PromptSuggestion = nil
+	b.dispatch("/poll", v)
+	read(true, false)
+	check(want)
+	b.engines[v.ID].seen = time.Now().Add(-2 * engineTTL)
+	check(PromptSuggestionCounts{})
+	b.dispatch("/poll", v)
+	check(registered) // The previous binding cannot report for the new engine.
+}
 
 func TestCCNativePromptSuggestion(t *testing.T) {
 	_, b, v := isolated(t)

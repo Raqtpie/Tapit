@@ -662,8 +662,8 @@ async function applyFirstMode($,before,wanted,current,stillSelected) {
 // The picker exposes choices, not a guarantee that a provider will answer.
 const levels=['low','medium','high','xhigh','max']
 const publicModel=/^(?:sonnet|opus|haiku|fable|best|opusplan|claude-(?:sonnet|opus|haiku|fable)-[0-9]+(?:-[0-9]+)*)(?:\[1m\])?$/
-const modelSlug=/^(?:[A-Za-z][A-Za-z0-9_-]{0,31}\/)?[A-Za-z][A-Za-z0-9_-]{1,47}(?:\.[0-9][A-Za-z0-9_-]{0,31}){0,3}$/
-const privateModel=/(?:^|\/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[\/_.-]|$)|^(?:claude-(?:sonnet|opus|haiku|fable)-|AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}/i
+const modelSlug=/^(?:[A-Za-z][A-Za-z0-9_-]*\/)?[A-Za-z][A-Za-z0-9_+-]*(?:\.[0-9][A-Za-z0-9_+-]*)*(?:@[0-9][A-Za-z0-9_+-]*)?$/
+const privateModel=/(?:^|\/)(?:https?|file|ftp|localhost|default|inherit|private|auth|oauth|sk|pk|gh[pousr]|xox[a-z])(?:[\/_.@+-]|$)|^(?:claude-(?:sonnet|opus|haiku|fable)-|AKIA|ASIA|github_pat)|bearer|password|passwd|secret|token|credential|api[-_]?key|private[-_]?key|[a-z0-9]{21}/i
 // Same bounded ID formats as models.go. A Bedrock route is still a custom ID.
 const bedrockModel=/^bedrock\/(?:us|eu|apac|global)\.anthropic\.claude-(?:sonnet|opus|haiku|fable)-[0-9]+(?:-[0-9]+)*$/
 const pooledModel=/^gateway\/[a-z][a-z0-9_-]{1,19}\/(?:sonnet|opus|haiku|fable)$/
@@ -671,7 +671,7 @@ const pooledModel=/^gateway\/[a-z][a-z0-9_-]{1,19}\/(?:sonnet|opus|haiku|fable)$
 // that exact ID (and any context marker) for both the picker and dispatch.
 const magpieAlias=/^(?:(?:mythos-)?magpie-[0-9]{1,12}|magpie-[0-9]{1,12}\.anthropic\.claude-(?:opus|sonnet|haiku|fable)-[0-9]+(?:-[0-9]+)*)(?:\[1m\])?$/
 function safeModel(id) {
-  if(typeof id!=='string'||id.length>80||/[\r\n]/.test(id))return false
+  if(typeof id!=='string'||id.length<2||id.length>80||/[\r\n]/.test(id))return false
   if(publicModel.test(id)||magpieAlias.test(id))return true
   const base=id.replace(/\[1m\]$/,'')
   return (modelSlug.test(base)||bedrockModel.test(base)||pooledModel.test(base))&&!privateModel.test(base)
@@ -1620,6 +1620,27 @@ function recordAnswer(rows,i,info,e,start,end) {
   }
   remember(row,i,info)
 }
+// Tool IDs in this turn's trace establish order even when the transcript
+// contains older turns. Keep the boundary on the user row's stable UUID so
+// it survives the final snapshot, which releases the live trace.
+function recordSteerPositions(rows, turn) {
+  const trace=reviewState.toolTrace
+  if(!turn?.tid||turnState.active!==turn||trace?.turn!==turn||!trace.telemetry?.calls?.size)return
+  let through=0
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i]
+    if(row.isMeta||row.isSynthetic||row.agentId||row.agent_id)continue
+    if(row.role==='assistant'){
+      for(const tool of row.toolUses||[]){
+        const seq=trace.telemetry.calls.get(tool?.tool_use_id)?.seq
+        if(Number.isSafeInteger(seq)&&seq>through)through=seq
+      }
+    }else if(through&&row.role==='user'&&row.uuid&&row.text?.trim()&&!row.toolResults?.length&&
+             !turnState.metadata.has(row.uuid)){
+      remember(row,i,{steer:{turn:turn.tid,through}})
+    }
+  }
+}
 // An assistant update followed by a tool belongs to the process. Never
 // infer this from wording, or fold an unconfirmed last answer on the phone.
 function processRows(rows,views) {
@@ -1649,9 +1670,11 @@ function processRows(rows,views) {
   }
   return out
 }
-async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process) {
+async function history($, before, limit, imageKey, taskReports, owner, delivered, widgets, process, steerPosition) {
+  const turn=turnState.active
   const rows=await transcript($)
   if(!Array.isArray(rows))throw Error('No transcript')
+  if(steerPosition)recordSteerPositions(rows,turn)
   let i=before?Math.min(before,rows.length):rows.length
   const views=process?new Map():undefined
   const images=imageKey?await pageImages($,rows,i,limit,views):undefined
@@ -1693,7 +1716,7 @@ async function history($, before, limit, imageKey, taskReports, owner, delivered
     }
     bytes+=text.length
     const tag=turnState.metadata.get(row.uuid||i)
-    const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)?tag.info:{}
+    const info=tag&&row.role===tag.role&&tag.end===row.text.slice(-96)&&(!tag.info.steer||steerPosition)?tag.info:{}
     const progress=cards.get(i)
     if(progress)bytes+=JSON.stringify(progress).length
     const tagProcess=marker&&(marker.kind==='answer'||!delivery&&!visual&&!progress)?{process:marker}:{}
@@ -2940,13 +2963,18 @@ function nativeHintCurrent(hint) {
 }
 async function observePromptSuggestion($,e,next) {
   turnState.promptHint=undefined
-  if(e.origin?.kind!=='suggestion'||e.agentId||typeof e.text!=='string'||!e.text||e.text!==e.text.trim()||
-     e.text.length>512||unsafeLabel.test(e.text)||/^[!／/]/u.test(e.text))return next(e)
+  if(e.origin?.kind!=='suggestion'||e.agentId)return next(e)
+  // Keep only two facts for this binding. A callback can precede a
+  // completed turn or be refused by the host. Neither authorizes a relay.
+  const signals=sessionState.identified&&bridgeState.promptSignals
+  if(signals)signals.received=true
   const last=turnState.last,owner=sessionState.workspace
   const hint={id:sessionState.me?.id,sid:sessionState.sid,project:owner?.id,owner,last,tid:last?.tid,epoch:bridgeState.promptEpoch}
-  if(!nativeHintCurrent(hint)||e.turnId!==undefined&&e.turnId!==hint.tid)return next(e)
-  turnState.promptHint=hint
+  if(typeof e.text==='string'&&e.text&&e.text===e.text.trim()&&e.text.length<=512&&
+     !unsafeLabel.test(e.text)&&!/^[!／/]/u.test(e.text)&&nativeHintCurrent(hint)&&
+     (e.turnId===undefined||e.turnId===hint.tid))turnState.promptHint=hint
   const result=await next(e)
+  if(signals&&result?.isShown===true)signals.shown=true
   if(turnState.promptHint===hint){
     if(result?.isShown===true&&nativeHintCurrent(hint)&&new TextEncoder().encode(e.text).length<=512){
       hint.text=e.text
@@ -3126,7 +3154,7 @@ async function execute($,cmd) {
   }
   if(cmd.op==='history'){
     const taskReports=[],delivered={},widgets={}
-    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets,cmd.process)
+    const page=await history($,cmd.before,cmd.limit,cmd.inputImages?cmd.key:undefined,taskReports,row,delivered,widgets,cmd.process,cmd.steerPosition)
     return {page,...(taskReports.length?{taskReports}:{}),...(Object.keys(delivered).length?{delivered}:{}),
       ...(Object.keys(widgets).length?{widgets}:{})}
   }
@@ -3249,6 +3277,7 @@ async function poll($,initialTurn=false) {
     const heartbeat=await rpc($,'poll',{self,management,path:sessionState.discovery&&self?sessionState.workspace?.path:undefined,canSteer:!!(verified&&!cfg.launch&&reviewState.canGuardSteer),turn:turnState.active||turnState.last,mode,models:verified?modelStore.models:[],
       canPanel:verified,sideCatalog:verified&&!cfg.launch,childCatalog:verified&&!cfg.launch,canCommands:verified&&!cfg.launch,
       canPromptSuggestion:verified&&bridgeState.canPromptSuggestion,promptSuggestion:promptSuggestionReport(verified),
+      promptSignals:verified?bridgeState.promptSignals:undefined,
       modelState:verified&&modelStore.modelState?{...modelStore.modelState,writable:!!modelStore.modelState.writable&&!planState.modeFlight&&!turnState.pending&&!turnState.active}:undefined,
       gatewayLevels:verified?modelStore.usedGateway:undefined,
       creationNotes:cfg.create&&!cfg.launch&&verified&&mode&&creationState.creation?.version===mode.version&&!planState.modeFlight&&!turnState.pending&&!turnState.active&&!creationState.child&&!questionState.question?creationState.creation.notes:undefined,
@@ -3262,7 +3291,10 @@ async function poll($,initialTurn=false) {
     }
     if(!heartbeat.op){
       const epoch=verified&&typeof heartbeat.promptEpoch==='string'?heartbeat.promptEpoch:undefined
-      if(epoch!==bridgeState.promptEpoch)turnState.promptHint=undefined
+      if(epoch!==bridgeState.promptEpoch){
+        turnState.promptHint=undefined
+        bridgeState.promptSignals=epoch&&bridgeState.canPromptSuggestion?{epoch,received:false,shown:false}:undefined
+      }
       bridgeState.promptEpoch=epoch
       // This is an intersection with the current engine's own choices.
       // Never use a returned map to add routes to the picker.
@@ -3314,7 +3346,7 @@ async function poll($,initialTurn=false) {
       if(heartbeat.op==='create'&&result.ok&&creationState.child)await detach($)
     }else if(creationState.child&&bridgeState.ticks%4===0)await detach($)
   }catch{
-    turnState.promptHint=bridgeState.promptEpoch=undefined
+    turnState.promptHint=bridgeState.promptEpoch=bridgeState.promptSignals=undefined
     planState.exitDisplay=null;reviewState.desktopWaitEnabled=false
   }finally{bridgeState.busy=false}
 }
@@ -3322,7 +3354,7 @@ async function poll($,initialTurn=false) {
 // Current engines return a cancellation handle. Older engines return
 // the disposer itself. Neither should keep polling a retired binding.
 function stopHeartbeat() {
-  turnState.promptHint=bridgeState.promptEpoch=undefined
+  turnState.promptHint=bridgeState.promptEpoch=bridgeState.promptSignals=undefined
   const timer=bridgeState.timer
   bridgeState.timer=null
   if(typeof timer==='function')timer()
@@ -4150,6 +4182,7 @@ async function onComplete($,e,next){
     try {
       const rows=await transcript($)
       reconcileTools(t,rows)
+      if(Array.isArray(rows))recordSteerPositions(rows,t)
       if(turnState.active===t&&Array.isArray(rows))for(let i=rows.length-1;i>=0;i--){
         if(rows[i].role==='user'&&rows[i].text)break
         if(rows[i].role==='assistant'&&rows[i].text){

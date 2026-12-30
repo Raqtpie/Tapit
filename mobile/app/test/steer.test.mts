@@ -499,3 +499,76 @@ test('pagination and renumbered history consume repeated steers one at a time', 
   assert.deepEqual(apply([5,6,7]), [5,6,7,-5])
   assert.deepEqual(apply([4,5,6,7]), [4,5,6,7])
 })
+
+import { liveAfterSteer, turnSections, followsLive } from '../src/ui/turnActivity.ts'
+
+test('CC steers without a live string split tool snapshots and survive old and new history pages', () => {
+  const r = { agent:'cc', turn:'t', phase:'running', version:1, live:'', history:[{role:'user',step:0,text:'original'}] } as Room
+  const tool = (sequence: number) => ({ sequence, step_id:'cc-'+sequence, session_id:'s', turn_id:'t', type:'tool', tool:'read', status:'completed' } as const)
+  r.steps = [tool(2), tool(3)]
+  const first = previewSteer(r, 'check')
+  finishSteer(r,first,true)
+  r.steps = [...r.steps,tool(4)]
+  r.version++
+  const second = previewSteer(r, 'check')
+  finishSteer(r,second,true)
+  r.steps = [...r.steps,tool(5)]
+  const view = turnSections(r)
+  assert.deepEqual(view.before.get(first.entry)?.steps?.map(s=>s.sequence), [2,3])
+  assert.deepEqual(view.before.get(second.entry)?.steps?.map(s=>s.sequence), [4])
+  assert.deepEqual(view.steps?.map(s=>s.sequence),[5])
+  assert.equal(followsLive(first,r),false)
+  const prior = r.history
+  r.history=[...prior,{step:6,role:'user',text:'check'},{step:8,role:'user',text:'check',steer:{turn:'t',through:5}}]
+  reconcileSteers(r,prior,false)
+  assert.equal(r.steers?.length,0)
+  assert.equal(r.history[1].steer?.through,3)
+  assert.equal(r.history[2].steer?.through,5)
+  assert.equal(turnSections(r).steps,undefined)
+  const confirmed=r.history
+  r.history=confirmed.map(({steer,...e})=>e)
+  reconcileSteers(r,confirmed,false)
+  assert.deepEqual(r.history,confirmed)
+})
+
+test('Claude cumulative deltas across two steers never repeat the text already displayed', () => {
+  const r = {agent:'cc',turn:'t',phase:'running',version:5,live:'before',history:[]} as Room
+  const first=previewSteer(r,'a')
+  finishSteer(r,first,true)
+  r.version++
+  r.live+=' during'
+  const second=previewSteer(r,'b')
+  finishSteer(r,second,true)
+  r.live+=' after'
+  const view=turnSections(r)
+  assert.equal(view.before.get(first.entry)?.text,'before')
+  assert.equal(view.before.get(second.entry)?.text,' during')
+  assert.equal(liveAfterSteer(r,view.prefix),' after')
+  assert.equal(liveAfterSteer({phase:'completed',live:r.live},view.prefix),r.live)
+  const old=r.history
+  r.history=[{role:'assistant',text:'before',step:2},{role:'user',text:'a',step:3},
+    {role:'assistant',text:' during',step:4},{role:'user',text:'b',step:5}]
+  reconcileSteers(r,old,false)
+  const persisted=turnSections(r)
+  assert.equal(liveAfterSteer(r,persisted.prefix),' after')
+  assert.ok([...persisted.before.values()].every(section=>!section.text))
+})
+
+test('a Claude steer omitted by the host stays between streamed notes and the final answer', () => {
+  const prompt = { role:'user' as const, step:0, text:'original' }
+  const r = {agent:'cc',turn:'t',phase:'running',version:4,live:'firstsecond',history:[prompt]} as Room
+  const echo = previewSteer(r,'guide')
+  finishSteer(r,echo,true)
+  const note = (step:number,text:string) => ({ role:'assistant' as const, step, text,
+    process:{kind:'note' as const,turn:'cc-0'} })
+  const prior = r.history
+  r.history=[prompt,note(1,'first'),note(3,'second'),note(6,'after'),
+    {role:'assistant',step:7,text:'final',process:{kind:'answer',turn:'cc-0'}}]
+  reconcileSteers(r,prior,false)
+  const view=turnSections(r)
+  assert.deepEqual(withSteers(r.history,r.steers).map(e=>e.text),['original','first','second','guide','after','final'])
+  assert.equal(view.before.get(echo.entry)?.text,undefined)
+  assert.equal(view.prefix,'firstsecond')
+  reconcileSteers(r,r.history,false)
+  assert.equal(r.steers?.[0].after,3)
+})
